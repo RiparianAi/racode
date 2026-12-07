@@ -867,11 +867,13 @@ const make = Effect.gen(function* () {
       }
       // Snapshot previous link state before dropRevokedCloudLink so active links still enforce
       // account mismatch while explicit replacement of a revoked link with another account works.
-      const [previousRevoked, previousUserId, previousCredential] = yield* Effect.all([
-        secrets.get(CLOUD_LINK_REVOKED),
-        secrets.get(CLOUD_LINKED_USER_ID),
-        secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-      ]);
+      const [previousRevoked, previousUserId, previousCredential, previousRelayUrl] =
+        yield* Effect.all([
+          secrets.get(CLOUD_LINK_REVOKED),
+          secrets.get(CLOUD_LINKED_USER_ID),
+          secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+          secrets.get(RELAY_URL_SECRET),
+        ]);
       const revocablePreviousLink =
         options?.requireConfirmedRevokedLink === true
           ? isCloudLinkConfirmedRevoked(previousRevoked)
@@ -915,7 +917,15 @@ const make = Effect.gen(function* () {
       // Store runtime config last so partial writes cannot appear managed or respawn a stale tunnel.
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
 
-      yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
+      // When switching relay origins, remove RELAY_URL_SECRET first and write it last after the
+      // new credential so concurrent readers can never pair the new URL with the old credential.
+      if (
+        Option.isSome(previousRelayUrl) &&
+        normalizeSecureRelayUrl(bytesToString(previousRelayUrl.value)) !==
+          normalizeSecureRelayUrl(payload.relayUrl)
+      ) {
+        yield* secrets.remove(RELAY_URL_SECRET);
+      }
       yield* secrets.set(
         RELAY_ISSUER_SECRET,
         stringToBytes(payload.relayIssuer ?? payload.relayUrl),
@@ -928,6 +938,7 @@ const make = Effect.gen(function* () {
       yield* secrets.remove(CLOUD_LINK_REVOKED);
       yield* setCliReplaceRevokedLink(false).pipe(withSecrets);
       yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
+      yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
       yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
       yield* Ref.set(unsupportedProbeUntilRef, null);
       yield* awarenessRelay.requestCatchUp();

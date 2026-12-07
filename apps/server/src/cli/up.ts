@@ -327,9 +327,19 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (!confirmed) return yield* Console.log("Nothing changed.");
   }
 
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const hadCliDesiredBefore = hasCloudPublicConfig
+    ? yield* CliState.readCliDesiredCloudLink
+    : false;
+  const priorCliMode = hadCliDesiredBefore ? yield* CliState.readCliDesiredLinkMode : null;
   const hadReplaceRevokedBefore = hasCloudPublicConfig
     ? yield* CliState.readCliReplaceRevokedLink
     : false;
+  const hadStoredLinkBefore =
+    hasCloudPublicConfig &&
+    (Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) ||
+      Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
+      Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)));
   let linkedForConnect = false;
   let markedReplaceRevoked = false;
   if (routes.connect && !current.connect) {
@@ -348,14 +358,9 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     Option.getOrNull(flags.connect) === true &&
     (!before.service.installed || stopped)
   ) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
-    const hasStoredLink =
-      Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) ||
-      Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
-      Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG));
-    if (hasStoredLink) {
+    if (hadStoredLinkBefore) {
       yield* requireConnectAllowed;
-      if (yield* CliState.readCliDesiredCloudLink) {
+      if (hadCliDesiredBefore) {
         yield* CliState.setCliReplaceRevokedLink(true);
         markedReplaceRevoked = true;
       } else {
@@ -376,14 +381,15 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
       : false;
+  const restorePriorCliIntent = (
+    hadCliDesiredBefore && priorCliMode !== null
+      ? CliState.setCliDesiredCloudLink(true, priorCliMode)
+      : CliState.setCliDesiredCloudLink(false)
+  ).pipe(Effect.andThen(CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)));
   const restoreConnectState = linkedForConnect
-    ? current.connect
-      ? CliState.setCliDesiredCloudLink(false)
-      : priorPublishOnly
-        ? CliState.setCliDesiredCloudLink(true, "publish_only").pipe(
-            Effect.andThen(CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)),
-          )
-        : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid)
+    ? hadStoredLinkBefore || priorPublishOnly
+      ? restorePriorCliIntent
+      : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid)
     : markedReplaceRevoked
       ? CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)
       : Effect.void;

@@ -689,32 +689,60 @@ it.effect("catches up after startup without polling after success", () =>
 );
 
 it.effect(
-  "does not publish CLI publish-only activity to a former relay when T3CODE_RELAY_URL changes",
+  "does not publish CLI publish-only activity when T3CODE_RELAY_URL is invalid or differs, and publishes once URL and credential commit together",
   () =>
     Effect.gen(function* () {
-      const { relay, secrets, publications } = yield* makeTestRelay({
-        catchUpThreads: [shell()],
-      });
-      yield* secrets.set(CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode("publish_only"));
-      yield* relay.start();
-      yield* TestClock.adjust("1 second");
-      yield* relay.drain;
-      assert.equal(publications.length, 0);
-
-      // Once reconciliation updates RELAY_URL_SECRET to match T3CODE_RELAY_URL, publishing resumes.
-      yield* secrets.set(
-        RELAY_URL_SECRET,
-        new TextEncoder().encode("https://new-relay.example.test"),
-      );
-      yield* relay.requestCatchUp();
-      yield* TestClock.adjust("1 second");
-      yield* relay.drain;
-      assert.equal(publications.length, 1);
-    }).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://new-relay.example.test" } }),
+      // Invalid T3CODE_RELAY_URL (contains a path) must fail closed rather than publishing to the former relay.
+      yield* Effect.gen(function* () {
+        const { relay, secrets, publications } = yield* makeTestRelay({
+          catchUpThreads: [shell()],
+        });
+        yield* secrets.set(CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode("publish_only"));
+        yield* relay.start();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 0);
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: { T3CODE_RELAY_URL: "https://new-relay.example.test/api" },
+            }),
+          ),
         ),
-      ),
-    ),
+      );
+
+      // Valid new T3CODE_RELAY_URL blocks publishing to the former relay until the new credential
+      // and URL commit in order (remove URL -> write new credential -> write new URL).
+      yield* Effect.gen(function* () {
+        const { relay, secrets, publications } = yield* makeTestRelay({
+          catchUpThreads: [shell()],
+        });
+        yield* secrets.set(CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode("publish_only"));
+        yield* relay.start();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 0);
+
+        yield* secrets.remove(RELAY_URL_SECRET);
+        yield* secrets.set(
+          RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+          new TextEncoder().encode("credential-new-relay"),
+        );
+        yield* secrets.set(
+          RELAY_URL_SECRET,
+          new TextEncoder().encode("https://new-relay.example.test"),
+        );
+        yield* relay.requestCatchUp();
+        yield* TestClock.adjust("1 second");
+        yield* relay.drain;
+        assert.equal(publications.length, 1);
+      }).pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://new-relay.example.test" } }),
+          ),
+        ),
+      );
+    }),
 );
