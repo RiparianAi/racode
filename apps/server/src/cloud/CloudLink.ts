@@ -528,7 +528,9 @@ export class CloudLink extends Context.Service<
       | HttpClientError.HttpClientError
     >;
     /** Cleans up revoked/unlinked cloud-connect access, then probes the relay when access is active. */
-    readonly checkLinkStatus: () => Effect.Effect<
+    readonly checkLinkStatus: (options?: {
+      readonly ignoreIdleGate?: boolean;
+    }) => Effect.Effect<
       CloudLinkStatusCheckResult,
       CloudLinkInternalError | EnvironmentAuth.ServerAuthInternalError
     >;
@@ -1021,62 +1023,6 @@ const make = Effect.gen(function* () {
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("persist-desired-link")),
   );
 
-  const reconcileDesiredLinkIfStillDesired = Effect.fn(
-    "environment.cloud.reconcileDesiredLinkIfStillDesired",
-  )(function* (localOrigin: string) {
-    return yield* endpointRuntime.withLinkStateLock(
-      Effect.gen(function* () {
-        if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
-          return null;
-        }
-        if (isCloudLinkConfirmedRevoked(yield* secrets.get(CLOUD_LINK_REVOKED))) {
-          return null;
-        }
-        return yield* reconcileDesiredCloudLinkWith(localOrigin);
-      }),
-    );
-  });
-
-  const makeManagedTunnelRecoveryProof = Effect.fn(
-    "environment.cloud.makeManagedTunnelRecoveryProof",
-  )(function* (input: ManagedTunnelRecoveryProofInput) {
-    const configuredIssuer = yield* secrets.get(RELAY_ISSUER_SECRET);
-    const now = yield* DateTime.now;
-    const issuedAt = Math.floor(now.epochMilliseconds / 1_000);
-    const claims = {
-      iss: `t3-env:${input.environmentId}`,
-      aud: normalizeRelayIssuer(
-        Option.isSome(configuredIssuer) ? bytesToString(configuredIssuer.value) : input.relayUrl,
-      ),
-      sub: input.environmentId,
-      jti: yield* random.uuidV4(),
-      iat: issuedAt,
-      exp: issuedAt + 60,
-      environmentId: input.environmentId,
-      cloudUserId: input.cloudUserId,
-    };
-    const payload =
-      input.action === "register"
-        ? {
-            ...claims,
-            action: "register" as const,
-            tunnelId: input.tunnelId,
-            origin: input.origin,
-          }
-        : { ...claims, action: "recover" as const, origin: input.origin };
-
-    return yield* signingKey
-      .sign({
-        typ: RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
-        payload,
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) => new CloudLinkInternalError({ operation: "sign-recovery-proof", cause }),
-        ),
-      );
-  });
-
   /**
    * Solely owns `withLinkStateLock`. Keeps credentials because unconfirmed 401s can stem from clock
    * skew, while confirmed revocations (`RelayAuthInvalidError`) also end all `cloud-connect`
@@ -1126,14 +1072,19 @@ const make = Effect.gen(function* () {
         if (input.confirmed) {
           yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
           yield* Ref.set(unsupportedProbeUntilRef, null);
+          // Clear ManagedEndpointRuntime's desired config so any running tunnel stops and an
+          // in-flight background relay-client install cannot start a connector after revocation.
+          yield* endpointRuntime.applyConfig(null);
           yield* environmentAuth.revokeCloudConnectAccess();
         }
         return true;
       }),
     );
 
-  const checkLinkStatus = Effect.fn("environment.cloud.checkLinkStatus")(
-    function* () {
+  const checkLinkStatus: CloudLink["Service"]["checkLinkStatus"] = Effect.fn(
+    "environment.cloud.checkLinkStatus",
+  )(
+    function* (options?: { readonly ignoreIdleGate?: boolean }) {
       const phase1 = yield* endpointRuntime.withLinkStateLock(
         Effect.gen(function* () {
           const [cloudUserId, relayUrlBytes, credentialBytes, revokedBytes] = yield* Effect.all([
@@ -1154,7 +1105,10 @@ const make = Effect.gen(function* () {
               : ({ _tag: "done", result: { status: "not_linked" } } as const);
           }
 
-          if (!(yield* environmentAuth.hasActiveCloudConnectAccess())) {
+          if (
+            options?.ignoreIdleGate !== true &&
+            !(yield* environmentAuth.hasActiveCloudConnectAccess())
+          ) {
             return { _tag: "done", result: { status: "idle" } } as const;
           }
 
@@ -1263,6 +1217,71 @@ const make = Effect.gen(function* () {
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("check-link-status")),
   );
+
+  const reconcileDesiredLinkIfStillDesired = Effect.fn(
+    "environment.cloud.reconcileDesiredLinkIfStillDesired",
+  )(function* (localOrigin: string) {
+    if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
+      return null;
+    }
+    // Check an existing stored link before reconciling even when idle so startup does not
+    // recreate a link that was revoked on the relay while the server was stopped.
+    const status = yield* checkLinkStatus({ ignoreIdleGate: true });
+    if (status.status === "revoked") {
+      return null;
+    }
+    return yield* endpointRuntime.withLinkStateLock(
+      Effect.gen(function* () {
+        if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
+          return null;
+        }
+        if (isCloudLinkConfirmedRevoked(yield* secrets.get(CLOUD_LINK_REVOKED))) {
+          return null;
+        }
+        return yield* reconcileDesiredCloudLinkWith(localOrigin);
+      }),
+    );
+  });
+
+  const makeManagedTunnelRecoveryProof = Effect.fn(
+    "environment.cloud.makeManagedTunnelRecoveryProof",
+  )(function* (input: ManagedTunnelRecoveryProofInput) {
+    const configuredIssuer = yield* secrets.get(RELAY_ISSUER_SECRET);
+    const now = yield* DateTime.now;
+    const issuedAt = Math.floor(now.epochMilliseconds / 1_000);
+    const claims = {
+      iss: `t3-env:${input.environmentId}`,
+      aud: normalizeRelayIssuer(
+        Option.isSome(configuredIssuer) ? bytesToString(configuredIssuer.value) : input.relayUrl,
+      ),
+      sub: input.environmentId,
+      jti: yield* random.uuidV4(),
+      iat: issuedAt,
+      exp: issuedAt + 60,
+      environmentId: input.environmentId,
+      cloudUserId: input.cloudUserId,
+    };
+    const payload =
+      input.action === "register"
+        ? {
+            ...claims,
+            action: "register" as const,
+            tunnelId: input.tunnelId,
+            origin: input.origin,
+          }
+        : { ...claims, action: "recover" as const, origin: input.origin };
+
+    return yield* signingKey
+      .sign({
+        typ: RELAY_MANAGED_TUNNEL_RECOVERY_TYP,
+        payload,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new CloudLinkInternalError({ operation: "sign-recovery-proof", cause }),
+        ),
+      );
+  });
 
   const registerManagedTunnelRecovery = Effect.fn(
     "environment.cloud.registerManagedCloudTunnelRecovery",

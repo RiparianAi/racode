@@ -832,12 +832,24 @@ const connectPublishCommand = Command.make("publish", {
   ),
 );
 
+const runDisconnectCommand = (options: { readonly clearAuthorization: boolean }) =>
+  disconnectCloud(options).pipe(
+    Effect.tap((result) =>
+      result.status === "failed"
+        ? Effect.sync(() => {
+            process.exitCode = 1;
+          })
+        : Effect.void,
+    ),
+    Effect.asVoid,
+  );
+
 const connectUnlinkCommand = Command.make("unlink", {
   ...projectLocationFlags,
 }).pipe(
   Command.withDescription("Disable T3 Connect while retaining the stored authorization."),
   Command.withHandler((flags) =>
-    runCloudCommand(flags, disconnectCloud({ clearAuthorization: false })),
+    runCloudCommand(flags, runDisconnectCommand({ clearAuthorization: false })),
   ),
 );
 
@@ -846,7 +858,7 @@ const connectLogoutCommand = Command.make("logout", {
 }).pipe(
   Command.withDescription("Disable T3 Connect and clear the stored CLI authorization."),
   Command.withHandler((flags) =>
-    runCloudCommand(flags, disconnectCloud({ clearAuthorization: true })),
+    runCloudCommand(flags, runDisconnectCommand({ clearAuthorization: true })),
   ),
 );
 

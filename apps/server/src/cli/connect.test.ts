@@ -8,10 +8,12 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
@@ -27,13 +29,15 @@ import {
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { acquireRelayClientForLink, disconnectCloud } from "./connect.ts";
 import { HttpClient } from "effect/http";
-import { EnvironmentId } from "@t3tools/contracts";
+import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
 
 const managedExecutable = {
   status: "available",
@@ -254,6 +258,87 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
                 HttpClient.HttpClient,
                 HttpClient.make(() => Effect.die("unused")),
               ),
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        ),
+    );
+
+    it.effect.each(["unlink", "logout"] as const)(
+      "connect %s sets a non-zero exit code when local revocation fails",
+      (subcommand) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({
+            prefix: `t3-connect-${subcommand}-exit-test-`,
+          });
+          const dbPath = `${baseDir}/userdata/statev2.sqlite`;
+          yield* fs.makeDirectory(`${baseDir}/userdata`, { recursive: true });
+          const dbLayer = AuthSessions.layer.pipe(
+            Layer.provideMerge(SqlitePersistence.layerFromPath(dbPath)),
+          );
+          yield* Effect.gen(function* () {
+            const sessions = yield* AuthSessions.AuthSessionRepository;
+            const sql = yield* SqlClient.SqlClient;
+            yield* sessions.create({
+              sessionId: AuthSessionId.make(`sess_${subcommand}_fail`),
+              subject: "cloud-connect",
+              scopes: ["orchestration:read"],
+              method: "bearer-access-token",
+              client: {
+                label: "Cloud Connect",
+                ipAddress: null,
+                userAgent: null,
+                deviceType: "desktop",
+                os: null,
+                browser: null,
+              },
+              issuedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+              expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+            });
+            yield* sql`CREATE TRIGGER fail_auth_session_revoke BEFORE UPDATE ON auth_sessions BEGIN SELECT RAISE(ABORT, 'simulated sqlite failure'); END`;
+          }).pipe(Effect.provide(dbLayer));
+
+          const warnings: Array<string> = [];
+          const previousExitCode = process.exitCode;
+          yield* Effect.acquireRelease(
+            Effect.sync(() => {
+              process.exitCode = undefined;
+            }),
+            () =>
+              Effect.sync(() => {
+                process.exitCode = previousExitCode;
+              }),
+          );
+
+          yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
+            "connect",
+            subcommand,
+            "--base-dir",
+            baseDir,
+          ]).pipe(
+            Effect.updateService(Console.Console, (console) => ({
+              ...console,
+              warn: (...args: ReadonlyArray<unknown>) => {
+                warnings.push(args.join(" "));
+              },
+            })),
+          );
+
+          const exitCode = process.exitCode;
+          const printed = (yield* TestConsole.logLines).join("\n");
+
+          assert.equal(exitCode, 1);
+          assert.notInclude(printed, "T3 Connect is disabled locally.");
+          assert.include(
+            warnings.join("\n"),
+            "local cloud-connect sessions or credentials could not be revoked",
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
               ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
               Layer.fresh(TestConsole.layer),
             ),

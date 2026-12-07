@@ -13,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -25,6 +26,7 @@ import {
   HttpServer,
   type HttpClientRequest,
 } from "effect/http";
+import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   RELAY_LINK_PROOF_TYP,
   RELAY_MINT_REQUEST_TYP,
@@ -71,6 +73,7 @@ import * as ConnectReachability from "./ConnectReachability.ts";
 import { consumeCloudReplayGuards } from "./CloudLink.ts";
 import { managedTunnelStartupAction } from "./managedTunnelStartup.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
+import * as RelayClientLedger from "./RelayClientLedger.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -1805,7 +1808,10 @@ describe("checkLinkStatus and revocation invariants", () => {
                   )
                 : Response.json({ status: "ready" }),
             ),
-          onApplyConfig: () => {
+          onApplyConfig: (config) => {
+            if (config === null) {
+              return Effect.succeed({ status: "disabled" as const });
+            }
             applyCalls += 1;
             if (applyCalls === 1) {
               return Deferred.succeed(firstAttemptStarted, undefined).pipe(
@@ -1849,9 +1855,231 @@ describe("checkLinkStatus and revocation invariants", () => {
           yield* TestClock.adjust(Duration.seconds(5));
           expect(yield* Fiber.join(regFiber)).toEqual({ status: "superseded" });
           expect(applyCalls).toBe(1);
+          expect(harness.applyConfigCalls.at(-1)).toBeNull();
           expect(harness.values.has(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)).toBe(false);
         }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())), Effect.scoped);
       }),
+  );
+
+  it.effect(
+    "clears ManagedEndpointRuntime desired config on confirmed revocation so an in-flight relay-client install does not start a connector",
+    () =>
+      Effect.gen(function* () {
+        const installStarted = yield* Deferred.make<void>();
+        const releaseInstall = yield* Deferred.make<void>();
+        let installed = false;
+        let spawnCalls = 0;
+        const availableBinary = {
+          status: "available" as const,
+          executablePath: "/tmp/cloudflared-pinned",
+          source: "managed" as const,
+          version: RelayClient.CLOUDFLARED_VERSION,
+        };
+        const values = new Map<string, Uint8Array>(
+          [
+            ...linkedSecrets(),
+            [
+              CLOUD_ENDPOINT_RUNTIME_CONFIG,
+              '{"providerKind":"cloudflare_tunnel","connectorToken":"tok","tunnelId":"tun"}',
+            ],
+          ].map(([name, value]) => [name, new TextEncoder().encode(value)] as const),
+        );
+        const store: ServerSecretStore.ServerSecretStore["Service"] = {
+          get: (name) => Effect.sync(() => Option.fromNullishOr(values.get(name))),
+          set: (name, value) => Effect.sync(() => void values.set(name, value)),
+          create: (name, value) => Effect.sync(() => void values.set(name, value)),
+          getOrCreateRandom: (name, byteLength) =>
+            Effect.sync(() => {
+              const existing = values.get(name);
+              if (existing !== undefined) return existing;
+              const bytes = new Uint8Array(byteLength);
+              bytes.fill(9);
+              values.set(name, bytes);
+              return bytes;
+            }),
+          remove: (name) => Effect.sync(() => void values.delete(name)),
+        };
+
+        const baseStorage = Layer.mergeAll(
+          SqlitePersistence.layerMemory,
+          Layer.succeed(ServerSecretStore.ServerSecretStore, store),
+          ServerEnvironment.layerIdentity,
+          ManagedPolicy.layerTest(),
+          ServerSettings.ServerSettingsService.layerTest(),
+          RelayClientLedger.layerTest,
+        ).pipe(
+          Layer.provideMerge(
+            ServerConfigModule.layerTest("/", { prefix: "t3-install-revoke-test-" }),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
+        );
+        const relayHttp = Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                request.method === "GET"
+                  ? Response.json(
+                      {
+                        _tag: "RelayAuthInvalidError",
+                        code: "auth_invalid",
+                        reason: "invalid_bearer",
+                        traceId: "trace-install-revoke",
+                      },
+                      { status: 401 },
+                    )
+                  : Response.json({ status: "ready" }),
+              ),
+            ),
+          ),
+        );
+        const spawnerLayer = Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.sync(() => {
+              spawnCalls += 1;
+            }).pipe(Effect.andThen(Effect.die("connector must not spawn after revocation"))),
+          ),
+        );
+        const relayClientLayer = Layer.succeed(
+          RelayClient.RelayClient,
+          RelayClient.RelayClient.of({
+            resolve: Effect.sync(() =>
+              installed
+                ? availableBinary
+                : { status: "missing" as const, version: RelayClient.CLOUDFLARED_VERSION },
+            ),
+            install: Deferred.succeed(installStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseInstall)),
+              Effect.andThen(
+                Effect.sync(() => {
+                  installed = true;
+                  return availableBinary;
+                }),
+              ),
+            ),
+            installWithProgress: () => Effect.die("unused"),
+            pruneManagedVersions: Effect.void,
+          }),
+        );
+
+        const realRuntimeLayer = ManagedEndpointRuntime.layer.pipe(
+          Layer.provide(spawnerLayer),
+          Layer.provide(relayClientLayer),
+          Layer.provide(relayHttp),
+          Layer.provideMerge(baseStorage),
+        );
+        const authLayer = EnvironmentAuth.layer.pipe(Layer.provideMerge(realRuntimeLayer));
+        const linkLayer = CloudLink.layer.pipe(
+          Layer.provide(EnvironmentKeys.layer),
+          Layer.provide(
+            Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
+          ),
+          Layer.provide(Layer.succeed(AgentAwarenessRelay.AgentAwarenessRelay, idleAwarenessRelay)),
+          Layer.provide(Layer.mock(CliTokenManager.CloudCliTokenManager)({})),
+          Layer.provide(
+            Layer.succeed(
+              ServerEnvironment.ServerEnvironment,
+              ServerEnvironment.ServerEnvironment.of({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("env_123")),
+                getDescriptor: Effect.succeed({
+                  environmentId: EnvironmentId.make("env_123"),
+                  label: "Test environment",
+                  platform: { os: "linux", arch: "x64" },
+                  serverVersion: "0.0.0-test",
+                  capabilities: { repositoryIdentity: true },
+                }),
+              }),
+            ),
+          ),
+          Layer.provide(Layer.succeed(HttpServer.HttpServer, idleHttpServer)),
+          Layer.provide(relayHttp),
+          Layer.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
+            ),
+          ),
+          Layer.provideMerge(authLayer),
+        );
+
+        yield* Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          const sessions = yield* SessionStore.SessionStore;
+          const runtime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
+          yield* sessions.issue({
+            subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+            method: "dpop-access-token",
+            proofKeyThumbprint: "installer-race-jkt",
+            ttl: Duration.hours(1),
+          });
+
+          // Initial applyConfig sees missing binary, saves desiredConfigRef, and kicks off install.
+          const initialStatus = yield* runtime.applyConfig({
+            providerKind: "cloudflare_tunnel",
+            connectorToken: "tok",
+            tunnelId: "tun",
+          });
+          expect(initialStatus).toMatchObject({ status: "failed", failure: "not-installed" });
+          yield* Deferred.await(installStarted);
+
+          // Confirmed revocation clears desiredConfigRef while install is in flight.
+          expect(yield* link.checkLinkStatus()).toEqual({ status: "revoked" });
+
+          // Let the background install finish; it must NOT spawn a connector.
+          yield* Deferred.succeed(releaseInstall, undefined);
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(spawnCalls).toBe(0);
+          expect(yield* runtime.inspectConnector).toBeNull();
+        }).pipe(Effect.provide(linkLayer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "does not recreate an idle publish-only CLI link on startup if the relay revoked it while stopped",
+    () => {
+      const harness = makeRealAuthCloudHarness({
+        initialSecrets: [...linkedSecrets(), [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"]],
+        onHttpRequest: (request) => {
+          if (request.method === "GET") {
+            return Effect.succeed(
+              Response.json(
+                {
+                  _tag: "RelayAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "invalid_bearer",
+                  traceId: "trace-idle-startup-revoke",
+                },
+                { status: 401 },
+              ),
+            );
+          }
+          return Effect.die(`Unexpected ${request.method} ${request.url}`);
+        },
+      });
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+
+        // Idle: zero active cloud-connect sessions or grants, so periodic poll stays idle.
+        expect(yield* auth.hasActiveCloudConnectAccess()).toBe(false);
+        expect(yield* link.checkLinkStatus()).toEqual({ status: "idle" });
+        expect(harness.requests).toHaveLength(0);
+
+        // Automatic startup reconciliation probes the stored link first and refuses to recreate it.
+        expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBeNull();
+        expect(harness.requests).toHaveLength(1);
+        expect(harness.requests[0]?.method).toBe("GET");
+        expect(harness.requests[0]?.url).toBe(
+          "https://relay.example.test/v1/environments/env_123/link",
+        );
+        expect(new TextDecoder().decode(harness.values.get(CLOUD_LINK_REVOKED))).toBe(
+          CLOUD_LINK_REVOKED_CONFIRMED,
+        );
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    },
   );
 
   it.effect.each(["different-credential", "same-credential-after-unlink"] as const)(
