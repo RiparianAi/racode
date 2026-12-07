@@ -827,6 +827,7 @@ const make = Effect.gen(function* () {
       readonly lockHeld?: boolean;
       readonly confirmedOrigin?: RelayManagedEndpointOrigin;
       readonly replaceRevokedLink?: boolean;
+      readonly requireConfirmedRevokedLink?: boolean;
       readonly preserveCliDesiredLink?: boolean;
     },
   ) {
@@ -853,8 +854,11 @@ const make = Effect.gen(function* () {
         secrets.get(CLOUD_LINKED_USER_ID),
         secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
       ]);
-      const replacingRevokedLink =
-        options?.replaceRevokedLink === true && Option.isSome(previousRevoked);
+      const revocablePreviousLink =
+        options?.requireConfirmedRevokedLink === true
+          ? isCloudLinkConfirmedRevoked(previousRevoked)
+          : Option.isSome(previousRevoked);
+      const replacingRevokedLink = options?.replaceRevokedLink === true && revocablePreviousLink;
       if (!replacingRevokedLink) {
         yield* validateLinkedCloudUser(payload.cloudUserId);
       }
@@ -869,12 +873,11 @@ const make = Effect.gen(function* () {
       if (mustRevokePreviousConnectAccess) {
         yield* environmentAuth.revokeCloudConnectAccess();
       }
-      if (options?.replaceRevokedLink === true) {
+      if (replacingRevokedLink) {
         // The CLI token may belong to the old account. Release it before the drop so a failed
         // write leaves the revoked mark for a retry; a partial drop can leave no user id.
         if (
           options.preserveCliDesiredLink !== true &&
-          Option.isSome(previousRevoked) &&
           Option.match(previousUserId, {
             onNone: () => true,
             onSome: (userId) => bytesToString(userId) !== payload.cloudUserId,
@@ -1027,6 +1030,7 @@ const make = Effect.gen(function* () {
           lockHeld: true,
           confirmedOrigin: parsedOrigin.origin,
           replaceRevokedLink: options?.replaceRevokedLink === true,
+          requireConfirmedRevokedLink: true,
           preserveCliDesiredLink: true,
         },
       );
@@ -1274,6 +1278,7 @@ const make = Effect.gen(function* () {
         const allowReplaceRevoked = yield* readCliReplaceRevokedLink.pipe(withSecrets);
         const [
           revokedBytes,
+          storedRelayUrlBytes,
           endpointRuntimeConfig,
           cloudMintPublicKey,
           reconciledEndpointBytes,
@@ -1281,17 +1286,24 @@ const make = Effect.gen(function* () {
           directManualEndpoint,
         ] = yield* Effect.all([
           secrets.get(CLOUD_LINK_REVOKED),
+          secrets.get(RELAY_URL_SECRET),
           secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
           secrets.get(CLOUD_MINT_PUBLIC_KEY),
           secrets.get(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET),
           readCliDesiredLinkMode.pipe(withSecrets),
           resolveDirectManualEndpoint,
         ]);
-        if (isCloudLinkConfirmedRevoked(revokedBytes) && !allowReplaceRevoked) {
+        const confirmedRevoked = isCloudLinkConfirmedRevoked(revokedBytes);
+        if (confirmedRevoked && !allowReplaceRevoked) {
+          return null;
+        }
+        // Never replace or send a state-changing link POST on an unconfirmed revocation mark
+        // (e.g. a recovery 401 from clock skew on an older relay lacking the status probe).
+        if (allowReplaceRevoked && Option.isSome(revokedBytes) && !confirmedRevoked) {
           return null;
         }
         // An already-linked publish-only host confirmed active by the relay needs no re-POST
-        // on ordinary startup once its mint key is present and its advertised endpoint matches.
+        // on ordinary startup once its mint key is present and relay/endpoint origins match.
         if (
           status.status === "active" &&
           mode === "publish_only" &&
@@ -1301,6 +1313,10 @@ const make = Effect.gen(function* () {
           Option.isSome(cloudMintPublicKey) &&
           Option.isSome(reconciledEndpointBytes)
         ) {
+          const configuredRelayUrl = yield* requireRelayUrl;
+          const storedRelayUrl = Option.isSome(storedRelayUrlBytes)
+            ? normalizeSecureRelayUrl(bytesToString(storedRelayUrlBytes.value))
+            : null;
           const expectedEndpointHttpBaseUrl =
             directManualEndpoint !== null
               ? directManualEndpoint.httpBaseUrl
@@ -1308,12 +1324,15 @@ const make = Effect.gen(function* () {
                   try: () => parseManagedEndpointLocalOrigin(localOrigin).httpBaseUrl,
                   catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
                 });
-          if (bytesToString(reconciledEndpointBytes.value) === expectedEndpointHttpBaseUrl) {
+          if (
+            storedRelayUrl === configuredRelayUrl &&
+            bytesToString(reconciledEndpointBytes.value) === expectedEndpointHttpBaseUrl
+          ) {
             return mode;
           }
         }
         return yield* reconcileDesiredCloudLinkWith(localOrigin, {
-          replaceRevokedLink: allowReplaceRevoked,
+          replaceRevokedLink: allowReplaceRevoked && confirmedRevoked,
         });
       }),
     );

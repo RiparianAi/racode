@@ -2378,6 +2378,55 @@ describe("checkLinkStatus and revocation invariants", () => {
           "POST",
         ]);
         expect(harness.values.has(CLOUD_MINT_PUBLIC_KEY)).toBe(true);
+
+        // Changing T3CODE_RELAY_URL away from the stored relay origin also forces reconciliation.
+        const requestsBeforeRelayChange = harness.requests.length;
+        harness.values.set(
+          RELAY_URL_SECRET,
+          new TextEncoder().encode("https://old-relay.example.test"),
+        );
+        expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+          "publish_only",
+        );
+        expect(harness.requests.slice(requestsBeforeRelayChange).map((r) => r.method)).toEqual([
+          "GET",
+          "POST",
+          "POST",
+        ]);
+        expect(new TextDecoder().decode(harness.values.get(RELAY_URL_SECRET))).toBe(
+          "https://relay.example.test",
+        );
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "does not replace or POST over an unconfirmed revocation mark when an older relay lacks the status probe",
+    () => {
+      const harness = makeRealAuthCloudHarness({
+        initialSecrets: [
+          ...linkedSecrets(),
+          [CLOUD_LINK_REVOKED, "true"],
+          [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+          [CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET, "true"],
+        ],
+        onHttpRequest: (request) => {
+          if (request.method === "GET") {
+            return Effect.succeed(new Response("not found", { status: 404 }));
+          }
+          return Effect.die(`Unexpected state-changing ${request.method} ${request.url}`);
+        },
+      });
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBeNull();
+        expect(harness.requests.map((request) => request.method)).toEqual(["GET"]);
+        expect(yield* link.linkState()).toMatchObject({
+          linked: true,
+          linkRevoked: true,
+          cloudUserId: "user-123",
+        });
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     },
   );

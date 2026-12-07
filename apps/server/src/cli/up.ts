@@ -327,7 +327,11 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (!confirmed) return yield* Console.log("Nothing changed.");
   }
 
+  const hadReplaceRevokedBefore = hasCloudPublicConfig
+    ? yield* CliState.readCliReplaceRevokedLink
+    : false;
   let linkedForConnect = false;
+  let markedReplaceRevoked = false;
   if (routes.connect && !current.connect) {
     const linked = yield* linkEnvironmentForConnect({
       headless: flags.headless,
@@ -349,20 +353,22 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) ||
       Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
       Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG));
-    if (yield* CliState.readCliDesiredCloudLink) {
-      if (hasStoredLink) {
+    if (hasStoredLink) {
+      yield* requireConnectAllowed;
+      if (yield* CliState.readCliDesiredCloudLink) {
         yield* CliState.setCliReplaceRevokedLink(true);
+        markedReplaceRevoked = true;
+      } else {
+        const linked = yield* linkEnvironmentForConnect({
+          headless: flags.headless,
+          installRelayClient: true,
+        });
+        if (linked === null) return;
+        linkedForConnect = true;
+        yield* Console.log(
+          `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
+        );
       }
-    } else if (hasStoredLink) {
-      const linked = yield* linkEnvironmentForConnect({
-        headless: flags.headless,
-        installRelayClient: true,
-      });
-      if (linked === null) return;
-      linkedForConnect = true;
-      yield* Console.log(
-        `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
-      );
     }
   }
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
@@ -380,13 +386,17 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, { T3CODE_LAN: previousLan }).pipe(
         Effect.andThen(
-          !linkedForConnect
-            ? Effect.void
-            : current.connect
+          linkedForConnect
+            ? current.connect
               ? CliState.setCliDesiredCloudLink(false)
               : priorPublishOnly
-                ? CliState.setCliDesiredCloudLink(true, "publish_only")
-                : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
+                ? CliState.setCliDesiredCloudLink(true, "publish_only").pipe(
+                    Effect.andThen(CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)),
+                  )
+                : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid)
+            : markedReplaceRevoked
+              ? CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)
+              : Effect.void,
         ),
       )
     : Effect.void;

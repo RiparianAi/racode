@@ -13,7 +13,10 @@ import { vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
-import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../cloud/config.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+} from "../cloud/config.ts";
 import { connectCommand, upCommand } from "./up.ts";
 
 // T3 Connect's flows run only in builds with its public config, and they call
@@ -183,6 +186,137 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
           expect(events).toEqual(["restart"]);
           expect(link.replaceRevoked).toBe(true);
+        }),
+    );
+
+    it.effect(
+      "t3 connect rolls back replacement intent when service setup fails on a stopped CLI-linked service",
+      () =>
+        Effect.gen(function* () {
+          events.length = 0;
+          link.desired = true;
+          link.mode = "managed";
+          link.replaceRevoked = false;
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-connect-rollback-replace-test-",
+          });
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
+            "old-cred",
+          );
+          yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
+          vi.spyOn(BootService, "layer").mockReturnValue(
+            Layer.succeed(
+              BootService.BootService,
+              BootService.BootService.of({
+                status: Effect.succeed({
+                  supported: true,
+                  installed: true,
+                  current: false,
+                  problems: ["service-stopped"],
+                  unitPath: "/home/me/.config/systemd/user/t3code.service",
+                  logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+                }),
+                withStopped: (operation) => operation,
+                restart: Effect.die("restart should not run when install fails"),
+                install: () =>
+                  Effect.fail(
+                    new BootService.BootServicePrerequisiteError({
+                      problem: "user-manager-unavailable",
+                    }),
+                  ),
+                uninstall: Effect.succeed(false),
+              }),
+            ),
+          );
+
+          yield* Command.runWith(connectCommand, { version: packageJson.version })([
+            "--base-dir",
+            baseDir,
+          ]).pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+                Layer.fresh(TestConsole.layer),
+              ),
+            ),
+          );
+
+          expect(events).toEqual([]);
+          expect(link.replaceRevoked).toBe(false);
+        }),
+    );
+
+    it.effect(
+      "t3 connect refuses a stopped app-linked service when managed policy disables Connect before OAuth",
+      () =>
+        Effect.gen(function* () {
+          events.length = 0;
+          link.desired = false;
+          link.mode = "managed";
+          link.replaceRevoked = false;
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-connect-policy-stopped-test-",
+          });
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${CLOUD_ENDPOINT_RUNTIME_CONFIG}.bin`,
+            "{}",
+          );
+          const policyPath = `${baseDir}/policy.json`;
+          yield* fs.writeFileString(
+            policyPath,
+            JSON.stringify({
+              schemaVersion: 1,
+              organization: "Acme Corp",
+              limits: { connect: false },
+            }),
+          );
+          yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
+          vi.spyOn(BootService, "layer").mockReturnValue(
+            Layer.succeed(
+              BootService.BootService,
+              BootService.BootService.of({
+                status: Effect.succeed({
+                  supported: true,
+                  installed: true,
+                  current: true,
+                  problems: ["service-stopped"],
+                  unitPath: "/home/me/.config/systemd/user/t3code.service",
+                  logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+                }),
+                withStopped: (operation) => operation,
+                restart: Effect.die("restart should not run when policy disables connect"),
+                install: () => Effect.die("install should not run"),
+                uninstall: Effect.succeed(false),
+              }),
+            ),
+          );
+
+          const exit = yield* Command.runWith(connectCommand, { version: packageJson.version })([
+            "--base-dir",
+            baseDir,
+          ]).pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(
+                  ConfigProvider.fromEnv({ env: { T3CODE_DEV_MANAGED_POLICY_PATH: policyPath } }),
+                ),
+                Layer.fresh(TestConsole.layer),
+              ),
+            ),
+            Effect.exit,
+          );
+
+          expect(exit._tag).toBe("Failure");
+          expect(events).toEqual([]);
+          expect(link.desired).toBe(false);
+          expect(link.replaceRevoked).toBe(false);
         }),
     );
   },
