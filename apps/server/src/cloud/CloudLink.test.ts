@@ -119,7 +119,9 @@ const withService = <A, E>(
         getEnvironmentId: Effect.succeed(EnvironmentId.make("environment-1")),
       }),
       Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void }),
-      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({}),
+      Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
+        withLinkStateLock: (effect) => effect,
+      }),
       ManagedPolicy.layerTest(),
       Layer.mock(ConnectReachability.ConnectReachability)({
         latest: Effect.succeedNone,
@@ -261,7 +263,10 @@ it.effect("unlinks on startup and refuses to link when the policy turns Connect 
         limits: { connect: false },
       }),
       Layer.mock(ConnectReachability.ConnectReachability)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+        revokeCloudConnectAccess: () => Effect.void,
+        hasActiveCloudConnectAccess: () => Effect.succeed(false),
+      }),
       Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
       Layer.mock(HttpServer.HttpServer)({
         address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),

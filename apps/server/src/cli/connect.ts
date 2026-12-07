@@ -392,7 +392,10 @@ type RelayUnlinkResult =
   | { readonly status: "revoked" }
   | { readonly status: "not-linked" };
 
-type CloudDisconnectOperation = "live-server-unlink" | "relay-environment-unlink";
+type CloudDisconnectOperation =
+  | "live-server-unlink"
+  | "relay-environment-unlink"
+  | "revoke-cloud-connect-access";
 
 const logCloudDisconnectFailure = (
   operation: CloudDisconnectOperation,
@@ -490,6 +493,14 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   const liveResult = yield* runLiveCloudUnlink();
   const relayResult = yield* Effect.exit(unlinkRelayEnvironment());
   yield* CliState.clearPersistedCloudLink;
+  const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+  yield* environmentAuth
+    .revokeCloudConnectAccess()
+    .pipe(
+      Effect.catchCause((cause) =>
+        logCloudDisconnectFailure("revoke-cloud-connect-access", options.clearAuthorization, cause),
+      ),
+    );
 
   if (options.clearAuthorization) {
     const tokens = yield* CliTokenManager.CloudCliTokenManager;

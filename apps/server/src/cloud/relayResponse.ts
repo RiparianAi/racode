@@ -1,4 +1,4 @@
-import { RelayProtectedError } from "@t3tools/contracts/relay";
+import { RelayAuthInvalidReason, RelayProtectedError } from "@t3tools/contracts/relay";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -12,6 +12,8 @@ export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
   {
     rejection: Schema.Literals(["unauthorized", "forbidden", "rejected", "unavailable"]),
     description: Schema.String,
+    /** Set when the relay returned a schema-decoded `RelayAuthInvalidError`. */
+    authInvalidReason: Schema.optionalKey(RelayAuthInvalidReason),
     /** How long the relay asked callers to wait (`Retry-After`) before retrying. */
     retryAfterMillis: Schema.optionalKey(Schema.Number),
   },
@@ -20,6 +22,10 @@ export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
     return this.description;
   }
 }
+
+export const isConfirmedRelayAuthInvalidReason = (
+  reason: RelayAuthInvalidReason | undefined,
+): boolean => reason === "invalid_bearer" || reason === "not_authorized";
 
 const isRelayRequestError = Schema.is(RelayRequestError);
 
@@ -99,7 +105,15 @@ export const filterRelayResponse = Effect.fn("cloud.filter_relay_response")(func
     return yield* new RelayRequestError({ rejection: "unavailable", description });
   }
   if (response.status === 401) {
-    return yield* new RelayRequestError({ rejection: "unauthorized", description });
+    const authInvalidReason =
+      Option.isSome(decoded) && decoded.value._tag === "RelayAuthInvalidError"
+        ? decoded.value.reason
+        : undefined;
+    return yield* new RelayRequestError({
+      rejection: "unauthorized",
+      description,
+      ...(authInvalidReason === undefined ? {} : { authInvalidReason }),
+    });
   }
   if (response.status === 403) {
     return yield* new RelayRequestError({ rejection: "forbidden", description });

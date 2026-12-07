@@ -277,6 +277,7 @@ const HTTP_ROUTER_CONFIG = {
 
 // Skip Effect's default 20 s grace; WebSocket scope finalizers already close connections gracefully.
 const HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS = 0;
+const CLOUD_LINK_STATUS_POLL_INTERVAL = Duration.seconds(30);
 const layerResourceAttribution = ResourceAttribution.layer;
 const layerApplicationObservability = EventLoopMonitor.layer.pipe(
   Layer.provideMerge(Observability.layer),
@@ -1289,6 +1290,16 @@ const layerMakeServer = Layer.unwrap(
               );
             yield* endpointRuntime.recoveryRequests.pipe(
               Stream.runForEach(recoverManagedTunnel),
+              Effect.forkScoped,
+            );
+            yield* cloudLink.checkLinkStatus().pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterrupts(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning("Failed to check T3 Connect link status", { cause }),
+              ),
+              Effect.andThen(Effect.sleep(CLOUD_LINK_STATUS_POLL_INTERVAL)),
+              Effect.forever,
               Effect.forkScoped,
             );
             yield* watchManagedTunnelOrigin({

@@ -18,6 +18,13 @@ export const RELAY_ENVIRONMENT_CREDENTIAL_SECRET = "cloud-relay-environment-cred
 export const PUBLISH_AGENT_ACTIVITY_SECRET = "cloud-publish-agent-activity";
 export const HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET = "cloud-hold-webhooks-while-offline";
 export const CLOUD_LINK_REVOKED = "cloud-link-revoked";
+export const CLOUD_LINK_REVOKED_CONFIRMED = "confirmed";
+
+export function isCloudLinkConfirmedRevoked(value: Option.Option<Uint8Array>): boolean {
+  return (
+    Option.isSome(value) && new TextDecoder().decode(value.value) === CLOUD_LINK_REVOKED_CONFIRMED
+  );
+}
 
 export const encodeEndpointRuntimeConfigJson = Schema.encodeEffect(
   Schema.fromJsonString(RelayManagedEndpointRuntimeConfig),
