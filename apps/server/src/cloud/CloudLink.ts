@@ -559,9 +559,6 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const linkStateGenerationRef = yield* Ref.make(0);
-  // Tracks a stored credential after POST /v1/client/environment-links starts so a lost response
-  // retry does not probe the rotated old credential and misclassify rotation as revocation.
-  const reconcileLinkPostAttemptedForCredentialRef = yield* Ref.make<string | null>(null);
   const unsupportedProbeUntilRef = yield* Ref.make<{
     readonly relayUrl: string;
     readonly untilMillis: number;
@@ -909,7 +906,6 @@ const make = Effect.gen(function* () {
       yield* setCliReplaceRevokedLink(false).pipe(withSecrets);
       yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
-      yield* Ref.set(reconcileLinkPostAttemptedForCredentialRef, null);
       yield* Ref.set(unsupportedProbeUntilRef, null);
       yield* awarenessRelay.requestCatchUp();
       if (endpointRuntimeJson !== null) {
@@ -1000,13 +996,6 @@ const make = Effect.gen(function* () {
             },
         origin: parsedOrigin.origin,
       });
-      const currentCredentialBeforePost = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
-      if (Option.isSome(currentCredentialBeforePost)) {
-        yield* Ref.set(
-          reconcileLinkPostAttemptedForCredentialRef,
-          bytesToString(currentCredentialBeforePost.value),
-        );
-      }
       const link = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-links`,
         token: token.accessToken,
@@ -1018,14 +1007,7 @@ const make = Effect.gen(function* () {
         },
         schema: RelayEnvironmentLinkResponse,
         timeout: MANAGED_ENDPOINT_PROVISION_REQUEST_TIMEOUT,
-      }).pipe(
-        Effect.tapError((error) =>
-          shouldRetryCloudLink(error)
-            ? Effect.void
-            : Ref.set(reconcileLinkPostAttemptedForCredentialRef, null),
-        ),
-        Effect.onInterrupt(() => Ref.set(reconcileLinkPostAttemptedForCredentialRef, null)),
-      );
+      });
       yield* setCliDesiredCloudLink(true, mode).pipe(withSecrets);
       yield* applyCloudRelayConfig(
         {
@@ -1096,7 +1078,6 @@ const make = Effect.gen(function* () {
         yield* secrets.set(CLOUD_LINK_REVOKED, stringToBytes(nextRevokedValue));
         if (input.confirmed) {
           yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
-          yield* Ref.set(reconcileLinkPostAttemptedForCredentialRef, null);
           yield* Ref.set(unsupportedProbeUntilRef, null);
           // Revoke sessions/grants before waiting on connector shutdown, and always clear
           // ManagedEndpointRuntime's desired config so an in-flight install cannot spawn later.
@@ -1132,11 +1113,6 @@ const make = Effect.gen(function* () {
               : ({ _tag: "done", result: { status: "not_linked" } } as const);
           }
 
-          const credential = bytesToString(credentialBytes.value);
-          if ((yield* Ref.get(reconcileLinkPostAttemptedForCredentialRef)) === credential) {
-            return { _tag: "done", result: { status: "unavailable" } } as const;
-          }
-
           if (
             options?.ignoreIdleGate !== true &&
             !(yield* environmentAuth.hasActiveCloudConnectAccess())
@@ -1162,7 +1138,7 @@ const make = Effect.gen(function* () {
           return {
             _tag: "probe",
             relayUrl: normalizedRelayUrl,
-            credential,
+            credential: bytesToString(credentialBytes.value),
             startGeneration: yield* Ref.get(linkStateGenerationRef),
           } as const;
         }),
@@ -1266,29 +1242,20 @@ const make = Effect.gen(function* () {
     if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
       return null;
     }
-    const [currentCredential, attemptedCredential] = yield* Effect.all([
-      secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
-      Ref.get(reconcileLinkPostAttemptedForCredentialRef),
-    ]);
-    const retryingAfterLinkPost =
-      attemptedCredential !== null &&
-      Option.isSome(currentCredential) &&
-      bytesToString(currentCredential.value) === attemptedCredential;
-    if (!retryingAfterLinkPost) {
-      // Check an existing stored link before reconciling even when idle so startup does not
-      // recreate a link that was revoked on the relay while the server was stopped.
-      const status = yield* checkLinkStatus({ ignoreIdleGate: true });
-      if (status.status === "unavailable" || status.status === "superseded") {
-        return yield* new RelayRequestError({
-          rejection: "unavailable",
-          description:
-            "Could not verify the stored T3 Connect link status before reconciling. Retrying when the relay is available.",
-        });
-      }
-      const replaceRevokedLink = yield* readCliReplaceRevokedLink.pipe(withSecrets);
-      if (status.status === "revoked" && !replaceRevokedLink) {
-        return null;
-      }
+    const hadReplaceRevokedLink = yield* readCliReplaceRevokedLink.pipe(withSecrets);
+    // Check an existing stored link before reconciling even when idle so startup does not
+    // recreate a link that was revoked on the relay while the server was stopped.
+    const status = yield* checkLinkStatus({ ignoreIdleGate: true });
+    if (status.status === "unavailable" || status.status === "superseded") {
+      return yield* new RelayRequestError({
+        rejection: "unavailable",
+        description:
+          "Could not verify the stored T3 Connect link status before reconciling. Retrying when the relay is available.",
+      });
+    }
+    const replaceRevokedLink = yield* readCliReplaceRevokedLink.pipe(withSecrets);
+    if (status.status === "revoked" && !replaceRevokedLink) {
+      return null;
     }
     return yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
@@ -1296,11 +1263,28 @@ const make = Effect.gen(function* () {
           return null;
         }
         const allowReplaceRevoked = yield* readCliReplaceRevokedLink.pipe(withSecrets);
-        if (
-          isCloudLinkConfirmedRevoked(yield* secrets.get(CLOUD_LINK_REVOKED)) &&
-          !allowReplaceRevoked
-        ) {
+        const [revokedBytes, endpointRuntimeConfig, mode, directManualEndpoint] = yield* Effect.all(
+          [
+            secrets.get(CLOUD_LINK_REVOKED),
+            secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+            readCliDesiredLinkMode.pipe(withSecrets),
+            resolveDirectManualEndpoint,
+          ],
+        );
+        if (isCloudLinkConfirmedRevoked(revokedBytes) && !allowReplaceRevoked) {
           return null;
+        }
+        // An already-linked publish-only host confirmed active by the relay needs no re-POST
+        // on ordinary startup, avoiding unnecessary credential rotation.
+        if (
+          status.status === "active" &&
+          mode === "publish_only" &&
+          !hadReplaceRevokedLink &&
+          Option.isNone(revokedBytes) &&
+          Option.isNone(endpointRuntimeConfig) &&
+          directManualEndpoint === null
+        ) {
+          return mode;
         }
         return yield* reconcileDesiredCloudLinkWith(localOrigin, {
           replaceRevokedLink: allowReplaceRevoked,
@@ -1812,7 +1796,6 @@ const make = Effect.gen(function* () {
           );
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
           yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
-          yield* Ref.set(reconcileLinkPostAttemptedForCredentialRef, null);
           yield* Ref.set(unsupportedProbeUntilRef, null);
           yield* environmentAuth.revokeCloudConnectAccess();
           return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;

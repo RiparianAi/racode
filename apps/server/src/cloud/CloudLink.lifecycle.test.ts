@@ -2303,60 +2303,13 @@ describe("checkLinkStatus and revocation invariants", () => {
   );
 
   it.effect(
-    "does not misclassify a committed link credential rotation as revocation when the link POST response is lost",
+    "skips re-posting an already-linked publish-only host once the status probe confirms it is active",
     () => {
-      let rotated = false;
-      let linkPosts = 0;
       const harness = makeRealAuthCloudHarness({
         initialSecrets: [...linkedSecrets(), [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"]],
         onHttpRequest: (request) => {
           if (request.method === "GET") {
-            if (rotated) {
-              return Effect.succeed(
-                Response.json(
-                  {
-                    _tag: "RelayAuthInvalidError",
-                    code: "auth_invalid",
-                    reason: "invalid_bearer",
-                    traceId: "trace-rotated-old-cred",
-                  },
-                  { status: 401 },
-                ),
-              );
-            }
             return Effect.succeed(Response.json({ ok: true }));
-          }
-          if (request.url.endsWith("/v1/client/environment-link-challenges")) {
-            return Effect.succeed(
-              Response.json({
-                challenge: "challenge-rotate",
-                expiresAt: "2099-01-01T00:00:00.000Z",
-              }),
-            );
-          }
-          if (request.url.endsWith("/v1/client/environment-links")) {
-            linkPosts += 1;
-            rotated = true;
-            if (linkPosts === 1) {
-              // Relay committed the rotation, then the response was lost in transit.
-              return Effect.succeed(new Response("bad gateway", { status: 502 }));
-            }
-            return Effect.succeed(
-              Response.json({
-                ok: true,
-                cloudUserId: "user-123",
-                environmentId: "env_123",
-                endpoint: {
-                  httpBaseUrl: "http://127.0.0.1:3773",
-                  wsBaseUrl: "ws://127.0.0.1:3773",
-                  providerKind: "manual",
-                },
-                endpointRuntime: null,
-                relayIssuer: "https://relay.example.test",
-                environmentCredential: "env-cred-rotated",
-                cloudMintPublicKey: cloudMintKeys.publicKey,
-              }),
-            );
           }
           return Effect.die(`Unexpected ${request.method} ${request.url}`);
         },
@@ -2364,36 +2317,13 @@ describe("checkLinkStatus and revocation invariants", () => {
 
       return Effect.gen(function* () {
         const link = yield* CloudLink.CloudLink;
-        const sessions = yield* SessionStore.SessionStore;
-        const activeSession = yield* sessions.issue({
-          subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
-          method: "dpop-access-token",
-          proofKeyThumbprint: "rotate-retry-jkt",
-          ttl: Duration.hours(1),
-        });
-
-        // Attempt 1 probes active, then loses the link POST response after relay rotated credential.
-        const firstFailure = yield* link
-          .reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")
-          .pipe(Effect.flip);
-        expect(CloudLink.shouldRetryCloudLink(firstFailure)).toBe(true);
-        expect(harness.values.has(CLOUD_LINK_REVOKED)).toBe(false);
-
-        // A concurrent status check during retry must not probe the old rotated credential and revoke.
-        expect(yield* link.checkLinkStatus()).toEqual({ status: "unavailable" });
-        expect((yield* sessions.verify(activeSession.token)).sessionId).toBe(
-          activeSession.sessionId,
-        );
-
-        // Attempt 2 skips probing the old credential and completes with the rotated credential.
         expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
           "publish_only",
         );
-        expect(harness.values.has(CLOUD_LINK_REVOKED)).toBe(false);
+        expect(harness.requests.map((request) => request.method)).toEqual(["GET"]);
         expect(
           new TextDecoder().decode(harness.values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
-        ).toBe("env-cred-rotated");
-        expect(harness.requests.filter((request) => request.method === "GET")).toHaveLength(1);
+        ).toBe("env-cred-1");
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     },
   );
