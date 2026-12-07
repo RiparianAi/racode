@@ -71,6 +71,7 @@ import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
+  CLOUD_CLI_RECONCILED_ENDPOINT_SECRET,
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
@@ -889,6 +890,7 @@ const make = Effect.gen(function* () {
         : null;
       yield* endpointRuntime.applyConfig(null);
       yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
+      yield* secrets.remove(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET);
       // Store runtime config last so partial writes cannot appear managed or respawn a stale tunnel.
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
 
@@ -980,6 +982,9 @@ const make = Effect.gen(function* () {
         },
         schema: RelayEnvironmentLinkChallengeResponse,
       });
+      const advertisedEndpointHttpBaseUrl = directManualEndpoint
+        ? directManualEndpoint.httpBaseUrl
+        : parsedOrigin.httpBaseUrl;
       const proof = yield* makeCloudLinkProof({
         challenge: challenge.challenge,
         relayIssuer: relayUrl,
@@ -1024,6 +1029,10 @@ const make = Effect.gen(function* () {
           replaceRevokedLink: options?.replaceRevokedLink === true,
           preserveCliDesiredLink: true,
         },
+      );
+      yield* secrets.set(
+        CLOUD_CLI_RECONCILED_ENDPOINT_SECRET,
+        stringToBytes(advertisedEndpointHttpBaseUrl),
       );
       return mode;
     },
@@ -1263,28 +1272,45 @@ const make = Effect.gen(function* () {
           return null;
         }
         const allowReplaceRevoked = yield* readCliReplaceRevokedLink.pipe(withSecrets);
-        const [revokedBytes, endpointRuntimeConfig, mode, directManualEndpoint] = yield* Effect.all(
-          [
-            secrets.get(CLOUD_LINK_REVOKED),
-            secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
-            readCliDesiredLinkMode.pipe(withSecrets),
-            resolveDirectManualEndpoint,
-          ],
-        );
+        const [
+          revokedBytes,
+          endpointRuntimeConfig,
+          cloudMintPublicKey,
+          reconciledEndpointBytes,
+          mode,
+          directManualEndpoint,
+        ] = yield* Effect.all([
+          secrets.get(CLOUD_LINK_REVOKED),
+          secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+          secrets.get(CLOUD_MINT_PUBLIC_KEY),
+          secrets.get(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET),
+          readCliDesiredLinkMode.pipe(withSecrets),
+          resolveDirectManualEndpoint,
+        ]);
         if (isCloudLinkConfirmedRevoked(revokedBytes) && !allowReplaceRevoked) {
           return null;
         }
         // An already-linked publish-only host confirmed active by the relay needs no re-POST
-        // on ordinary startup, avoiding unnecessary credential rotation.
+        // on ordinary startup once its mint key is present and its advertised endpoint matches.
         if (
           status.status === "active" &&
           mode === "publish_only" &&
           !hadReplaceRevokedLink &&
           Option.isNone(revokedBytes) &&
           Option.isNone(endpointRuntimeConfig) &&
-          directManualEndpoint === null
+          Option.isSome(cloudMintPublicKey) &&
+          Option.isSome(reconciledEndpointBytes)
         ) {
-          return mode;
+          const expectedEndpointHttpBaseUrl =
+            directManualEndpoint !== null
+              ? directManualEndpoint.httpBaseUrl
+              : yield* Effect.try({
+                  try: () => parseManagedEndpointLocalOrigin(localOrigin).httpBaseUrl,
+                  catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
+                });
+          if (bytesToString(reconciledEndpointBytes.value) === expectedEndpointHttpBaseUrl) {
+            return mode;
+          }
         }
         return yield* reconcileDesiredCloudLinkWith(localOrigin, {
           replaceRevokedLink: allowReplaceRevoked,
@@ -1788,6 +1814,7 @@ const make = Effect.gen(function* () {
               secrets.remove(CLOUD_MINT_PUBLIC_KEY),
               secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
               secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
+              secrets.remove(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET),
               secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
               secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
               secrets.remove(CLOUD_LINK_REVOKED),

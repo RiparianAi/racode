@@ -53,6 +53,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import {
   CLOUD_CLI_DESIRED_LINK_SECRET,
+  CLOUD_CLI_RECONCILED_ENDPOINT_SECRET,
   CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET,
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
@@ -2303,13 +2304,43 @@ describe("checkLinkStatus and revocation invariants", () => {
   );
 
   it.effect(
-    "skips re-posting an already-linked publish-only host once the status probe confirms it is active",
+    "skips re-posting an already-linked publish-only host only when mint key is present and advertised endpoint matches",
     () => {
       const harness = makeRealAuthCloudHarness({
-        initialSecrets: [...linkedSecrets(), [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"]],
+        initialSecrets: [
+          ...linkedSecrets(),
+          [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
+          [CLOUD_CLI_RECONCILED_ENDPOINT_SECRET, "http://127.0.0.1:3773"],
+        ],
         onHttpRequest: (request) => {
           if (request.method === "GET") {
             return Effect.succeed(Response.json({ ok: true }));
+          }
+          if (request.url.endsWith("/v1/client/environment-link-challenges")) {
+            return Effect.succeed(
+              Response.json({
+                challenge: "challenge-repair",
+                expiresAt: "2099-01-01T00:00:00.000Z",
+              }),
+            );
+          }
+          if (request.url.endsWith("/v1/client/environment-links")) {
+            return Effect.succeed(
+              Response.json({
+                ok: true,
+                cloudUserId: "user-123",
+                environmentId: "env_123",
+                endpoint: {
+                  httpBaseUrl: "http://127.0.0.1:3773",
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  providerKind: "manual",
+                },
+                endpointRuntime: null,
+                relayIssuer: "https://relay.example.test",
+                environmentCredential: "env-cred-repaired",
+                cloudMintPublicKey: cloudMintKeys.publicKey,
+              }),
+            );
           }
           return Effect.die(`Unexpected ${request.method} ${request.url}`);
         },
@@ -2317,13 +2348,36 @@ describe("checkLinkStatus and revocation invariants", () => {
 
       return Effect.gen(function* () {
         const link = yield* CloudLink.CloudLink;
+        // Complete link with matching endpoint skips POST.
         expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
           "publish_only",
         );
         expect(harness.requests.map((request) => request.method)).toEqual(["GET"]);
+
+        // Removing a previously advertised manual endpoint forces reconciliation to update the relay.
+        harness.values.set(
+          CLOUD_CLI_RECONCILED_ENDPOINT_SECRET,
+          new TextEncoder().encode("https://old-manual.example.test"),
+        );
+        expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+          "publish_only",
+        );
         expect(
-          new TextDecoder().decode(harness.values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
-        ).toBe("env-cred-1");
+          new TextDecoder().decode(harness.values.get(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET)),
+        ).toBe("http://127.0.0.1:3773");
+
+        // Missing mint public key (interrupted link install) also forces repair reconciliation.
+        const requestsBeforeMissingKey = harness.requests.length;
+        harness.values.delete(CLOUD_MINT_PUBLIC_KEY);
+        expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+          "publish_only",
+        );
+        expect(harness.requests.slice(requestsBeforeMissingKey).map((r) => r.method)).toEqual([
+          "GET",
+          "POST",
+          "POST",
+        ]);
+        expect(harness.values.has(CLOUD_MINT_PUBLIC_KEY)).toBe(true);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     },
   );
