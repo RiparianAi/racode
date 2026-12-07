@@ -18,6 +18,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -806,7 +807,14 @@ it.effect(
 
       // Case 2: in-process switch holding withLinkStateLock blocks publishThread until the
       // replacement URL, issuer, and credential commit together.
-      const serialized = yield* makeTestRelay();
+      const workerReadPreference = yield* Deferred.make<void>();
+      const serialized = yield* makeTestRelay({
+        onSecretRead: (name) => {
+          if (name === PUBLISH_AGENT_ACTIVITY_SECRET) {
+            Deferred.doneUnsafe(workerReadPreference, Exit.void);
+          }
+        },
+      });
       const midSwitch = yield* Deferred.make<void>();
       const releaseSwitch = yield* Deferred.make<void>();
       const switchFiber = yield* Effect.forkScoped(
@@ -833,7 +841,12 @@ it.effect(
       yield* Deferred.await(midSwitch);
 
       const publishFiber = yield* Effect.forkScoped(serialized.relay.publishThread(THREAD_ID));
+      yield* Deferred.await(workerReadPreference);
       yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      // The publish worker has read PUBLISH_AGENT_ACTIVITY_SECRET and must now be parked on
+      // withLinkStateLock before reading RELAY_URL_SECRET.
+      assert.isFalse(serialized.secretReads.includes(RELAY_URL_SECRET));
       assert.equal(serialized.publications.length, 0);
 
       yield* Deferred.succeed(releaseSwitch, undefined);
