@@ -12,7 +12,12 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
-import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED } from "../cloud/config.ts";
+import {
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINK_REVOKED,
+  CLOUD_LINKED_USER_ID,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+} from "../cloud/config.ts";
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
@@ -322,15 +327,43 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (!confirmed) return yield* Console.log("Nothing changed.");
   }
 
+  let linkedForConnect = false;
   if (routes.connect && !current.connect) {
     const linked = yield* linkEnvironmentForConnect({
       headless: flags.headless,
       installRelayClient: true,
     });
     if (linked === null) return;
+    linkedForConnect = true;
     yield* Console.log(
       `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
     );
+  } else if (
+    routes.connect &&
+    current.connect &&
+    Option.getOrNull(flags.connect) === true &&
+    (!before.service.installed || stopped)
+  ) {
+    const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const hasStoredLink =
+      Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) ||
+      Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
+      Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG));
+    if (yield* CliState.readCliDesiredCloudLink) {
+      if (hasStoredLink) {
+        yield* CliState.setCliReplaceRevokedLink(true);
+      }
+    } else if (hasStoredLink) {
+      const linked = yield* linkEnvironmentForConnect({
+        headless: flags.headless,
+        installRelayClient: true,
+      });
+      if (linked === null) return;
+      linkedForConnect = true;
+      yield* Console.log(
+        `✓ Signed in to T3 Connect${linked.identity ? ` as ${linked.identity}` : ""}`,
+      );
+    }
   }
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
   const unlinkFailed =
@@ -347,11 +380,13 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, { T3CODE_LAN: previousLan }).pipe(
         Effect.andThen(
-          !routes.connect || current.connect
+          !linkedForConnect
             ? Effect.void
-            : priorPublishOnly
-              ? CliState.setCliDesiredCloudLink(true, "publish_only")
-              : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
+            : current.connect
+              ? CliState.setCliDesiredCloudLink(false)
+              : priorPublishOnly
+                ? CliState.setCliDesiredCloudLink(true, "publish_only")
+                : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid),
         ),
       )
     : Effect.void;

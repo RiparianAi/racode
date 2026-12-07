@@ -13,7 +13,8 @@ import { vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
-import { upCommand } from "./up.ts";
+import { RELAY_ENVIRONMENT_CREDENTIAL_SECRET } from "../cloud/config.ts";
+import { connectCommand, upCommand } from "./up.ts";
 
 // T3 Connect's flows run only in builds with its public config, and they call
 // the relay; this file swaps in the link and unlink steps.
@@ -22,15 +23,22 @@ const events = vi.hoisted((): Array<string> => []);
 const link = vi.hoisted(() => ({
   desired: false,
   mode: "managed" as "managed" | "publish_only",
+  replaceRevoked: false,
 }));
 vi.mock("../cloud/CliState.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../cloud/CliState.ts")>()),
   readCliDesiredCloudLink: Effect.sync(() => link.desired),
   readCliDesiredLinkMode: Effect.sync(() => link.mode),
+  readCliReplaceRevokedLink: Effect.sync(() => link.replaceRevoked),
+  setCliReplaceRevokedLink: (replace: boolean) =>
+    Effect.sync(() => {
+      link.replaceRevoked = replace;
+    }),
   setCliDesiredCloudLink: (desired: boolean, mode: "managed" | "publish_only" = "managed") =>
     Effect.sync(() => {
       link.desired = desired;
       link.mode = mode;
+      if (!desired) link.replaceRevoked = false;
     }),
 }));
 vi.mock("../cloud/publicConfig.ts", async (importOriginal) => ({
@@ -114,11 +122,68 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         expect(events).toEqual(input.events);
         expect(link).toEqual(
           input.prior === null
-            ? { desired: false, mode: "managed" }
-            : { desired: true, mode: input.prior },
+            ? { desired: false, mode: "managed", replaceRevoked: false }
+            : { desired: true, mode: input.prior, replaceRevoked: false },
         );
         expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe("T3CODE_LAN=false\n");
       }),
+    );
+
+    it.effect(
+      "t3 connect records replacement intent when starting a stopped service with an existing link",
+      () =>
+        Effect.gen(function* () {
+          events.length = 0;
+          link.desired = true;
+          link.mode = "managed";
+          link.replaceRevoked = false;
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-stopped-test-" });
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
+            "old-cred",
+          );
+          yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
+          vi.spyOn(BootService, "layer").mockReturnValue(
+            Layer.succeed(
+              BootService.BootService,
+              BootService.BootService.of({
+                status: Effect.succeed({
+                  supported: true,
+                  installed: true,
+                  current: true,
+                  problems: ["service-stopped"],
+                  unitPath: "/home/me/.config/systemd/user/t3code.service",
+                  logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+                }),
+                withStopped: (operation) => operation,
+                restart: Effect.sync(() => {
+                  events.push("restart");
+                  return "restarted" as const;
+                }),
+                install: () => Effect.die("an installed, current service is not reinstalled"),
+                uninstall: Effect.succeed(false),
+              }),
+            ),
+          );
+
+          yield* Command.runWith(connectCommand, { version: packageJson.version })([
+            "--base-dir",
+            baseDir,
+          ]).pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+                Layer.fresh(TestConsole.layer),
+              ),
+            ),
+          );
+
+          expect(events).toEqual(["restart"]);
+          expect(link.replaceRevoked).toBe(true);
+        }),
     );
   },
 );

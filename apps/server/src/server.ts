@@ -1292,18 +1292,39 @@ const layerMakeServer = Layer.unwrap(
               Stream.runForEach(recoverManagedTunnel),
               Effect.forkScoped,
             );
-            const runLinkStatusCheck = cloudLink.checkLinkStatus().pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterrupts(cause)
-                  ? Effect.interrupt
-                  : Effect.logWarning("Failed to check T3 Connect link status", { cause }),
-              ),
-              Effect.asVoid,
-            );
-            // Complete the first check before startup reconciliation can relink a revoked host.
-            yield* runLinkStatusCheck;
+            const wantsCliLink = hasCloudPublicConfig
+              ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to read the desired T3 Connect link", { cause }).pipe(
+                      Effect.as(false),
+                    ),
+                  ),
+                )
+              : false;
+            const replaceRevokedLink = wantsCliLink
+              ? yield* CloudCliState.readCliReplaceRevokedLink.pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to read the T3 Connect relink replacement marker", {
+                      cause,
+                    }).pipe(Effect.as(false)),
+                  ),
+                )
+              : false;
+            const runLinkStatusCheck = (options?: { readonly ignoreIdleGate?: boolean }) =>
+              cloudLink.checkLinkStatus(options).pipe(
+                Effect.catchCause((cause) =>
+                  Cause.hasInterrupts(cause)
+                    ? Effect.interrupt
+                    : Effect.logWarning("Failed to check T3 Connect link status", { cause }),
+                ),
+                Effect.asVoid,
+              );
+            // Complete the first check before startup reconciliation or legacy recovery runs.
+            // Ignore the idle gate when an explicit CLI relink is pending so revoked legacy
+            // tunnels are detected before recovery queues without contacting the relay.
+            yield* runLinkStatusCheck({ ignoreIdleGate: replaceRevokedLink });
             yield* Effect.sleep(CLOUD_LINK_STATUS_POLL_INTERVAL).pipe(
-              Effect.andThen(runLinkStatusCheck),
+              Effect.andThen(runLinkStatusCheck()),
               Effect.forever,
               Effect.forkScoped,
             );
@@ -1329,15 +1350,6 @@ const layerMakeServer = Layer.unwrap(
                 ),
               ),
             }).pipe(Effect.forkScoped);
-            const wantsCliLink = hasCloudPublicConfig
-              ? yield* CloudCliState.readCliDesiredCloudLink.pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Failed to read the desired T3 Connect link", { cause }).pipe(
-                      Effect.as(false),
-                    ),
-                  ),
-                )
-              : false;
             // Recover reads so this fiber still registers and consumes recovery requests.
             const desiredCliLinkMode = wantsCliLink
               ? yield* CloudCliState.readCliDesiredLinkMode.pipe(
@@ -1399,24 +1411,29 @@ const layerMakeServer = Layer.unwrap(
             if (registration.status === "unavailable" && !startedConfirmed) {
               yield* startConfirmedManagedTunnel;
             }
-            const replaceRevokedLink = wantsCliLink
-              ? yield* CloudCliState.readCliReplaceRevokedLink.pipe(
-                  Effect.catch((cause) =>
-                    Effect.logWarning("Failed to read the T3 Connect relink replacement marker", {
-                      cause,
-                    }).pipe(Effect.as(false)),
-                  ),
-                )
-              : false;
             const startupAction = managedTunnelStartupAction({
               wantsCliLink,
               replaceRevokedLink,
               registration,
             });
+            let shouldReconcileLink = startupAction.action === "reconcile_link";
             if (startupAction.action === "request_recovery") {
-              yield* endpointRuntime.requestRecovery(startupAction.config);
+              if (wantsCliLink && replaceRevokedLink) {
+                const recovered = yield* recoverManagedTunnel(startupAction.config);
+                if (
+                  !recovered &&
+                  (yield* cloudLink.linkState().pipe(
+                    Effect.map((state) => state.linkRevoked),
+                    Effect.orElseSucceed(() => false),
+                  ))
+                ) {
+                  shouldReconcileLink = true;
+                }
+              } else {
+                yield* endpointRuntime.requestRecovery(startupAction.config);
+              }
             }
-            if (startupAction.action === "reconcile_link") {
+            if (shouldReconcileLink) {
               const reconciledMode = yield* cloudLink
                 .reconcileDesiredLinkIfStillDesired(localOrigin)
                 .pipe(
