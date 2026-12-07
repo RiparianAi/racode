@@ -53,6 +53,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -432,6 +433,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
 /** @public */
 export const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const endpointRuntime = yield* CloudManagedEndpointRuntime.CloudManagedEndpointRuntime;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
@@ -455,33 +457,42 @@ export const make = Effect.gen(function* () {
         ),
       );
 
-  // Read RELAY_URL_SECRET before and after the credential/issuer so a concurrent relay switch
-  // (which clears RELAY_URL_SECRET first and writes it last) can never pair a new URL with an
-  // old bearer credential.
-  const readRelayConfig = Effect.gen(function* () {
-    const url = yield* readSecretString(RELAY_URL_SECRET);
-    if (!url) {
-      return null;
-    }
-    const issuer = yield* readSecretString(RELAY_ISSUER_SECRET);
-    const environmentCredential = yield* readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
-    const revoked = yield* secrets.get(CLOUD_LINK_REVOKED);
-    const cliDesiredMode = yield* readSecretString(CLOUD_CLI_DESIRED_LINK_SECRET);
-    const urlAfter = yield* readSecretString(RELAY_URL_SECRET);
-    if (!environmentCredential || urlAfter !== url || isCloudLinkConfirmedRevoked(revoked)) {
-      return null;
-    }
-    if (cliDesiredMode === "publish_only") {
-      const configuredRelayUrl = yield* relayUrlConfig.pipe(Effect.option);
+  // Serialize with link-state mutations and re-verify URL, issuer, and credential so a
+  // concurrent relay switch cannot pair one relay's URL with another relay's bearer credential.
+  const readRelayConfig = endpointRuntime.withLinkStateLock(
+    Effect.gen(function* () {
+      const url = yield* readSecretString(RELAY_URL_SECRET);
+      if (!url) {
+        return null;
+      }
+      const issuer = yield* readSecretString(RELAY_ISSUER_SECRET);
+      const environmentCredential = yield* readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+      const revoked = yield* secrets.get(CLOUD_LINK_REVOKED);
+      const cliDesiredMode = yield* readSecretString(CLOUD_CLI_DESIRED_LINK_SECRET);
+      const urlAfter = yield* readSecretString(RELAY_URL_SECRET);
+      const issuerAfter = yield* readSecretString(RELAY_ISSUER_SECRET);
+      const credentialAfter = yield* readSecretString(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
       if (
-        Option.isNone(configuredRelayUrl) ||
-        normalizeSecureRelayUrl(url) !== configuredRelayUrl.value
+        !environmentCredential ||
+        urlAfter !== url ||
+        issuerAfter !== issuer ||
+        credentialAfter !== environmentCredential ||
+        isCloudLinkConfirmedRevoked(revoked)
       ) {
         return null;
       }
-    }
-    return { url, issuer: issuer ?? url, environmentCredential };
-  });
+      if (cliDesiredMode === "publish_only") {
+        const configuredRelayUrl = yield* relayUrlConfig.pipe(Effect.option);
+        if (
+          Option.isNone(configuredRelayUrl) ||
+          normalizeSecureRelayUrl(url) !== configuredRelayUrl.value
+        ) {
+          return null;
+        }
+      }
+      return { url, issuer: issuer ?? url, environmentCredential };
+    }),
+  );
 
   const readPublishAgentActivityEnabled = readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET).pipe(
     Effect.map(isAgentActivityPublishingEnabledValue),

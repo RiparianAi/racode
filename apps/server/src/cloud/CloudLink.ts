@@ -1891,7 +1891,9 @@ const make = Effect.gen(function* () {
 
   const pushHoldWebhooksWhileOffline = Effect.fn("CloudPreferences.pushHoldWebhooksWhileOffline")(
     function* (holdWebhooksWhileOffline: boolean) {
-      const connection = yield* readRelayConnection.pipe(withSecrets);
+      const connection = yield* endpointRuntime.withLinkStateLock(
+        readRelayConnection.pipe(withSecrets),
+      );
       if (connection === null) {
         return yield* new CloudLinkNotLinkedError({});
       }

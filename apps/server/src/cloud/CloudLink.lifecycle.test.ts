@@ -20,6 +20,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import {
+  FetchHttpClient,
   HttpClient,
   HttpClientError,
   HttpClientResponse,
@@ -51,6 +52,7 @@ import {
 } from "./serviceProtocol.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
+import * as HeldHooksWaker from "../relay/HeldHooksWaker.ts";
 import {
   CLOUD_CLI_DESIRED_LINK_SECRET,
   CLOUD_CLI_RECONCILED_ENDPOINT_SECRET,
@@ -69,6 +71,8 @@ import {
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
   decodeRuntimeConfig,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  readRelayConnection,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "./config.ts";
@@ -2535,5 +2539,246 @@ describe("checkLinkStatus and revocation invariants", () => {
           expect((yield* sessions.verify(newSession.token)).sessionId).toBe(newSession.sessionId);
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
+  );
+
+  it.effect(
+    "readRelayConnection rejects torn reads, ABA relay switches, and confirmed revocations",
+    () =>
+      Effect.gen(function* () {
+        const encode = (value: string) => new TextEncoder().encode(value);
+        const values = new Map<string, Uint8Array>([
+          [RELAY_URL_SECRET, encode("https://old-relay.example.test")],
+          [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-old")],
+        ]);
+        let onGet: ((name: string) => void) | undefined;
+        const store: ServerSecretStore.ServerSecretStore["Service"] = {
+          get: (name) =>
+            Effect.sync(() => {
+              const value = Option.fromNullishOr(values.get(name));
+              onGet?.(name);
+              return value;
+            }),
+          set: (name, value) => Effect.sync(() => void values.set(name, value)),
+          create: (name, value) => Effect.sync(() => void values.set(name, value)),
+          getOrCreateRandom: () => unusedSecretStoreOperation(),
+          remove: (name) => Effect.sync(() => void values.delete(name)),
+        };
+
+        // Origin switch overlapping after URL is read must not pair old URL with new credential.
+        let switched = false;
+        onGet = (name) => {
+          if (name === RELAY_URL_SECRET && !switched) {
+            switched = true;
+            values.delete(RELAY_URL_SECRET);
+            values.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-new"));
+            values.set(RELAY_URL_SECRET, encode("https://new-relay.example.test"));
+          }
+        };
+        expect(
+          yield* readRelayConnection.pipe(
+            Effect.provideService(ServerSecretStore.ServerSecretStore, store),
+          ),
+        ).toBeNull();
+
+        // ABA switch (old -> other -> old with fresh credential) overlapping between credential
+        // read and re-verification must not pair old URL with other relay's credential.
+        values.set(RELAY_URL_SECRET, encode("https://old-relay.example.test"));
+        values.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-old"));
+        let abaStage = 0;
+        onGet = (name) => {
+          if (name === RELAY_URL_SECRET && abaStage === 0) {
+            abaStage = 1;
+            values.delete(RELAY_URL_SECRET);
+            values.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-other"));
+            values.set(RELAY_URL_SECRET, encode("https://other-relay.example.test"));
+          } else if (name === RELAY_ENVIRONMENT_CREDENTIAL_SECRET && abaStage === 1) {
+            abaStage = 2;
+            values.delete(RELAY_URL_SECRET);
+            values.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-old-2"));
+            values.set(RELAY_URL_SECRET, encode("https://old-relay.example.test"));
+          }
+        };
+        expect(
+          yield* readRelayConnection.pipe(
+            Effect.provideService(ServerSecretStore.ServerSecretStore, store),
+          ),
+        ).toBeNull();
+
+        // Confirmed revocation fails closed; settled link returns matching URL and credential.
+        onGet = undefined;
+        values.set(RELAY_URL_SECRET, encode("https://new-relay.example.test"));
+        values.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-new"));
+        values.set(CLOUD_LINK_REVOKED, encode(CLOUD_LINK_REVOKED_CONFIRMED));
+        expect(
+          yield* readRelayConnection.pipe(
+            Effect.provideService(ServerSecretStore.ServerSecretStore, store),
+          ),
+        ).toBeNull();
+
+        values.delete(CLOUD_LINK_REVOKED);
+        expect(
+          yield* readRelayConnection.pipe(
+            Effect.provideService(ServerSecretStore.ServerSecretStore, store),
+          ),
+        ).toEqual({
+          url: "https://new-relay.example.test",
+          environmentCredential: "cred-new",
+        });
+      }),
+  );
+
+  it.effect(
+    "serializes webhook preference updates and held-webhook wakes with in-flight relay switches",
+    () =>
+      Effect.gen(function* () {
+        const credentialWritten = yield* Deferred.make<void>();
+        const releaseSwitch = yield* Deferred.make<void>();
+        const fetchRequests: Array<{
+          readonly url: string;
+          readonly authorization: string | null;
+        }> = [];
+        const mockFetch: typeof globalThis.fetch = Object.assign(
+          (
+            input: Parameters<typeof globalThis.fetch>[0],
+            init?: Parameters<typeof globalThis.fetch>[1],
+          ) => {
+            const url =
+              typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+            fetchRequests.push({
+              url,
+              authorization: new Headers(init?.headers).get("authorization"),
+            });
+            return Promise.resolve(
+              Response.json(
+                url.endsWith("/hooks/wake")
+                  ? { ok: true, pending: false }
+                  : { ok: true, holdWebhooksWhileOffline: true },
+              ),
+            );
+          },
+          { preconnect: () => {} },
+        );
+
+        const harness = makeRealAuthCloudHarness({
+          initialSecrets: [...linkedSecrets(), [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"]],
+          onSecretSet: (name) =>
+            name === RELAY_ENVIRONMENT_CREDENTIAL_SECRET
+              ? Deferred.succeed(credentialWritten, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseSwitch)),
+                )
+              : Effect.void,
+        });
+
+        yield* Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          const switchFiber = yield* Effect.forkScoped(
+            link.applyRelayConfig({
+              relayUrl: "https://new-relay.example.test",
+              cloudUserId: "user-123",
+              environmentCredential: "env-cred-new",
+              cloudMintPublicKey: cloudMintKeys.publicKey,
+              endpointRuntime: null,
+            }),
+          );
+          yield* Deferred.await(credentialWritten);
+
+          // Overlapping preference push waits on withLinkStateLock instead of pairing old URL + new cred.
+          const prefFiber = yield* Effect.forkScoped(
+            link.updatePreferences({
+              publishAgentActivity: true,
+              holdWebhooksWhileOffline: true,
+            }),
+          );
+          yield* Effect.yieldNow;
+          expect(fetchRequests).toEqual([]);
+
+          yield* Deferred.succeed(releaseSwitch, undefined);
+          yield* Fiber.join(switchFiber);
+          yield* Fiber.join(prefFiber);
+
+          expect(fetchRequests).toEqual([
+            {
+              url: "https://new-relay.example.test/v1/environments/env_123/link-preferences",
+              authorization: "Bearer env-cred-new",
+            },
+          ]);
+        }).pipe(
+          Effect.provide(harness.layer),
+          Effect.provideService(FetchHttpClient.Fetch, mockFetch),
+          Effect.scoped,
+        );
+
+        // HeldHooksWaker also waits on withLinkStateLock when a reconnect fires mid-switch.
+        fetchRequests.length = 0;
+        const encode = (value: string) => new TextEncoder().encode(value);
+        const wakerSecrets = new Map<string, Uint8Array>([
+          [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, encode("true")],
+          [RELAY_URL_SECRET, encode("https://old-relay.example.test")],
+          [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-old")],
+        ]);
+        const wakerLock = yield* Semaphore.make(1);
+        const wakerLockHeld = yield* Deferred.make<void>();
+        const releaseWakerSwitch = yield* Deferred.make<void>();
+        const wakerStore: ServerSecretStore.ServerSecretStore["Service"] = {
+          get: (name) => Effect.sync(() => Option.fromNullishOr(wakerSecrets.get(name))),
+          set: (name, value) => Effect.sync(() => void wakerSecrets.set(name, value)),
+          create: (name, value) => Effect.sync(() => void wakerSecrets.set(name, value)),
+          getOrCreateRandom: () => unusedSecretStoreOperation(),
+          remove: (name) => Effect.sync(() => void wakerSecrets.delete(name)),
+        };
+
+        const wakerSwitchFiber = yield* Effect.forkScoped(
+          wakerLock.withPermits(1)(
+            Effect.gen(function* () {
+              wakerSecrets.delete(RELAY_URL_SECRET);
+              wakerSecrets.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-new"));
+              yield* Deferred.succeed(wakerLockHeld, undefined);
+              yield* Deferred.await(releaseWakerSwitch);
+              wakerSecrets.set(RELAY_URL_SECRET, encode("https://new-relay.example.test"));
+            }),
+          ),
+        );
+        yield* Deferred.await(wakerLockHeld);
+
+        yield* Layer.build(HeldHooksWaker.layer).pipe(
+          Effect.provideService(ServerSecretStore.ServerSecretStore, wakerStore),
+          Effect.provideService(
+            ServerEnvironment.ServerEnvironment,
+            ServerEnvironment.ServerEnvironment.of({
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("env_123")),
+              getDescriptor: unusedSecretStoreOperation(),
+            }),
+          ),
+          Effect.provideService(
+            ManagedEndpointRuntime.CloudManagedEndpointRuntime,
+            ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+              applyConfig: () => unusedSecretStoreOperation(),
+              recoveryRequests: Stream.empty,
+              requestRecovery: () => Effect.void,
+              restartConnector: () => Effect.succeed(false),
+              drainPendingInstall: Effect.void,
+              tunnelConnected: Stream.make(undefined),
+              inspectConnector: Effect.succeed(null),
+              readinessChanged: Stream.empty,
+              withLinkStateLock: wakerLock.withPermits(1),
+            }),
+          ),
+          Effect.provideService(FetchHttpClient.Fetch, mockFetch),
+        );
+
+        yield* TestClock.adjust("3 seconds");
+        yield* Effect.yieldNow;
+        expect(fetchRequests).toEqual([]);
+
+        yield* Deferred.succeed(releaseWakerSwitch, undefined);
+        yield* Fiber.join(wakerSwitchFiber);
+        yield* TestClock.adjust("1 second");
+        expect(fetchRequests).toEqual([
+          {
+            url: "https://new-relay.example.test/v1/environments/env_123/hooks/wake",
+            authorization: "Bearer cred-new",
+          },
+        ]);
+      }).pipe(Effect.scoped),
   );
 });
