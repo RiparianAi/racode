@@ -75,7 +75,9 @@ import {
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
   readCliDesiredLinkMode,
+  readCliReplaceRevokedLink,
   setCliDesiredCloudLink,
+  setCliReplaceRevokedLink,
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
@@ -111,7 +113,7 @@ import {
 import {
   filterRelayResponse,
   relayRequestError,
-  type RelayRequestError,
+  RelayRequestError,
   shouldRetryRelayRequest,
 } from "./relayResponse.ts";
 import {
@@ -824,6 +826,7 @@ const make = Effect.gen(function* () {
       readonly lockHeld?: boolean;
       readonly confirmedOrigin?: RelayManagedEndpointOrigin;
       readonly replaceRevokedLink?: boolean;
+      readonly preserveCliDesiredLink?: boolean;
     },
   ) {
     const apply = Effect.gen(function* () {
@@ -869,6 +872,7 @@ const make = Effect.gen(function* () {
         // The CLI token may belong to the old account. Release it before the drop so a failed
         // write leaves the revoked mark for a retry; a partial drop can leave no user id.
         if (
+          options.preserveCliDesiredLink !== true &&
           Option.isSome(previousRevoked) &&
           Option.match(previousUserId, {
             onNone: () => true,
@@ -899,6 +903,7 @@ const make = Effect.gen(function* () {
         stringToBytes(payload.environmentCredential),
       );
       yield* secrets.remove(CLOUD_LINK_REVOKED);
+      yield* setCliReplaceRevokedLink(false).pipe(withSecrets);
       yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
       yield* Ref.set(unsupportedProbeUntilRef, null);
@@ -948,7 +953,7 @@ const make = Effect.gen(function* () {
     );
 
   const reconcileDesiredCloudLinkWith = Effect.fn("environment.cloud.reconcileDesiredLinkWith")(
-    function* (localOrigin: string) {
+    function* (localOrigin: string, options?: { readonly replaceRevokedLink?: boolean }) {
       const parsedOrigin = yield* Effect.try({
         try: () => parseManagedEndpointLocalOrigin(localOrigin),
         catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
@@ -1016,6 +1021,8 @@ const make = Effect.gen(function* () {
         {
           lockHeld: true,
           confirmedOrigin: parsedOrigin.origin,
+          replaceRevokedLink: options?.replaceRevokedLink === true,
+          preserveCliDesiredLink: true,
         },
       );
       return mode;
@@ -1072,10 +1079,11 @@ const make = Effect.gen(function* () {
         if (input.confirmed) {
           yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
           yield* Ref.set(unsupportedProbeUntilRef, null);
-          // Clear ManagedEndpointRuntime's desired config so any running tunnel stops and an
-          // in-flight background relay-client install cannot start a connector after revocation.
-          yield* endpointRuntime.applyConfig(null);
-          yield* environmentAuth.revokeCloudConnectAccess();
+          // Revoke sessions/grants before waiting on connector shutdown, and always clear
+          // ManagedEndpointRuntime's desired config so an in-flight install cannot spawn later.
+          yield* environmentAuth
+            .revokeCloudConnectAccess()
+            .pipe(Effect.ensuring(endpointRuntime.applyConfig(null)));
         }
         return true;
       }),
@@ -1182,6 +1190,16 @@ const make = Effect.gen(function* () {
 
       switch (probeOutcome._tag) {
         case "active":
+          if (yield* readCliReplaceRevokedLink.pipe(withSecrets)) {
+            yield* endpointRuntime.withLinkStateLock(
+              Effect.gen(function* () {
+                if ((yield* Ref.get(linkStateGenerationRef)) !== phase1.startGeneration) {
+                  return;
+                }
+                yield* setCliReplaceRevokedLink(false).pipe(withSecrets);
+              }),
+            );
+          }
           return { status: "active" } satisfies CloudLinkStatusCheckResult;
         case "unavailable":
           return { status: "unavailable" } satisfies CloudLinkStatusCheckResult;
@@ -1227,7 +1245,15 @@ const make = Effect.gen(function* () {
     // Check an existing stored link before reconciling even when idle so startup does not
     // recreate a link that was revoked on the relay while the server was stopped.
     const status = yield* checkLinkStatus({ ignoreIdleGate: true });
-    if (status.status === "revoked") {
+    if (status.status === "unavailable" || status.status === "superseded") {
+      return yield* new RelayRequestError({
+        rejection: "unavailable",
+        description:
+          "Could not verify the stored T3 Connect link status before reconciling. Retrying when the relay is available.",
+      });
+    }
+    const replaceRevokedLink = yield* readCliReplaceRevokedLink.pipe(withSecrets);
+    if (status.status === "revoked" && !replaceRevokedLink) {
       return null;
     }
     return yield* endpointRuntime.withLinkStateLock(
@@ -1235,10 +1261,16 @@ const make = Effect.gen(function* () {
         if (!(yield* readCliDesiredCloudLink.pipe(withSecrets))) {
           return null;
         }
-        if (isCloudLinkConfirmedRevoked(yield* secrets.get(CLOUD_LINK_REVOKED))) {
+        const allowReplaceRevoked = yield* readCliReplaceRevokedLink.pipe(withSecrets);
+        if (
+          isCloudLinkConfirmedRevoked(yield* secrets.get(CLOUD_LINK_REVOKED)) &&
+          !allowReplaceRevoked
+        ) {
           return null;
         }
-        return yield* reconcileDesiredCloudLinkWith(localOrigin);
+        return yield* reconcileDesiredCloudLinkWith(localOrigin, {
+          replaceRevokedLink: allowReplaceRevoked,
+        });
       }),
     );
   });
@@ -1397,6 +1429,9 @@ const make = Effect.gen(function* () {
           return "revoked" as const;
         }
         yield* secrets.remove(CLOUD_LINK_REVOKED);
+        if (yield* readCliReplaceRevokedLink.pipe(withSecrets)) {
+          yield* setCliReplaceRevokedLink(false).pipe(withSecrets);
+        }
         return "ok" as const;
       }),
     );

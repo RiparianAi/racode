@@ -633,6 +633,14 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
     if (yield* CliState.dropRevokedCloudLink) {
       yield* Console.log("Replacing the link T3 Connect revoked.");
     }
+  } else if (
+    Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) ||
+    Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID))
+  ) {
+    // Preserve explicit relink intent if the relay revoked the stored link while stopped.
+    yield* CliState.setCliReplaceRevokedLink(true);
+  } else {
+    yield* CliState.setCliReplaceRevokedLink(false);
   }
   if (publishOnly) {
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));

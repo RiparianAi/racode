@@ -51,7 +51,10 @@ import {
 } from "./serviceProtocol.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
-import { CLOUD_CLI_DESIRED_LINK_SECRET } from "./CliState.ts";
+import {
+  CLOUD_CLI_DESIRED_LINK_SECRET,
+  CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET,
+} from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
   RelayEnvironmentLinkProofPayload,
@@ -245,6 +248,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
             recoveryRequests: Stream.empty,
             requestRecovery: () => Effect.void,
             restartConnector: () => Effect.succeed(false),
+            drainPendingInstall: Effect.void,
             tunnelConnected: Stream.empty,
             inspectConnector: Effect.succeed(harness.connector ?? null),
             readinessChanged: Stream.empty,
@@ -1114,6 +1118,7 @@ describe("checkLinkStatus and revocation invariants", () => {
                 recoveryRequests: Stream.empty,
                 requestRecovery: () => Effect.void,
                 restartConnector: () => Effect.succeed(false),
+                drainPendingInstall: Effect.void,
                 tunnelConnected: Stream.empty,
                 inspectConnector: Effect.succeed(null),
                 readinessChanged: Stream.empty,
@@ -1139,7 +1144,7 @@ describe("checkLinkStatus and revocation invariants", () => {
               ),
             ),
           ),
-          Layer.provide(
+          Layer.provideMerge(
             ConfigProvider.layer(
               ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
             ),
@@ -1995,7 +2000,7 @@ describe("checkLinkStatus and revocation invariants", () => {
           ),
           Layer.provide(Layer.succeed(HttpServer.HttpServer, idleHttpServer)),
           Layer.provide(relayHttp),
-          Layer.provide(
+          Layer.provideMerge(
             ConfigProvider.layer(
               ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
             ),
@@ -2026,10 +2031,10 @@ describe("checkLinkStatus and revocation invariants", () => {
           // Confirmed revocation clears desiredConfigRef while install is in flight.
           expect(yield* link.checkLinkStatus()).toEqual({ status: "revoked" });
 
-          // Let the background install finish; it must NOT spawn a connector.
+          // Let the background install finish and await its post-install reconciliation milestone;
+          // it must NOT spawn a connector.
           yield* Deferred.succeed(releaseInstall, undefined);
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
+          yield* runtime.drainPendingInstall;
           expect(spawnCalls).toBe(0);
           expect(yield* runtime.inspectConnector).toBeNull();
         }).pipe(Effect.provide(linkLayer), Effect.scoped);
@@ -2078,6 +2083,221 @@ describe("checkLinkStatus and revocation invariants", () => {
         expect(new TextDecoder().decode(harness.values.get(CLOUD_LINK_REVOKED))).toBe(
           CLOUD_LINK_REVOKED_CONFIRMED,
         );
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "defers startup reconciliation with a retryable error when the status probe is unavailable, while keeping 404 fallback",
+    () => {
+      let probeStatus = 503;
+      const harness = makeRealAuthCloudHarness({
+        initialSecrets: [...linkedSecrets(), [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"]],
+        onHttpRequest: (request) => {
+          if (request.method === "GET") {
+            return Effect.succeed(new Response("status", { status: probeStatus }));
+          }
+          if (request.url.endsWith("/v1/client/environment-link-challenges")) {
+            return Effect.succeed(
+              Response.json({ challenge: "challenge-1", expiresAt: "2099-01-01T00:00:00.000Z" }),
+            );
+          }
+          if (request.url.endsWith("/v1/client/environment-links")) {
+            return Effect.succeed(
+              Response.json({
+                ok: true,
+                cloudUserId: "user-123",
+                environmentId: "env_123",
+                endpoint: {
+                  httpBaseUrl: "http://127.0.0.1:3773",
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  providerKind: "manual",
+                },
+                endpointRuntime: null,
+                relayIssuer: "https://relay.example.test",
+                environmentCredential: "env-cred-older-relay",
+                cloudMintPublicKey: cloudMintKeys.publicKey,
+              }),
+            );
+          }
+          return Effect.die(`Unexpected ${request.method} ${request.url}`);
+        },
+      });
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const failure = yield* link
+          .reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")
+          .pipe(Effect.flip);
+        expect(CloudLink.shouldRetryCloudLink(failure)).toBe(true);
+        expect(harness.requests.map((request) => request.method)).toEqual(["GET"]);
+
+        // Older relays returning 404 still fall back to reconciling.
+        probeStatus = 404;
+        expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+          "publish_only",
+        );
+        expect(
+          new TextDecoder().decode(harness.values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
+        ).toBe("env-cred-older-relay");
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "replaces a link revoked while stopped on first startup after explicit CLI relink and revokes old access",
+    () => {
+      const harness = makeRealAuthCloudHarness({
+        initialSecrets: [
+          ...linkedSecrets(),
+          [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
+          [CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET, "true"],
+        ],
+        onHttpRequest: (request) => {
+          if (request.method === "GET") {
+            return Effect.succeed(
+              Response.json(
+                {
+                  _tag: "RelayAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "invalid_bearer",
+                  traceId: "trace-cli-relink",
+                },
+                { status: 401 },
+              ),
+            );
+          }
+          if (request.url.endsWith("/v1/client/environment-link-challenges")) {
+            return Effect.succeed(
+              Response.json({
+                challenge: "challenge-relink",
+                expiresAt: "2099-01-01T00:00:00.000Z",
+              }),
+            );
+          }
+          if (request.url.endsWith("/v1/client/environment-links")) {
+            return Effect.succeed(
+              Response.json({
+                ok: true,
+                cloudUserId: "user-456",
+                environmentId: "env_123",
+                endpoint: {
+                  httpBaseUrl: "http://127.0.0.1:3773",
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  providerKind: "manual",
+                },
+                endpointRuntime: null,
+                relayIssuer: "https://relay.example.test",
+                environmentCredential: "env-cred-relinked",
+                cloudMintPublicKey: cloudMintKeys.publicKey,
+              }),
+            );
+          }
+          return Effect.die(`Unexpected ${request.method} ${request.url}`);
+        },
+      });
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const sessions = yield* SessionStore.SessionStore;
+        const oldSession = yield* sessions.issue({
+          subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+          method: "dpop-access-token",
+          proofKeyThumbprint: "old-cli-relink-jkt",
+          ttl: Duration.hours(1),
+        });
+
+        expect(
+          managedTunnelStartupAction({
+            wantsCliLink: true,
+            replaceRevokedLink: true,
+            registration: { status: "revoked" },
+          }),
+        ).toEqual({ action: "reconcile_link" });
+        expect(
+          managedTunnelStartupAction({
+            wantsCliLink: true,
+            replaceRevokedLink: false,
+            registration: { status: "revoked" },
+          }),
+        ).toEqual({ action: "none" });
+
+        expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+          "publish_only",
+        );
+        // Old cloud-connect session was revoked before replacing the link.
+        const verifyFailure = yield* sessions.verify(oldSession.token).pipe(Effect.flip);
+        expect(verifyFailure).toBeDefined();
+        // Fresh link is active, desired flag preserved, and one-shot replacement marker cleared.
+        expect(yield* link.linkState()).toMatchObject({
+          linked: true,
+          linkRevoked: false,
+          cloudUserId: "user-456",
+        });
+        expect(
+          new TextDecoder().decode(harness.values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
+        ).toBe("env-cred-relinked");
+        expect(harness.values.has(CLOUD_CLI_DESIRED_LINK_SECRET)).toBe(true);
+        expect(harness.values.has(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET)).toBe(false);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "clears the one-shot replacement marker when the stored link is still active and still blocks cross-account switching",
+    () => {
+      const harness = makeRealAuthCloudHarness({
+        initialSecrets: [
+          ...linkedSecrets(),
+          [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
+          [CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET, "true"],
+        ],
+        onHttpRequest: (request) => {
+          if (request.method === "GET") {
+            return Effect.succeed(Response.json({ ok: true }));
+          }
+          if (request.url.endsWith("/v1/client/environment-link-challenges")) {
+            return Effect.succeed(
+              Response.json({
+                challenge: "challenge-active",
+                expiresAt: "2099-01-01T00:00:00.000Z",
+              }),
+            );
+          }
+          if (request.url.endsWith("/v1/client/environment-links")) {
+            return Effect.succeed(
+              Response.json({
+                ok: true,
+                cloudUserId: "user-456",
+                environmentId: "env_123",
+                endpoint: {
+                  httpBaseUrl: "http://127.0.0.1:3773",
+                  wsBaseUrl: "ws://127.0.0.1:3773",
+                  providerKind: "manual",
+                },
+                endpointRuntime: null,
+                relayIssuer: "https://relay.example.test",
+                environmentCredential: "env-cred-other-account",
+                cloudMintPublicKey: cloudMintKeys.publicKey,
+              }),
+            );
+          }
+          return Effect.die(`Unexpected ${request.method} ${request.url}`);
+        },
+      });
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const failure = yield* link
+          .reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")
+          .pipe(Effect.flip);
+        expect(failure).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
+        expect(harness.values.has(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET)).toBe(false);
+        expect(yield* link.linkState()).toMatchObject({
+          linked: true,
+          linkRevoked: false,
+          cloudUserId: "user-123",
+        });
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     },
   );

@@ -20,7 +20,10 @@ import { Command } from "effect/cli";
 import { makeCli } from "../binCli.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import {
+  CLOUD_CLI_DESIRED_LINK_SECRET,
+  CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET,
+} from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
@@ -35,7 +38,11 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { acquireRelayClientForLink, disconnectCloud } from "./connect.ts";
+import {
+  acquireRelayClientForLink,
+  disconnectCloud,
+  linkEnvironmentForConnect,
+} from "./connect.ts";
 import { HttpClient } from "effect/http";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
 
@@ -344,6 +351,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             ),
           ),
         ),
+    );
+
+    it.effect(
+      "linkEnvironmentForConnect records replacement intent when a stored link has no local revocation mark",
+      () =>
+        Effect.gen(function* () {
+          const secrets = new Map<string, Uint8Array>([
+            [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("old-cred")],
+          ]);
+          const result = yield* linkEnvironmentForConnect({
+            headless: true,
+            publishOnly: true,
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ServerSecretStore.ServerSecretStore)({
+                  get: (key) => Effect.succeed(Option.fromUndefinedOr(secrets.get(key))),
+                  set: (key, value) =>
+                    Effect.sync(() => {
+                      secrets.set(key, value);
+                    }),
+                  remove: (key) =>
+                    Effect.sync(() => {
+                      secrets.delete(key);
+                    }),
+                }),
+                Layer.mock(CliTokenManager.CloudCliTokenManager)({
+                  getExisting: Effect.succeedSome({
+                    accessToken: "cli-token",
+                    refreshToken: "refresh-token",
+                    expiresAtEpochMs: Date.UTC(2099, 0, 1),
+                    identity: "user@example.test",
+                  }),
+                }),
+                Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+                  revokeCloudConnectAccess: () => Effect.void,
+                }),
+                Layer.mock(RelayClient.RelayClient)({}),
+                Layer.succeed(
+                  HttpClient.HttpClient,
+                  HttpClient.make(() => Effect.die("unused")),
+                ),
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+                Layer.fresh(TestConsole.layer),
+              ),
+            ),
+          );
+
+          assert.deepEqual(result, { identity: "user@example.test" });
+          assert.isTrue(secrets.has(CLOUD_CLI_DESIRED_LINK_SECRET));
+          assert.isTrue(secrets.has(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET));
+        }),
     );
   },
 );

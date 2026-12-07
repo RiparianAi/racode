@@ -1399,7 +1399,20 @@ const layerMakeServer = Layer.unwrap(
             if (registration.status === "unavailable" && !startedConfirmed) {
               yield* startConfirmedManagedTunnel;
             }
-            const startupAction = managedTunnelStartupAction({ wantsCliLink, registration });
+            const replaceRevokedLink = wantsCliLink
+              ? yield* CloudCliState.readCliReplaceRevokedLink.pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Failed to read the T3 Connect relink replacement marker", {
+                      cause,
+                    }).pipe(Effect.as(false)),
+                  ),
+                )
+              : false;
+            const startupAction = managedTunnelStartupAction({
+              wantsCliLink,
+              replaceRevokedLink,
+              registration,
+            });
             if (startupAction.action === "request_recovery") {
               yield* endpointRuntime.requestRecovery(startupAction.config);
             }
