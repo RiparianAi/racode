@@ -110,7 +110,6 @@ import {
 } from "./publicConfig.ts";
 import {
   filterRelayResponse,
-  isConfirmedRelayAuthInvalidReason,
   relayRequestError,
   type RelayRequestError,
   shouldRetryRelayRequest,
@@ -711,11 +710,18 @@ const make = Effect.gen(function* () {
       readonly config: RelayManagedEndpointRuntimeConfig;
       readonly configJson: string;
       readonly origin: RelayManagedEndpointOrigin;
+      readonly startGeneration?: number;
     }) {
       return yield* endpointRuntime.withLinkStateLock(
         Effect.gen(function* () {
-          const currentConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+          const [currentConfig, currentRevoked] = yield* Effect.all([
+            secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
+            secrets.get(CLOUD_LINK_REVOKED),
+          ]);
           if (
+            isCloudLinkConfirmedRevoked(currentRevoked) ||
+            (input.startGeneration !== undefined &&
+              (yield* Ref.get(linkStateGenerationRef)) !== input.startGeneration) ||
             Option.isNone(currentConfig) ||
             bytesToString(currentConfig.value) !== input.configJson
           ) {
@@ -744,6 +750,7 @@ const make = Effect.gen(function* () {
       readonly config: RelayManagedEndpointRuntimeConfig;
       readonly configJson: string;
       readonly origin: RelayManagedEndpointOrigin;
+      readonly startGeneration?: number;
     },
     retryRuntimeFailures: boolean,
   ) => {
@@ -835,12 +842,27 @@ const make = Effect.gen(function* () {
       }
       // Snapshot previous link state before dropRevokedCloudLink so active links still enforce
       // account mismatch while explicit replacement of a revoked link with another account works.
-      const [previousRevoked, previousUserId] = yield* Effect.all([
+      const [previousRevoked, previousUserId, previousCredential] = yield* Effect.all([
         secrets.get(CLOUD_LINK_REVOKED),
         secrets.get(CLOUD_LINKED_USER_ID),
+        secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
       ]);
       const replacingRevokedLink =
         options?.replaceRevokedLink === true && Option.isSome(previousRevoked);
+      if (!replacingRevokedLink) {
+        yield* validateLinkedCloudUser(payload.cloudUserId);
+      }
+      const mustRevokePreviousConnectAccess =
+        replacingRevokedLink ||
+        Option.isNone(previousUserId) ||
+        bytesToString(previousUserId.value) !== payload.cloudUserId ||
+        Option.isNone(previousCredential) ||
+        bytesToString(previousCredential.value) !== payload.environmentCredential;
+      // Revoke old cloud-connect access before dropping CLOUD_LINK_REVOKED or writing the new
+      // credentials so a cleanup failure leaves the revoked mark durable for retries.
+      if (mustRevokePreviousConnectAccess) {
+        yield* environmentAuth.revokeCloudConnectAccess();
+      }
       if (options?.replaceRevokedLink === true) {
         // The CLI token may belong to the old account. Release it before the drop so a failed
         // write leaves the revoked mark for a retry; a partial drop can leave no user id.
@@ -878,9 +900,6 @@ const make = Effect.gen(function* () {
       yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
       yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
       yield* Ref.set(unsupportedProbeUntilRef, null);
-      if (replacingRevokedLink) {
-        yield* environmentAuth.revokeCloudConnectAccess();
-      }
       yield* awarenessRelay.requestCatchUp();
       if (endpointRuntimeJson !== null) {
         yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
@@ -1172,7 +1191,6 @@ const make = Effect.gen(function* () {
         HttpClientRequest.bearerToken(phase1.credential),
         httpClient.execute,
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-        Effect.timeout("10 seconds"),
         withRelayClientTracing,
         Effect.flatMap((response) =>
           Effect.gen(function* () {
@@ -1188,7 +1206,10 @@ const make = Effect.gen(function* () {
               const error = yield* HttpClientResponse.schemaBodyJson(RelayAuthInvalidError)(
                 response,
               ).pipe(Effect.option);
-              if (Option.isSome(error) && isConfirmedRelayAuthInvalidReason(error.value.reason)) {
+              if (
+                Option.isSome(error) &&
+                (error.value.reason === "invalid_bearer" || error.value.reason === "not_authorized")
+              ) {
                 return { _tag: "revoked", error: error.value } as const;
               }
               return { _tag: "unavailable" } as const;
@@ -1200,6 +1221,8 @@ const make = Effect.gen(function* () {
             return { _tag: "unavailable" } as const;
           }),
         ),
+        // Bound headers, JSON decode, and body drain together so a stalled body cannot hang polling.
+        Effect.timeout("10 seconds"),
         Effect.orElseSucceed(() => ({ _tag: "unavailable" }) as const),
       );
 
@@ -1323,7 +1346,9 @@ const make = Effect.gen(function* () {
                 credential,
                 ...(normalizedRelayUrl !== null ? { relayUrl: normalizedRelayUrl } : {}),
                 startGeneration: initial.startGeneration,
-                confirmed: isConfirmedRelayAuthInvalidReason(error.authInvalidReason),
+                // Recovery endpoints return 401 not_authorized for 60 s proof clock skew and
+                // origin rejections too; only the bearer-only GET /link probe confirms revocation.
+                confirmed: false,
                 cause: error,
               }).pipe(
                 Effect.map((marked) => (marked ? ("revoked" as const) : ("superseded" as const))),
@@ -1367,6 +1392,7 @@ const make = Effect.gen(function* () {
         config,
         configJson: bytesToString(initial.runtimeConfig),
         origin,
+        startGeneration: initial.startGeneration,
       },
       options?.retryRuntimeFailures === true,
     );
@@ -1459,7 +1485,9 @@ const make = Effect.gen(function* () {
               credential,
               ...(normalizedRelayUrl !== null ? { relayUrl: normalizedRelayUrl } : {}),
               startGeneration: initial.startGeneration,
-              confirmed: isConfirmedRelayAuthInvalidReason(error.authInvalidReason),
+              // Recovery endpoints return 401 not_authorized for 60 s proof clock skew and
+              // origin rejections too; only the bearer-only GET /link probe confirms revocation.
+              confirmed: false,
               cause: error,
             })
           : Effect.void,
@@ -1500,6 +1528,7 @@ const make = Effect.gen(function* () {
         config: recovered.endpointRuntime,
         configJson: encoded,
         origin,
+        startGeneration: initial.startGeneration,
       },
       options?.retryRuntimeFailures === true,
     );

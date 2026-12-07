@@ -1292,13 +1292,18 @@ const layerMakeServer = Layer.unwrap(
               Stream.runForEach(recoverManagedTunnel),
               Effect.forkScoped,
             );
-            yield* cloudLink.checkLinkStatus().pipe(
+            const runLinkStatusCheck = cloudLink.checkLinkStatus().pipe(
               Effect.catchCause((cause) =>
                 Cause.hasInterrupts(cause)
                   ? Effect.interrupt
                   : Effect.logWarning("Failed to check T3 Connect link status", { cause }),
               ),
-              Effect.andThen(Effect.sleep(CLOUD_LINK_STATUS_POLL_INTERVAL)),
+              Effect.asVoid,
+            );
+            // Complete the first check before startup reconciliation can relink a revoked host.
+            yield* runLinkStatusCheck;
+            yield* Effect.sleep(CLOUD_LINK_STATUS_POLL_INTERVAL).pipe(
+              Effect.andThen(runLinkStatusCheck),
               Effect.forever,
               Effect.forkScoped,
             );

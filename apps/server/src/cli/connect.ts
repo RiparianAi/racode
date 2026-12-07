@@ -445,7 +445,16 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
     readonly clearAuthorization: boolean;
     readonly liveResult: LiveCloudActionResult;
     readonly relayResult: Exit.Exit<RelayUnlinkResult, unknown>;
+    readonly revokeAccessResult: Exit.Exit<void, unknown>;
   }) {
+    if (Exit.isFailure(input.revokeAccessResult)) {
+      yield* logCloudDisconnectFailure(
+        "revoke-cloud-connect-access",
+        input.clearAuthorization,
+        input.revokeAccessResult.cause,
+      );
+    }
+
     if (input.liveResult.status === "failed") {
       yield* logCloudDisconnectFailure(
         "live-server-unlink",
@@ -455,6 +464,10 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       yield* Console.warn(
         "T3 Connect is disabled, but the running server could not stop its tunnel.\nRestart that server to stop the connector.",
       );
+    } else if (Exit.isFailure(input.revokeAccessResult)) {
+      yield* Console.warn(
+        "T3 Connect was unlinked, but local cloud-connect sessions or credentials could not be revoked.\nRestart the server or run `t3 connect unlink` again.",
+      );
     } else {
       yield* Console.log("T3 Connect is disabled locally.");
       // A killed server cannot stop the connector it started, and nothing adopts it on restart.
@@ -463,6 +476,12 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
           "The server that ran T3 Connect is gone, but its cloudflared process may still be running.\nStop that process if it is.",
         );
       }
+    }
+
+    if (input.liveResult.status === "failed" && Exit.isFailure(input.revokeAccessResult)) {
+      yield* Console.warn(
+        "Local cloud-connect sessions or credentials could not be revoked.\nRestart the server or run `t3 connect unlink` again.",
+      );
     }
 
     if (Exit.isFailure(input.relayResult)) {
@@ -494,13 +513,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   const relayResult = yield* Effect.exit(unlinkRelayEnvironment());
   yield* CliState.clearPersistedCloudLink;
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  yield* environmentAuth
-    .revokeCloudConnectAccess()
-    .pipe(
-      Effect.catchCause((cause) =>
-        logCloudDisconnectFailure("revoke-cloud-connect-access", options.clearAuthorization, cause),
-      ),
-    );
+  const revokeAccessResult = yield* Effect.exit(environmentAuth.revokeCloudConnectAccess());
 
   if (options.clearAuthorization) {
     const tokens = yield* CliTokenManager.CloudCliTokenManager;
@@ -511,12 +524,16 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
     clearAuthorization: options.clearAuthorization,
     liveResult,
     relayResult,
+    revokeAccessResult,
   });
 
   if (options.clearAuthorization) {
     yield* Console.log(
       "Signed out of T3 Connect locally.\nThe background service is managed separately with `t3 service`.",
     );
+  }
+  if (liveResult.status !== "failed" && Exit.isFailure(revokeAccessResult)) {
+    return { status: "failed", cause: revokeAccessResult.cause } satisfies LiveCloudActionResult;
   }
   return liveResult;
 });
@@ -609,11 +626,15 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
 
   const identity = yield* authorizeCli(options);
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
-  if (yield* CliState.dropRevokedCloudLink) {
-    yield* Console.log("Replacing the link T3 Connect revoked.");
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  if (Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))) {
+    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    yield* environmentAuth.revokeCloudConnectAccess();
+    if (yield* CliState.dropRevokedCloudLink) {
+      yield* Console.log("Replacing the link T3 Connect revoked.");
+    }
   }
   if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
   return { identity } as const;

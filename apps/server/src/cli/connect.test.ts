@@ -16,17 +16,24 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 
 import { makeCli } from "../binCli.ts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
+import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINKED_USER_ID,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
 } from "../cloud/config.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
-import { acquireRelayClientForLink } from "./connect.ts";
+import { acquireRelayClientForLink, disconnectCloud } from "./connect.ts";
+import { HttpClient } from "effect/http";
+import { EnvironmentId } from "@t3tools/contracts";
 
 const managedExecutable = {
   status: "available",
@@ -196,6 +203,62 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         assert.include(printed, "T3 Connect is disabled locally.");
         assert.notInclude(warnings.join("\n"), "cloudflared process");
       }),
+    );
+
+    it.effect(
+      "surfaces local revocation failure when disconnectCloud cannot clear SQLite access",
+      () =>
+        Effect.gen(function* () {
+          const warnings: Array<string> = [];
+          const result = yield* disconnectCloud({ clearAuthorization: false }).pipe(
+            Effect.updateService(Console.Console, (console) => ({
+              ...console,
+              warn: (...args: ReadonlyArray<unknown>) => {
+                warnings.push(args.join(" "));
+              },
+            })),
+          );
+          const printed = (yield* TestConsole.logLines).join("\n");
+
+          assert.equal(result.status, "failed");
+          assert.notInclude(printed, "T3 Connect is disabled locally.");
+          assert.include(
+            warnings.join("\n"),
+            "local cloud-connect sessions or credentials could not be revoked",
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-disconnect-fail-test-" }),
+              Layer.mock(ServerSecretStore.ServerSecretStore)({
+                get: () => Effect.succeedNone,
+                set: () => Effect.void,
+                remove: () => Effect.void,
+              }),
+              Layer.mock(CliTokenManager.CloudCliTokenManager)({
+                getExisting: Effect.succeedNone,
+              }),
+              Layer.mock(ServerEnvironment.ServerEnvironmentIdentity)({
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("env_cli")),
+              }),
+              Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+                revokeCloudConnectAccess: () =>
+                  Effect.fail(
+                    new EnvironmentAuth.ServerAuthSessionRevocationError({
+                      cause: new Error("database locked"),
+                    }),
+                  ),
+              }),
+              Layer.succeed(
+                HttpClient.HttpClient,
+                HttpClient.make(() => Effect.die("unused")),
+              ),
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+        ),
     );
   },
 );

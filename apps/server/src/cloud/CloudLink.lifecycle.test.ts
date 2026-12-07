@@ -4,6 +4,7 @@ import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import {
@@ -970,6 +972,14 @@ describe("checkLinkStatus and revocation invariants", () => {
     readonly onHttpRequest?: (
       request: HttpClientRequest.HttpClientRequest,
     ) => Effect.Effect<Response, HttpClientError.HttpClientError>;
+    readonly onSecretCreate?: (name: string) => Effect.Effect<void>;
+    readonly onSecretSet?: (name: string) => Effect.Effect<void>;
+    readonly onApplyConfig?: (
+      config: Parameters<
+        ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["applyConfig"]
+      >[0],
+    ) => Effect.Effect<ManagedEndpointRuntime.CloudManagedEndpointRuntimeStatus>;
+    readonly failRevokeCloudConnectAccess?: () => boolean;
     readonly requireConnectDeviceApproval?: boolean;
   }) => {
     const values = new Map<string, Uint8Array>(
@@ -983,11 +993,11 @@ describe("checkLinkStatus and revocation invariants", () => {
       set: (name, value) =>
         Effect.sync(() => {
           values.set(name, value);
-        }),
+        }).pipe(Effect.andThen(options.onSecretSet?.(name) ?? Effect.void)),
       create: (name, value) =>
         Effect.sync(() => {
           values.set(name, value);
-        }),
+        }).pipe(Effect.andThen(options.onSecretCreate?.(name) ?? Effect.void)),
       getOrCreateRandom: (name, byteLength) =>
         Effect.sync(() => {
           const existing = values.get(name);
@@ -1023,7 +1033,26 @@ describe("checkLinkStatus and revocation invariants", () => {
           Layer.provideMerge(ServerConfigModule.layerTest("/", { prefix: "t3-link-status-test-" })),
           Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
         );
-        const authLayer = EnvironmentAuth.layer.pipe(Layer.provideMerge(baseStorage));
+        const rawAuthLayer = EnvironmentAuth.layer.pipe(Layer.provideMerge(baseStorage));
+        const authLayer = options.failRevokeCloudConnectAccess
+          ? Layer.effect(
+              EnvironmentAuth.EnvironmentAuth,
+              Effect.gen(function* () {
+                const auth = yield* EnvironmentAuth.EnvironmentAuth;
+                return EnvironmentAuth.EnvironmentAuth.of({
+                  ...auth,
+                  revokeCloudConnectAccess: () =>
+                    options.failRevokeCloudConnectAccess?.()
+                      ? Effect.fail(
+                          new EnvironmentAuth.ServerAuthSessionRevocationError({
+                            cause: new Error("sqlite busy"),
+                          }),
+                        )
+                      : auth.revokeCloudConnectAccess(),
+                });
+              }),
+            ).pipe(Layer.provideMerge(rawAuthLayer))
+          : rawAuthLayer;
         return CloudLink.layer.pipe(
           Layer.provide(EnvironmentKeys.layer),
           Layer.provide(
@@ -1065,17 +1094,20 @@ describe("checkLinkStatus and revocation invariants", () => {
             Layer.succeed(
               ManagedEndpointRuntime.CloudManagedEndpointRuntime,
               ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-                applyConfig: (config) =>
-                  Effect.sync(() => {
-                    applyConfigCalls.push(config);
-                    return config === null
-                      ? ({ status: "disabled" } as const)
-                      : ({
-                          status: "running",
-                          providerKind: "cloudflare_tunnel",
-                          pid: 456,
-                        } as const);
-                  }),
+                applyConfig: (config) => {
+                  applyConfigCalls.push(config);
+                  return options.onApplyConfig
+                    ? options.onApplyConfig(config)
+                    : Effect.succeed(
+                        config === null
+                          ? ({ status: "disabled" } as const)
+                          : ({
+                              status: "running",
+                              providerKind: "cloudflare_tunnel",
+                              pid: 456,
+                            } as const),
+                      );
+                },
                 recoveryRequests: Stream.empty,
                 requestRecovery: () => Effect.void,
                 restartConnector: () => Effect.succeed(false),
@@ -1276,13 +1308,21 @@ describe("checkLinkStatus and revocation invariants", () => {
         expect(yield* link.checkLinkStatus()).toEqual({ status: "unsupported" });
         expect(harness.requests).toHaveLength(2);
 
-        // Relinking clears unsupported suppression immediately.
+        // Relinking with a new credential revokes the previous link's sessions and clears
+        // unsupported suppression immediately for the new link's sessions.
         yield* link.applyRelayConfig({
           relayUrl: "https://relay.example.test",
           cloudUserId: "user-123",
           environmentCredential: "env-cred-2",
           cloudMintPublicKey: cloudMintKeys.publicKey,
           endpointRuntime: null,
+        });
+        expect(yield* link.checkLinkStatus()).toEqual({ status: "idle" });
+        yield* sessions.issue({
+          subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+          method: "dpop-access-token",
+          proofKeyThumbprint: "device-jkt-2",
+          ttl: Duration.hours(2),
         });
         expect(yield* link.checkLinkStatus()).toEqual({ status: "unsupported" });
         expect(harness.requests).toHaveLength(3);
@@ -1425,18 +1465,31 @@ describe("checkLinkStatus and revocation invariants", () => {
   );
 
   it.effect(
-    "serializes concurrent mintCredential vs checkLinkStatus/markLinkRevoked in both lock orderings",
+    "serializes concurrent mintCredential vs checkLinkStatus/markLinkRevoked under real lock contention",
     () =>
       Effect.gen(function* () {
-        // Ordering A: probe pauses in Phase 2 while mintCredential completes under withLinkStateLock,
-        // then probe returns 401 -> markLinkRevoked revokes the just-minted credential immediately.
-        const probeInFlight = yield* Deferred.make<void>();
-        const releaseProbe = yield* Deferred.make<void>();
+        // Contention A: mintCredential passes isCloudLinkConfirmedRevoked and holds
+        // withLinkStateLock while checkLinkStatus Phase 3 calls markLinkRevoked and blocks on
+        // withLinkStateLock. Once mint finishes, markLinkRevoked revokes the just-minted grant.
+        const probeInFlightA = yield* Deferred.make<void>();
+        const releaseProbeA = yield* Deferred.make<void>();
+        const mintInsideLock = yield* Deferred.make<void>();
+        const releaseMint = yield* Deferred.make<void>();
+        let pausedMintOnce = false;
         const harnessA = makeRealAuthCloudHarness({
           initialSecrets: linkedSecrets(),
+          onSecretCreate: (name) => {
+            if (!pausedMintOnce && name.startsWith("cloud-mint-jti-")) {
+              pausedMintOnce = true;
+              return Deferred.succeed(mintInsideLock, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseMint)),
+              );
+            }
+            return Effect.void;
+          },
           onHttpRequest: () =>
-            Deferred.succeed(probeInFlight, undefined).pipe(
-              Effect.andThen(Deferred.await(releaseProbe)),
+            Deferred.succeed(probeInFlightA, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseProbeA)),
               Effect.as(
                 Response.json(
                   {
@@ -1463,35 +1516,341 @@ describe("checkLinkStatus and revocation invariants", () => {
           });
 
           const probeFiber = yield* Effect.forkScoped(link.checkLinkStatus());
-          yield* Deferred.await(probeInFlight);
+          yield* Deferred.await(probeInFlightA);
 
-          // mintCredential runs while probe is paused in Phase 2 (no lock held).
+          // Fork mintCredential; it acquires withLinkStateLock, passes the revoked check, and
+          // pauses while STILL holding withLinkStateLock.
           const proof = yield* makeMintProof({
             jti: "jti-race-a",
             nonce: "nonce-race-a",
             clientJkt: "new-device-jkt",
           });
-          const minted = yield* link.mintCredential({ proof });
+          const mintFiber = yield* Effect.forkScoped(link.mintCredential({ proof }));
+          yield* Deferred.await(mintInsideLock);
 
-          // Release probe -> Phase 3 calls markLinkRevoked -> revokes the newly minted grant!
-          yield* Deferred.succeed(releaseProbe, undefined);
+          // Release probe Phase 2 so markLinkRevoked contends on withLinkStateLock while mint holds it.
+          yield* Deferred.succeed(releaseProbeA, undefined);
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          expect(harnessA.values.has(CLOUD_LINK_REVOKED)).toBe(false);
+
+          // Release mint -> issues grant and releases lock -> markLinkRevoked runs and revokes it.
+          yield* Deferred.succeed(releaseMint, undefined);
+          const minted = yield* Fiber.join(mintFiber);
           expect(yield* Fiber.join(probeFiber)).toEqual({ status: "revoked" });
           expect(
             (yield* Effect.flip(
               grants.consume(minted.credential, { proofKeyThumbprint: "new-device-jkt" }),
             ))._tag,
           ).toBe("UnavailableBootstrapCredentialError");
+        }).pipe(Effect.provide(harnessA.layer), Effect.scoped);
 
-          // Ordering B: after markLinkRevoked commits, any concurrent/subsequent mintCredential
-          // acquires withLinkStateLock, sees CLOUD_LINK_REVOKED === "confirmed", and rejects.
-          const proofAfter = yield* makeMintProof({
+        // Contention B: markLinkRevoked holds withLinkStateLock while mintCredential contends;
+        // once markLinkRevoked releases the lock, mintCredential sees confirmed and rejects.
+        const revokeInsideLock = yield* Deferred.make<void>();
+        const releaseRevoke = yield* Deferred.make<void>();
+        let pausedRevokeOnce = false;
+        const harnessB = makeRealAuthCloudHarness({
+          initialSecrets: linkedSecrets(),
+          onSecretSet: (name) => {
+            if (!pausedRevokeOnce && name === CLOUD_LINK_REVOKED) {
+              pausedRevokeOnce = true;
+              return Deferred.succeed(revokeInsideLock, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseRevoke)),
+              );
+            }
+            return Effect.void;
+          },
+          onHttpRequest: () =>
+            Effect.succeed(
+              Response.json(
+                {
+                  _tag: "RelayAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "invalid_bearer",
+                  traceId: "trace-race-b",
+                },
+                { status: 401 },
+              ),
+            ),
+        });
+
+        yield* Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          const sessions = yield* SessionStore.SessionStore;
+          const auth = yield* EnvironmentAuth.EnvironmentAuth;
+          yield* sessions.issue({
+            subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+            method: "dpop-access-token",
+            proofKeyThumbprint: "existing-jkt",
+            ttl: Duration.hours(1),
+          });
+
+          const probeFiber = yield* Effect.forkScoped(link.checkLinkStatus());
+          yield* Deferred.await(revokeInsideLock);
+
+          const proof = yield* makeMintProof({
             jti: "jti-race-b",
             nonce: "nonce-race-b",
-            clientJkt: "late-device-jkt",
+            clientJkt: "contending-device-jkt",
           });
-          const rejected = yield* Effect.flip(link.mintCredential({ proof: proofAfter }));
+          const mintFiber = yield* Effect.forkScoped(link.mintCredential({ proof }));
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+
+          yield* Deferred.succeed(releaseRevoke, undefined);
+          expect(yield* Fiber.join(probeFiber)).toEqual({ status: "revoked" });
+          const rejected = yield* Effect.flip(Fiber.join(mintFiber));
           expect(rejected._tag).toBe("CloudLinkProofRejectedError");
-        }).pipe(Effect.provide(harnessA.layer), Effect.scoped);
+          expect(yield* auth.hasActiveCloudConnectAccess()).toBe(false);
+        }).pipe(Effect.provide(harnessB.layer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "keeps tunnel-recovery 401 not_authorized unconfirmed so Cloud-mode clock skew does not revoke sessions or block recovery",
+    () => {
+      let respondUnauthorized = true;
+      const harness = makeRealAuthCloudHarness({
+        initialSecrets: [
+          ...linkedSecrets(),
+          [
+            CLOUD_ENDPOINT_RUNTIME_CONFIG,
+            '{"providerKind":"cloudflare_tunnel","connectorToken":"tok","tunnelId":"tun"}',
+          ],
+        ],
+        onHttpRequest: () =>
+          Effect.succeed(
+            respondUnauthorized
+              ? Response.json(
+                  {
+                    _tag: "RelayAuthInvalidError",
+                    code: "auth_invalid",
+                    reason: "not_authorized",
+                    traceId: "trace-clock-skew",
+                  },
+                  { status: 401 },
+                )
+              : Response.json({ status: "ready" }),
+          ),
+      });
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const sessions = yield* SessionStore.SessionStore;
+        const connectSession = yield* sessions.issue({
+          subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+          method: "dpop-access-token",
+          proofKeyThumbprint: "cloud-device-jkt",
+          ttl: Duration.hours(1),
+        });
+
+        expect(yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773")).toEqual({
+          status: "revoked",
+        });
+        expect(new TextDecoder().decode(harness.values.get(CLOUD_LINK_REVOKED))).toBe("true");
+        // Session stays live and subsequent accepted registration clears the soft mark.
+        expect((yield* sessions.verify(connectSession.token)).sessionId).toBe(
+          connectSession.sessionId,
+        );
+
+        respondUnauthorized = false;
+        expect(yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773")).toMatchObject({
+          status: "ready",
+        });
+        expect(harness.values.has(CLOUD_LINK_REVOKED)).toBe(false);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    },
+  );
+
+  it.effect(
+    "keeps CLOUD_LINK_REVOKED durable if explicit relink cleanup fails and wakes stale waiters on fast relink after CLI disconnect",
+    () => {
+      let failRevoke = true;
+      const harness = makeRealAuthCloudHarness({
+        initialSecrets: [...linkedSecrets(), [CLOUD_LINK_REVOKED, CLOUD_LINK_REVOKED_CONFIRMED]],
+        failRevokeCloudConnectAccess: () => failRevoke,
+      });
+
+      return Effect.gen(function* () {
+        const link = yield* CloudLink.CloudLink;
+        const sessions = yield* SessionStore.SessionStore;
+        const sql = yield* SqlClient.SqlClient;
+        const oldSession = yield* sessions.issue({
+          subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+          method: "dpop-access-token",
+          proofKeyThumbprint: "old-account-jkt",
+          ttl: Duration.hours(1),
+        });
+
+        // Failed cleanup during explicit replacement keeps CLOUD_LINK_REVOKED and old secrets intact.
+        const err = yield* Effect.flip(
+          link.applyRelayConfig({
+            relayUrl: "https://relay.example.test",
+            cloudUserId: "user-456",
+            environmentCredential: "env-cred-456",
+            cloudMintPublicKey: cloudMintKeys.publicKey,
+            endpointRuntime: null,
+          }),
+        );
+        expect(err._tag).toBe("ServerAuthSessionRevocationError");
+        expect(new TextDecoder().decode(harness.values.get(CLOUD_LINK_REVOKED))).toBe(
+          CLOUD_LINK_REVOKED_CONFIRMED,
+        );
+        expect(new TextDecoder().decode(harness.values.get(CLOUD_LINKED_USER_ID))).toBe("user-123");
+
+        // Retry succeeds once cleanup recovers and revokes the old session.
+        failRevoke = false;
+        yield* link.applyRelayConfig({
+          relayUrl: "https://relay.example.test",
+          cloudUserId: "user-456",
+          environmentCredential: "env-cred-456",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: null,
+        });
+        expect((yield* Effect.flip(sessions.verify(oldSession.token)))._tag).toBe(
+          "SessionTokenRevokedError",
+        );
+
+        // Fast relink after out-of-band CLI disconnect wakes asleep in-memory stream waiters.
+        const fastRelinkSession = yield* sessions.issue({
+          subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+          method: "dpop-access-token",
+          proofKeyThumbprint: "fast-relink-jkt",
+          ttl: Duration.hours(1),
+        });
+        const waiter = yield* sessions
+          .awaitInvalidation(fastRelinkSession.sessionId)
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        const revokedAtIso = DateTime.formatIso(yield* DateTime.now);
+        yield* sql`
+          UPDATE auth_sessions
+          SET revoked_at = ${revokedAtIso}
+          WHERE session_id = ${fastRelinkSession.sessionId}
+        `;
+        harness.values.delete(CLOUD_LINKED_USER_ID);
+        harness.values.delete(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+
+        yield* link.applyRelayConfig({
+          relayUrl: "https://relay.example.test",
+          cloudUserId: "user-456",
+          environmentCredential: "env-cred-789",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: null,
+        });
+        yield* Fiber.join(waiter);
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    },
+  );
+
+  it.effect("times out a stalled link-status probe response body as unavailable", () => {
+    const harness = makeRealAuthCloudHarness({
+      initialSecrets: linkedSecrets(),
+      onHttpRequest: () =>
+        Effect.succeed(
+          new Response(
+            new ReadableStream({
+              start() {
+                // Intentionally never enqueue or close to simulate a stalled body.
+              },
+            }),
+            { status: 404 },
+          ),
+        ),
+    });
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const sessions = yield* SessionStore.SessionStore;
+      yield* sessions.issue({
+        subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+        method: "dpop-access-token",
+        proofKeyThumbprint: "stalled-body-jkt",
+        ttl: Duration.hours(1),
+      });
+
+      const fiber = yield* Effect.forkScoped(link.checkLinkStatus());
+      yield* TestClock.adjust(Duration.seconds(11));
+      expect(yield* Fiber.join(fiber)).toEqual({ status: "unavailable" });
+      expect(harness.values.has(CLOUD_LINK_REVOKED)).toBe(false);
+    }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())), Effect.scoped);
+  });
+
+  it.effect(
+    "stops a retrying managed-tunnel activation if confirmed revocation lands before retry",
+    () =>
+      Effect.gen(function* () {
+        const firstAttemptStarted = yield* Deferred.make<void>();
+        const releaseFirstAttempt = yield* Deferred.make<void>();
+        let applyCalls = 0;
+        const harness = makeRealAuthCloudHarness({
+          initialSecrets: [
+            ...linkedSecrets(),
+            [
+              CLOUD_ENDPOINT_RUNTIME_CONFIG,
+              '{"providerKind":"cloudflare_tunnel","connectorToken":"tok","tunnelId":"tun"}',
+            ],
+          ],
+          onHttpRequest: (request) =>
+            Effect.succeed(
+              request.method === "GET"
+                ? Response.json(
+                    {
+                      _tag: "RelayAuthInvalidError",
+                      code: "auth_invalid",
+                      reason: "invalid_bearer",
+                      traceId: "trace-revoke-before-retry",
+                    },
+                    { status: 401 },
+                  )
+                : Response.json({ status: "ready" }),
+            ),
+          onApplyConfig: () => {
+            applyCalls += 1;
+            if (applyCalls === 1) {
+              return Deferred.succeed(firstAttemptStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseFirstAttempt)),
+                Effect.as({
+                  status: "failed" as const,
+                  providerKind: "cloudflare_tunnel" as const,
+                  failure: "not-installed" as const,
+                  reason: "installing",
+                }),
+              );
+            }
+            return Effect.succeed({
+              status: "running" as const,
+              providerKind: "cloudflare_tunnel" as const,
+              pid: 999,
+            });
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const link = yield* CloudLink.CloudLink;
+          const sessions = yield* SessionStore.SessionStore;
+          yield* sessions.issue({
+            subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+            method: "dpop-access-token",
+            proofKeyThumbprint: "retry-jkt",
+            ttl: Duration.hours(1),
+          });
+
+          const regFiber = yield* Effect.forkScoped(
+            link.registerManagedTunnelRecovery("http://127.0.0.1:3773", {
+              retryRuntimeFailures: true,
+            }),
+          );
+          yield* Deferred.await(firstAttemptStarted);
+          yield* Deferred.succeed(releaseFirstAttempt, undefined);
+          // First attempt fails with retryable not-installed; before the 1s retry fires, confirm revoke.
+          expect(yield* link.checkLinkStatus()).toEqual({ status: "revoked" });
+
+          yield* TestClock.adjust(Duration.seconds(5));
+          expect(yield* Fiber.join(regFiber)).toEqual({ status: "superseded" });
+          expect(applyCalls).toBe(1);
+          expect(harness.values.has(CLOUD_ENDPOINT_CONFIRMED_ORIGIN)).toBe(false);
+        }).pipe(Effect.provide(Layer.merge(harness.layer, TestClock.layer())), Effect.scoped);
       }),
   );
 
