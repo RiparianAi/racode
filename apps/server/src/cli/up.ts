@@ -376,28 +376,29 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     !routes.connect && (current.connect || before.connectRevoked)
       ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
       : false;
-  const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T3CODE_LAN;
-  // Also with no service manager: the file records the choice that `t3 status` shows.
-  yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) });
+  const restoreConnectState = linkedForConnect
+    ? current.connect
+      ? CliState.setCliDesiredCloudLink(false)
+      : priorPublishOnly
+        ? CliState.setCliDesiredCloudLink(true, "publish_only").pipe(
+            Effect.andThen(CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)),
+          )
+        : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid)
+    : markedReplaceRevoked
+      ? CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)
+      : Effect.void;
+  const previousLan = yield* CliService.readServiceEnv(baseDir).pipe(
+    Effect.map((result) => result.entries.T3CODE_LAN),
+    Effect.tap(() => CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) })),
+    Effect.onError(() => restoreConnectState.pipe(Effect.ignore)),
+  );
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
   // A new T3 Connect link is undone too, with any tunnel the failed start saved, so a
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
     ? CliService.writeServiceEnv(baseDir, { T3CODE_LAN: previousLan }).pipe(
-        Effect.andThen(
-          linkedForConnect
-            ? current.connect
-              ? CliState.setCliDesiredCloudLink(false)
-              : priorPublishOnly
-                ? CliState.setCliDesiredCloudLink(true, "publish_only").pipe(
-                    Effect.andThen(CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)),
-                  )
-                : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid)
-            : markedReplaceRevoked
-              ? CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)
-              : Effect.void,
-        ),
+        Effect.ensuring(restoreConnectState.pipe(Effect.ignore)),
       )
     : Effect.void;
   // A failed update or restart may still have started the service with the new

@@ -27,6 +27,7 @@ import {
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
 } from "../cloud/config.ts";
@@ -353,12 +354,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         ),
     );
 
-    it.effect(
-      "linkEnvironmentForConnect records replacement intent when a stored link has no local revocation mark",
-      () =>
+    it.effect.each([false, true] as const)(
+      "linkEnvironmentForConnect preserves owner and records replacement intent when stored link has no confirmed revocation (unconfirmedMark=%s)",
+      (unconfirmedMark) =>
         Effect.gen(function* () {
           const secrets = new Map<string, Uint8Array>([
+            [CLOUD_LINKED_USER_ID, new TextEncoder().encode("user-owner")],
             [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("old-cred")],
+            ...(unconfirmedMark
+              ? ([[CLOUD_LINK_REVOKED, new TextEncoder().encode("true")]] as const)
+              : []),
           ]);
           const result = yield* linkEnvironmentForConnect({
             headless: true,
@@ -400,6 +405,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           );
 
           assert.deepEqual(result, { identity: "user@example.test" });
+          assert.equal(new TextDecoder().decode(secrets.get(CLOUD_LINKED_USER_ID)), "user-owner");
           assert.isTrue(secrets.has(CLOUD_CLI_DESIRED_LINK_SECRET));
           assert.isTrue(secrets.has(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET));
         }),

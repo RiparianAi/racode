@@ -39,6 +39,7 @@ import {
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   isAgentActivityPublishingEnabledValue,
+  isCloudLinkConfirmedRevoked,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
@@ -627,7 +628,7 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   const identity = yield* authorizeCli(options);
   yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  if (Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED))) {
+  if (isCloudLinkConfirmedRevoked(yield* secrets.get(CLOUD_LINK_REVOKED))) {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     yield* environmentAuth.revokeCloudConnectAccess();
     if (yield* CliState.dropRevokedCloudLink) {
@@ -637,7 +638,7 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
     Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) ||
     Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID))
   ) {
-    // Preserve explicit relink intent if the relay revoked the stored link while stopped.
+    // Preserve stored owner and explicit relink intent until startup confirms revocation.
     yield* CliState.setCliReplaceRevokedLink(true);
   } else {
     yield* CliState.setCliReplaceRevokedLink(false);

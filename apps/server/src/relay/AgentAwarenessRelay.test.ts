@@ -16,6 +16,7 @@ import {
 import { RelayAgentActivityState } from "@t3tools/contracts/relay";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -28,6 +29,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { CLOUD_CLI_DESIRED_LINK_SECRET } from "../cloud/CliState.ts";
 import {
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -684,4 +686,35 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications.length, 2);
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
+);
+
+it.effect(
+  "does not publish CLI publish-only activity to a former relay when T3CODE_RELAY_URL changes",
+  () =>
+    Effect.gen(function* () {
+      const { relay, secrets, publications } = yield* makeTestRelay({
+        catchUpThreads: [shell()],
+      });
+      yield* secrets.set(CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode("publish_only"));
+      yield* relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(publications.length, 0);
+
+      // Once reconciliation updates RELAY_URL_SECRET to match T3CODE_RELAY_URL, publishing resumes.
+      yield* secrets.set(
+        RELAY_URL_SECRET,
+        new TextEncoder().encode("https://new-relay.example.test"),
+      );
+      yield* relay.requestCatchUp();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(publications.length, 1);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://new-relay.example.test" } }),
+        ),
+      ),
+    ),
 );

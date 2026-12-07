@@ -2244,12 +2244,17 @@ describe("checkLinkStatus and revocation invariants", () => {
     },
   );
 
-  it.effect(
-    "clears the one-shot replacement marker when the stored link is still active and still blocks cross-account switching",
-    () => {
+  it.effect.each([false, true] as const)(
+    "clears the one-shot replacement marker when the stored link is active and blocks cross-account switching before link POST (unconfirmedRevoked=%s)",
+    (unconfirmedRevoked) => {
+      const challengeForOtherAccount = `e30.${Buffer.from(
+        JSON.stringify({ sub: "user-456" }),
+        "utf8",
+      ).toString("base64url")}.sig`;
       const harness = makeRealAuthCloudHarness({
         initialSecrets: [
           ...linkedSecrets(),
+          ...(unconfirmedRevoked ? ([[CLOUD_LINK_REVOKED, "true"]] as const) : []),
           [CLOUD_CLI_DESIRED_LINK_SECRET, "publish_only"],
           [CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET, "true"],
         ],
@@ -2260,30 +2265,12 @@ describe("checkLinkStatus and revocation invariants", () => {
           if (request.url.endsWith("/v1/client/environment-link-challenges")) {
             return Effect.succeed(
               Response.json({
-                challenge: "challenge-active",
+                challenge: challengeForOtherAccount,
                 expiresAt: "2099-01-01T00:00:00.000Z",
               }),
             );
           }
-          if (request.url.endsWith("/v1/client/environment-links")) {
-            return Effect.succeed(
-              Response.json({
-                ok: true,
-                cloudUserId: "user-456",
-                environmentId: "env_123",
-                endpoint: {
-                  httpBaseUrl: "http://127.0.0.1:3773",
-                  wsBaseUrl: "ws://127.0.0.1:3773",
-                  providerKind: "manual",
-                },
-                endpointRuntime: null,
-                relayIssuer: "https://relay.example.test",
-                environmentCredential: "env-cred-other-account",
-                cloudMintPublicKey: cloudMintKeys.publicKey,
-              }),
-            );
-          }
-          return Effect.die(`Unexpected ${request.method} ${request.url}`);
+          return Effect.die(`Must not send ${request.method} ${request.url} on account mismatch`);
         },
       });
 
@@ -2294,9 +2281,14 @@ describe("checkLinkStatus and revocation invariants", () => {
           .pipe(Effect.flip);
         expect(failure).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
         expect(harness.values.has(CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET)).toBe(false);
+        expect(
+          harness.requests.filter((request) =>
+            request.url.endsWith("/v1/client/environment-links"),
+          ),
+        ).toHaveLength(0);
         expect(yield* link.linkState()).toMatchObject({
           linked: true,
-          linkRevoked: false,
+          linkRevoked: unconfirmedRevoked,
           cloudUserId: "user-123",
         });
       }).pipe(Effect.provide(harness.layer), Effect.scoped);

@@ -43,6 +43,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Signature from "effect/crypto/Signature";
 import * as Jwk from "effect/jose/Jwk";
@@ -320,6 +321,23 @@ const requireRelayUrl = relayUrlConfig.pipe(
 
 function bytesToString(bytes: Uint8Array): string {
   return new TextDecoder().decode(bytes);
+}
+
+const LinkChallengeSubjectJson = Schema.fromJsonString(
+  Schema.Struct({
+    sub: Schema.String,
+  }),
+);
+const decodeLinkChallengeSubjectJson = Schema.decodeUnknownOption(LinkChallengeSubjectJson);
+
+function decodeLinkChallengeSubject(challenge: string): string | null {
+  const parts = challenge.split(".");
+  if (parts.length !== 3 || !parts[1]) return null;
+  const decoded = Base64Url.decodeString(parts[1]);
+  if (decoded._tag !== "Success") return null;
+  const claims = decodeLinkChallengeSubjectJson(decoded.success);
+  if (Option.isNone(claims) || claims.value.sub.trim().length === 0) return null;
+  return claims.value.sub;
 }
 
 function stringToBytes(value: string): Uint8Array {
@@ -985,6 +1003,14 @@ const make = Effect.gen(function* () {
         },
         schema: RelayEnvironmentLinkChallengeResponse,
       });
+      // Verify the authenticated account from the relay-issued challenge JWT before sending the
+      // state-changing link POST so a mismatched CLI token cannot revoke an active owner's link.
+      if (options?.replaceRevokedLink !== true) {
+        const challengeSubject = decodeLinkChallengeSubject(challenge.challenge);
+        if (challengeSubject !== null) {
+          yield* validateLinkedCloudUser(challengeSubject);
+        }
+      }
       const advertisedEndpointHttpBaseUrl = directManualEndpoint
         ? directManualEndpoint.httpBaseUrl
         : parsedOrigin.httpBaseUrl;

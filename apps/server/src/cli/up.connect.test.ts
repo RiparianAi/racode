@@ -17,6 +17,7 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
 } from "../cloud/config.ts";
+import * as CliService from "./service.ts";
 import { connectCommand, upCommand } from "./up.ts";
 
 // T3 Connect's flows run only in builds with its public config, and they call
@@ -316,6 +317,72 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           expect(exit._tag).toBe("Failure");
           expect(events).toEqual([]);
           expect(link.desired).toBe(false);
+          expect(link.replaceRevoked).toBe(false);
+        }),
+    );
+
+    it.effect(
+      "t3 up --connect --lan rolls back replacement intent when writing service.env fails",
+      () =>
+        Effect.gen(function* () {
+          events.length = 0;
+          link.desired = true;
+          link.mode = "managed";
+          link.replaceRevoked = false;
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-connect-env-write-fail-test-",
+          });
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${RELAY_ENVIRONMENT_CREDENTIAL_SECRET}.bin`,
+            "old-cred",
+          );
+          yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
+          let writeAttempts = 0;
+          const writeSpy = vi.spyOn(CliService, "writeServiceEnv").mockImplementation(() => {
+            writeAttempts += 1;
+            return Effect.fail(new Error("read-only service.env") as never);
+          });
+          vi.spyOn(BootService, "layer").mockReturnValue(
+            Layer.succeed(
+              BootService.BootService,
+              BootService.BootService.of({
+                status: Effect.succeed({
+                  supported: true,
+                  installed: true,
+                  current: true,
+                  problems: ["service-stopped"],
+                  unitPath: "/home/me/.config/systemd/user/t3code.service",
+                  logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+                }),
+                withStopped: (operation) => operation,
+                restart: Effect.die("restart should not run when service.env write fails"),
+                install: () => Effect.die("install should not run"),
+                uninstall: Effect.succeed(false),
+              }),
+            ),
+          );
+
+          const exit = yield* Command.runWith(upCommand, { version: packageJson.version })([
+            "--base-dir",
+            baseDir,
+            "--connect",
+            "--lan",
+          ]).pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+                Layer.fresh(TestConsole.layer),
+              ),
+            ),
+            Effect.ensuring(Effect.sync(() => writeSpy.mockRestore())),
+            Effect.exit,
+          );
+
+          expect(exit._tag).toBe("Failure");
+          expect(writeAttempts).toBe(1);
           expect(link.replaceRevoked).toBe(false);
         }),
     );
