@@ -162,7 +162,7 @@ describe("DesktopAppIdentity", () => {
 
   it.effect.each([{ stage: "Beta", environment: {} }])(
     "uses a valid native User-Agent product name for $stage",
-    ({ stage, environment }) => {
+    ({ environment }) => {
       const calls: ElectronAppCalls = {
         setAboutPanelOptions: [],
         setDockIcon: [],
@@ -176,9 +176,9 @@ describe("DesktopAppIdentity", () => {
 
           const runtimeName = calls.setName[0];
           assert.isDefined(runtimeName);
-          assert.equal(runtimeName, `RA Code ${stage}`);
+          assert.equal(runtimeName, "RA Code");
           assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, `RA Code (${stage})`);
+          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "RA Code");
         }),
         { calls, environment },
       );

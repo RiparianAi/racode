@@ -29,6 +29,7 @@ function rebrandReactNode(node: ReactNode): ReactNode {
 const wrappedTranslators = new WeakMap<Function, Function>();
 
 function wrapStringTranslator<F extends Function>(fn: F): F {
+  if (typeof fn !== "function") return fn;
   const existing = wrappedTranslators.get(fn);
   if (existing !== undefined) return existing as F;
   const wrapped = ((...args: ReadonlyArray<unknown>) => {
@@ -88,7 +89,6 @@ export function getCurrentMessages(): ReturnType<typeof UpstreamGT.getCurrentMes
   return current ? wrapStringTranslator(current) : current;
 }
 
-export const m: typeof UpstreamGT.m = wrapStringTranslator(UpstreamGT.m);
 export const mFallback: typeof UpstreamGT.mFallback = wrapStringTranslator(UpstreamGT.mFallback);
 
 export const initializeGT: typeof UpstreamGT.initializeGT = (config) => {

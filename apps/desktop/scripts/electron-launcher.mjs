@@ -13,7 +13,7 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "RA Code (Dev)" : "RA Code (Beta)";
+const APP_DISPLAY_NAME = isDevelopment ? "RA Code (Dev)" : "RA Code";
 const APP_BUNDLE_ID = isDevelopment
   ? `ai.riparian.racode.dev.${devBundleIdSuffix || "local"}`
   : "ai.riparian.racode";
