@@ -399,18 +399,13 @@ const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
 const requireFromWeb = NodeModule.createRequire(import.meta.url);
 const clerkReactUpstreamTarget = (() => {
-  try {
-    return NodePath.dirname(requireFromWeb.resolve("@clerk/react/package.json"));
-  } catch {
-    return requireFromWeb.resolve("@clerk/react");
-  }
+  const pkgDir = NodePath.dirname(requireFromWeb.resolve("@clerk/react/package.json"));
+  return NodePath.join(pkgDir, "dist/index.mjs");
 })();
 const gtReactUpstreamTarget = (() => {
-  try {
-    return NodePath.dirname(requireFromWeb.resolve("gt-react/package.json"));
-  } catch {
-    return requireFromWeb.resolve("gt-react");
-  }
+  const resolved = requireFromWeb.resolve("gt-react");
+  const pkgDir = NodePath.resolve(NodePath.dirname(resolved), "..");
+  return NodePath.join(pkgDir, "dist/index.client.mjs");
 })();
 
 export default defineConfig(({ command, mode }) => {
