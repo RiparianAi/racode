@@ -19,6 +19,7 @@ This repository (`RiparianDev/racode`) is **RA Code (RiparianAi Code)** — Ripa
 5. **Trademarks & Branding.**
    - Follow [TRADEMARK.md](TRADEMARK.md): upstream's MIT license covers source code only, not T3 Code trademarks or branding. Do not ship T3 Code marks in customer-facing RiparianAi releases.
    - Customer-facing branding ("RA Code" / "RiparianAi Code" / "RA Connect") is isolated via `packages/shared/src/riparianBrand.ts`, `apps/web/src/riparian/gtCompat.tsx`, the desktop/mobile `i18n/messages.ts` seams, and the RA Code icons in `assets/prod/` + `apps/web/public/` so weekly upstream merges stay low-conflict.
+   - Desktop side-by-side identity is isolated from upstream T3 Code via bundle/app ID `ai.riparian.racode`, Electron userData `racode-v2`/`racode-dev`, default home `~/.racode`, URL scheme `racode://`/`racode-dev://`, and CLI shim `racode` so both apps can stay installed and run simultaneously.
 
 ## Companion Repository & Container Build
 
