@@ -32,7 +32,8 @@ const MAX_OUTPUT_BYTES = 8_000_000;
 
 /** The server's repository name rule (`api/openapi/repos.yaml`). */
 export const REPO_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const TENANT_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/u;
+/** The server's tenant slug rule (`internal/tenantslug`), checked after lowercasing. */
+const TENANT_SLUG_PATTERN = /^(?=.{1,63}$)[a-z0-9]+(?:(?:_|__|-+)[a-z0-9]+)*$/u;
 
 export class RiparianCliError extends Schema.TaggedError<RiparianCliError>()("RiparianCliError", {
   operation: Schema.String,
@@ -115,7 +116,7 @@ export function parseCloneUrl(
   return origin ? { origin, tenant, name } : null;
 }
 
-const isTenantSlug = (value: string | undefined): value is string =>
+export const isTenantSlug = (value: string | undefined): value is string =>
   value !== undefined && TENANT_SLUG_PATTERN.test(value);
 
 /** A failed `ra` command, read from its exit code and stderr. */

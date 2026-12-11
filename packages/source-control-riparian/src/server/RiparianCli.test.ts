@@ -182,6 +182,44 @@ describe("RiparianCli", () => {
     }).pipe(harness.provide);
   });
 
+  it.effect("reads an underscore tenant from a clone URL and from `ra workspace`", () => {
+    const harness = raHarness({
+      hosts: FRESH_LOGIN,
+      respond: (args) =>
+        args.includes("workspace")
+          ? ok({ slug: "board__team", name: "Board" })
+          : ok([repo("pcb", "https://app.riparianai.dev/board_team/pcb.git")]),
+    });
+    return Effect.gen(function* () {
+      const cli = yield* RiparianCli.RiparianCli;
+      const listed = yield* cli.listRepositories({ cwd: "/work" });
+      assert.strictEqual(listed.repositories[0]?.nameWithOwner, "board_team/pcb");
+      const tenant = yield* cli.resolveTenant({ cwd: "/work", host: listed.host });
+      assert.strictEqual(tenant, "board__team");
+    }).pipe(harness.provide);
+  });
+
+  it("accepts exactly the tenant slugs Riparian does", () => {
+    for (const good of ["a", "0", "board_team", "board__team", "a--b", "a-b_c", "a".repeat(63)]) {
+      assert.isTrue(RiparianCli.isTenantSlug(good), good);
+    }
+    for (const bad of [
+      "",
+      "_a",
+      "a_",
+      "-a",
+      "a-",
+      "a___b",
+      "a_-b",
+      "a-_b",
+      "a.b",
+      "Acme",
+      "a".repeat(64),
+    ]) {
+      assert.isFalse(RiparianCli.isTenantSlug(bad), bad);
+    }
+  });
+
   it("parses Riparian clone URLs strictly", () => {
     assert.deepStrictEqual(RiparianCli.parseCloneUrl("https://APP.riparian.ai/Acme/web.git"), {
       origin: "https://app.riparian.ai",

@@ -85,7 +85,7 @@ function parseRepositoryInput(input: string): {
   const name = second ?? first ?? "";
   const tenant = second === undefined ? null : (first ?? "").toLowerCase();
   if (!RiparianCli.REPO_NAME_PATTERN.test(name)) return null;
-  if (tenant !== null && !/^[a-z0-9][a-z0-9-]{0,62}$/u.test(tenant)) return null;
+  if (tenant !== null && !RiparianCli.isTenantSlug(tenant)) return null;
   return { tenant, name, origin: null };
 }
 

@@ -163,8 +163,8 @@ describe("Riparian discovery", () => {
 });
 
 describe("Riparian source control provider", () => {
-  const provider = (respond: RaResponder) => {
-    const harness = raHarness({ hosts: MIXED_HOSTS, respond });
+  const provider = (respond: RaResponder, hosts: unknown = MIXED_HOSTS) => {
+    const harness = raHarness({ hosts, respond });
     return {
       harness,
       run: <A, E>(
@@ -213,6 +213,36 @@ describe("Riparian source control provider", () => {
         assert.strictEqual(byUrl.nameWithOwner, "acme/web");
         assert.strictEqual(foreignTenant.reason, "not-found");
         assert.strictEqual(foreignHost.reason, "not-found");
+      }),
+    );
+  });
+
+  it.effect("looks a repository up in an underscore tenant", () => {
+    const { run } = provider(
+      () => ok([repo("pcb", "https://app.riparian.ai/board_team/pcb.git")]),
+      {
+        active_host: "app.riparian.ai",
+        hosts: {
+          "app.riparian.ai": {
+            url: "https://app.riparian.ai",
+            tenant: "board_team",
+            token: "rip_pat_x",
+          },
+        },
+      },
+    );
+    return run((p) =>
+      Effect.all([
+        p.getRepositoryCloneUrls({ cwd: "/w", repository: "board_team/pcb" }),
+        p.getRepositoryCloneUrls({
+          cwd: "/w",
+          repository: "https://app.riparian.ai/board_team/pcb.git",
+        }),
+      ]),
+    ).pipe(
+      Effect.map(([byOwner, byUrl]) => {
+        assert.strictEqual(byOwner.url, "https://app.riparian.ai/board_team/pcb.git");
+        assert.strictEqual(byUrl.nameWithOwner, "board_team/pcb");
       }),
     );
   });
