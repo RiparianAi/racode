@@ -3893,7 +3893,6 @@ export const assertBuildInputEditions = Effect.fn("assertBuildInputEditions")(fu
   }
 });
 
-/** The edition stamped into a CLI release archive's bundled web client. */
 /**
  * A CLI archive joins a separately built `t3` executable and web client, so each carries its own
  * stamp: `client/` its bundle's, and the archive root the executable's.
