@@ -51,6 +51,36 @@ describe("loadRepoEnv", () => {
       VITE_T3CODE_RELAY_URL: "https://ci.example.test",
     });
   });
+
+  it("resolves the hosted app URL from either key with the same precedence", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env"),
+      "T3CODE_HOSTED_APP_URL=https://root.example.test\n",
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env.local"),
+      "VITE_HOSTED_APP_URL=https://local.example.test\n",
+    );
+
+    expect(loadRepoEnv({ baseEnv: {}, repoRoot })).toMatchObject({
+      T3CODE_HOSTED_APP_URL: "https://local.example.test",
+      VITE_HOSTED_APP_URL: "https://local.example.test",
+    });
+    expect(
+      loadRepoEnv({ baseEnv: { T3CODE_HOSTED_APP_URL: "https://ci.example.test" }, repoRoot }),
+    ).toMatchObject({
+      T3CODE_HOSTED_APP_URL: "https://ci.example.test",
+      VITE_HOSTED_APP_URL: "https://ci.example.test",
+    });
+  });
+
+  it("leaves the hosted app URL unset when nothing configures it", () => {
+    const env = loadRepoEnv({ baseEnv: {}, repoRoot: makeTemporaryDirectory() });
+
+    expect(env).not.toHaveProperty("T3CODE_HOSTED_APP_URL");
+    expect(env).not.toHaveProperty("VITE_HOSTED_APP_URL");
+  });
 });
 
 function makeTemporaryDirectory() {

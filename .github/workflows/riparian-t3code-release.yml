@@ -31,6 +31,7 @@ jobs:
       T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
       T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
       T3CODE_RELAY_URL: ${{ vars.STAGE_RELAY_URL }}
+      T3CODE_HOSTED_APP_URL: ${{ vars.STAGE_HOSTED_APP_URL }}
       VITE_HOSTED_APP_URL: ${{ vars.STAGE_HOSTED_APP_URL }}
       VITE_RIPARIAN_INSTALL_BASE_URL: ${{ vars.STAGE_INSTALL_BASE_URL }}
       VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL: "${{ vars.STAGE_INSTALL_BASE_URL }}/"
@@ -94,6 +95,7 @@ jobs:
       clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
       clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ vars.STAGE_RELAY_URL }}
+      hosted_app_url: ${{ vars.STAGE_HOSTED_APP_URL }}
       label: macOS arm64
       runner: macos-latest
       platform: mac
@@ -117,6 +119,7 @@ jobs:
       clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
       clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ vars.STAGE_RELAY_URL }}
+      hosted_app_url: ${{ vars.STAGE_HOSTED_APP_URL }}
       label: Linux x64
       runner: ubuntu-24.04
       platform: linux
@@ -140,6 +143,7 @@ jobs:
       clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
       clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ vars.STAGE_RELAY_URL }}
+      hosted_app_url: ${{ vars.STAGE_HOSTED_APP_URL }}
       label: Linux arm64
       runner: ubuntu-24.04-arm
       platform: linux
@@ -163,6 +167,7 @@ jobs:
       clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
       clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
       relay_url: ${{ vars.STAGE_RELAY_URL }}
+      hosted_app_url: ${{ vars.STAGE_HOSTED_APP_URL }}
       label: Windows x64
       runner: ubuntu-24.04
       verify_runner: windows-latest
