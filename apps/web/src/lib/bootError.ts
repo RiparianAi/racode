@@ -1,12 +1,15 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
-import {
-  APP_BRAND_NAME,
-  RIPARIAN_RELEASES_URL,
-  RIPARIAN_SUPPORT_URL,
-} from "@t3tools/shared/riparianBrand";
 
+/** Mirrors `@t3tools/shared/riparianBrand`; the boot bundle must not import workspace packages. */
+export const BOOT_BRAND = {
+  appName: "RA Code",
+  releasesUrl: "https://github.com/RiparianAi/racode/releases",
+  supportUrl: "https://riparian.ai/#contact",
+} as const;
+
+const APP_BRAND_NAME = BOOT_BRAND.appName;
 const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
-const DOWNLOAD_URL = RIPARIAN_RELEASES_URL;
+const DOWNLOAD_URL = BOOT_BRAND.releasesUrl;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;
@@ -383,7 +386,7 @@ export function showBootError(error: unknown) {
       }),
       element("div", { id: "boot-error-report" }, [
         copyDetails,
-        link(RIPARIAN_SUPPORT_URL, "Contact Riparian support"),
+        link(BOOT_BRAND.supportUrl, "Contact Riparian support"),
       ]),
     ]),
   ]);
