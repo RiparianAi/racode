@@ -19,7 +19,7 @@ permissions:
 jobs:
   build_bundle:
     name: Build JS bundle
-    if: github.repository == 'RiparianDev/racode'
+    if: github.repository == 'RiparianAi/racode'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
