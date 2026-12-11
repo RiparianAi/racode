@@ -84,6 +84,7 @@ export const make = Effect.gen(function* () {
   // Read the live env: shell discovery patches PATH after startup, and Windows variable
   // names are case-insensitive only on process.env, not on Config's copy of it.
   const env = yield* HostProcess.Environment;
+  const appExecutable = yield* HostProcess.ExecutablePath;
   const path = environment.path;
   const windows = environment.platform === "win32";
   const launcher = DesktopCliShim.launcherPath(environment);
@@ -172,17 +173,27 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  const firstOnPath = Effect.gen(function* () {
+  // A Linux package links its own `racode` app binary onto PATH; that is not another CLI.
+  const isAppExecutable = (candidate: string) =>
+    Effect.all([fs.realPath(candidate), fs.realPath(appExecutable)]).pipe(
+      Effect.map(([resolved, app]) => resolved === app),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const firstOnPathWhere = Effect.fn("DesktopCliCommand.firstOnPath")(function* (skipApp: boolean) {
     for (const directory of pathEntries(env.PATH, ":")) {
       const candidate = path.join(directory, "racode");
-      if (yield* isExecutableFile(candidate)) return Option.some(candidate);
+      if (!(yield* isExecutableFile(candidate))) continue;
+      if (skipApp && (yield* isAppExecutable(candidate))) continue;
+      return Option.some(candidate);
     }
     return Option.none<string>();
   });
+  const firstOnPath = firstOnPathWhere(false);
 
   const foreignFirstOnPath = Effect.gen(function* () {
     if (windows) return Option.none<string>();
-    const first = yield* firstOnPath;
+    const first = yield* firstOnPathWhere(true);
     if (Option.isNone(first) || (yield* runsOurLauncher(first.value))) return Option.none<string>();
     return first;
   });

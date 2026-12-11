@@ -36,6 +36,7 @@ const commandIn = (
     platform?: NodeJS.Platform;
     isPackaged?: boolean;
     env?: NodeJS.ProcessEnv;
+    executablePath?: string;
   },
   spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
 ) =>
@@ -50,6 +51,7 @@ const commandIn = (
         environmentFor(path, { ...input, baseDir }),
       ),
       Effect.provideService(HostProcess.Environment, input.env ?? { PATH: "", SHELL: "/bin/zsh" }),
+      Effect.provideService(HostProcess.ExecutablePath, input.executablePath ?? process.execPath),
     );
     return yield* spawner
       ? make.pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner))
@@ -216,6 +218,34 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* Effect.flip(command.install)).message).toContain("Could not set up");
       yield* command.uninstall;
       expect(yield* fs.readFileString(launcher)).toBe("npm's t3\n");
+    }),
+  );
+
+  it.effect("installs beside the app's own racode executable linked onto PATH", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      // A .deb links /usr/bin/racode to the packaged app binary.
+      const app = path.join(home, "opt", "RA Code", "racode");
+      const usrBin = path.join(home, "usr", "bin");
+      yield* fs.makeDirectory(path.dirname(app), { recursive: true });
+      yield* fs.writeFileString(app, "ELF");
+      yield* fs.chmod(app, 0o755);
+      yield* fs.makeDirectory(usrBin, { recursive: true });
+      yield* fs.symlink(app, path.join(usrBin, "racode"));
+      const localBin = path.join(home, ".local", "bin");
+      const env: NodeJS.ProcessEnv = { PATH: `${localBin}:${usrBin}`, SHELL: "/bin/zsh" };
+      const command = yield* commandIn({ home, env, executablePath: app });
+
+      expect((yield* command.state).shadowedBy).toBeUndefined();
+      const installed = yield* command.install;
+      expect(installed).toMatchObject({
+        installedPath: path.join(localBin, "racode"),
+        onPath: true,
+      });
+      expect(installed.shadowedBy).toBeUndefined();
+      expect(yield* fs.readLink(path.join(usrBin, "racode"))).toBe(app);
     }),
   );
 
