@@ -146,6 +146,14 @@ describe("link round trips", () => {
     expect(promptLinkAppPath(deepLink)).toBe(path);
   });
 
+  it("opens prompt links in RA Code On-Prem on its own scheme", () => {
+    const deepLink = promptLinkDeepLink("/env-1/thread-1?prompt=go", "racode-onprem");
+    expect(deepLink).toBe("racode-onprem://threads/env-1/thread-1?prompt=go");
+    expect(promptLinkAppPath(deepLink)).toBe("/env-1/thread-1?prompt=go");
+    expect(promptLinkAppPath("racode-onprem-dev://new?prompt=hi")).toBe("/new?prompt=hi");
+    expect(promptLinkAppPath("racode-onprem-dev-evil://new?prompt=hi")).toBeNull();
+  });
+
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("t3code://new?prompt=hi")).toBe("/new?prompt=hi");
     expect(promptLinkAppPath("t3code-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");

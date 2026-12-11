@@ -73,6 +73,12 @@ describe("remote", () => {
     expect(readPairingAppLink(appLink)).toBe(pairingUrl);
     expect(readPairingAppLink(appLink.replace("t3code:", "t3code-dev:"))).toBe(pairingUrl);
     expect(readPairingAppLink("t3code://pair")).toBeNull();
+    const onPremLink = buildPairingAppLink(pairingUrl, "racode-onprem");
+    expect(onPremLink.startsWith("racode-onprem://pair?")).toBe(true);
+    expect(readPairingAppLink(onPremLink)).toBe(pairingUrl);
+    expect(readPairingAppLink(onPremLink.replace("racode-onprem:", "racode-onprem-dev:"))).toBe(
+      pairingUrl,
+    );
     expect(readPairingAppLink(appLink.replace("//pair?", "//pair/other?"))).toBeNull();
     expect(
       readPairingAppLink(`t3code://threads?pairingUrl=${encodeURIComponent(pairingUrl)}`),

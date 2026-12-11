@@ -17,6 +17,8 @@ export const browserApiCorsExposedHeaders = ["etag"] as const;
 export const DESKTOP_RENDERER_ORIGINS = [
   "racode://app",
   "racode-dev://app",
+  "racode-onprem://app",
+  "racode-onprem-dev://app",
   "t3code://app",
   "t3code-dev://app",
 ] as const;

@@ -2,6 +2,7 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { oauthCallbackUrl } from "./oauthCallback.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
+import { riparianDesktopScheme, type RiparianEdition } from "./riparianEdition.ts";
 
 export const CodexAuthHandoff = Schema.Struct({
   authorizationUrl: Schema.String.check(Schema.isMaxLength(16_384)),
@@ -64,8 +65,18 @@ export function codexCallbackUrl(value: string, redirectUri: string, state: stri
   return callback;
 }
 
-export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false) {
-  const url = new URL(`${development ? "t3code-dev" : "t3code"}://auth/codex`);
+export function codexAuthHandoffUrl(
+  input: CodexAuthHandoff,
+  development = false,
+  edition: RiparianEdition = "cloud",
+) {
+  const scheme =
+    edition === "onprem"
+      ? riparianDesktopScheme(edition, development)
+      : development
+        ? "t3code-dev"
+        : "t3code";
+  const url = new URL(`${scheme}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
 }
@@ -73,7 +84,9 @@ export function codexAuthHandoffUrl(input: CodexAuthHandoff, development = false
 export function readCodexAuthHandoff(value: string, development: boolean) {
   try {
     const url = new URL(value);
-    const expectedProtocols = development ? ["racode-dev:", "t3code-dev:"] : ["racode:", "t3code:"];
+    const expectedProtocols = development
+      ? ["racode-dev:", "racode-onprem-dev:", "t3code-dev:"]
+      : ["racode:", "racode-onprem:", "t3code:"];
     if (
       value.length > 32_768 ||
       !expectedProtocols.includes(url.protocol) ||
