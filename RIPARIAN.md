@@ -12,7 +12,7 @@ This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — Ripar
    - Isolate Riparian logic in dedicated directories (`apps/web/src/riparian/`, `apps/mobile/src/riparian/`, `docker/`) and keep edits to upstream files to tiny adapter seams.
 3. **Never edit `infra/relay/`, except for minimal additive Riparian Cloud changes.**
    - The exception covers small, strictly additive changes the Riparian Cloud relay (`relay.riparianai.dev`) needs, such as the link-status probe `GET /v1/environments/:environmentId/link` (RIP-250). Keep them small so weekly upstream syncs stay easy, and keep on-prem relay features in the companion repo.
-   - Upstream's Cloudflare/PlanetScale relay is only used if deploying the upstream cloud relay.
+   - `infra/relay/` is the Cloudflare/PlanetScale cloud relay. It serves upstream's cloud and the Riparian Cloud Stage and Prod relays; it is not used on-prem or air-gapped.
    - Riparian's self-hosted / air-gapped relay is implemented in Go + Postgres inside the companion `RiparianAi/riparian` repository (`internal/relay/`, `internal/ripariancmd/relay.go`).
 4. **Support both Cloud and On-Prem / Air-Gapped modes.**
    - **Cloud mode (`authMode: "clerk"`)**: upstream Clerk + relay flow must continue working unchanged.
