@@ -65,7 +65,7 @@ The relay is the Alchemy app in `infra/relay/`, deployed from a workstation, not
 1. Load the **Riparian - Stage** Environment. It holds the Cloudflare, PlanetScale, Axiom and Clerk credentials and the Stage overrides (`RELAY_OWNER_STAGE`, `PLANETSCALE_DATABASE_NAME`, `PLANETSCALE_CLUSTER_SIZE`, `PLANETSCALE_REPLICAS`, `HYPERDRIVE_CONNECTION_LIMIT`, `ACCOUNT_EMAIL_ENABLED`, `APNS_ENABLED`, `RELAY_OBSERVABILITY_MINIMAL`, `RELAY_DOMAIN`, `RELAY_API_ZONE_NAME`, `RELAY_TUNNEL_ZONE_NAME`). A missing override falls back to upstream's production defaults, which can resize or re-create the database.
 2. In the Cloudflare dashboard, confirm the Worker on `relay.riparianai.dev`, and note its current version ID as the rollback target.
 3. From `infra/relay/`, run `vp exec alchemy plan --stage <stage>` and confirm that only the Worker script changes.
-4. Deploy with `vp run --filter t3code-relay deploy -- --stage <stage> --yes --no-input`.
+4. Deploy with `vp run --filter t3code-relay deploy --stage <stage> --yes --no-input` (no `--` before the flags, or Alchemy reads them as the config path).
 5. Roll back by promoting the noted version under Workers → Versions, or by redeploying the previous commit.
 
 Then check:
