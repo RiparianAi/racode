@@ -1222,6 +1222,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             (cloud.dmg as { background: string }).background,
             "dmg/dmg-background-latest.png",
           );
+          assert.equal((onPrem.dmg as { title: string }).title, "RA Code On-Prem 0.0.37 Installer");
+          assert.equal((cloud.dmg as { title: string }).title, "RA Code 0.0.37 Installer");
         }
         if (platform === "linux") {
           const linux = onPrem.linux as {
