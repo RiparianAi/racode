@@ -187,6 +187,9 @@ export default mergeConfig(
         __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: JSON.stringify(
           repoEnv.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() ?? "",
         ),
+        __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__: JSON.stringify(
+          repoEnv.RIPARIAN_AUTH_BASE_URL?.trim() ?? "",
+        ),
         __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(resolveBuildRiparianEdition(repoEnv)),
         __T3CODE_BUILD_MODEL_MANIFEST_URL__: JSON.stringify(resolveBuildModelManifestUrl(repoEnv)),
       },

@@ -18,7 +18,11 @@ import {
   CLOUD_LINKED_USER_ID,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
 } from "../cloud/config.ts";
-import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
+import {
+  hasCloudPublicConfig,
+  onPremConnectEnabled,
+  onPremServiceEnvConfig,
+} from "../cloud/publicConfig.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
@@ -29,8 +33,10 @@ import {
   disconnectCloud,
   headlessFlag,
   linkEnvironmentForConnect,
+  readRelayCredential,
   requireConnectAllowed,
   runCloudCommand,
+  waitForOnPremPairing,
   waitForReachability,
 } from "./connect.ts";
 import {
@@ -125,6 +131,19 @@ export const planRoutes = (
       : [],
   };
 };
+
+/** Settings whose change means the CLI must sign in and pair again with the new server or relay. */
+const ON_PREM_RELINK_KEYS = [
+  "T3CODE_RELAY_URL",
+  "RIPARIAN_AUTH_BASE_URL",
+  "T3CODE_CONNECT_ENDPOINT_URL",
+] as const;
+
+/** Whether the On-Prem settings now in effect differ from those service.env gave the service. */
+export const onPremSettingsChanged = (
+  desired: Readonly<Record<string, string>>,
+  serviceEnv: Readonly<Record<string, string | undefined>>,
+) => ON_PREM_RELINK_KEYS.some((key) => (serviceEnv[key]?.trim() ?? "") !== (desired[key] ?? ""));
 
 /** A running service reads T3CODE_LAN and its T3 Connect link only when it starts. */
 const needsRestart = (before: Routes, after: Routes) =>
@@ -256,6 +275,10 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
 
   const current = { connect: before.connect === true, lan: before.lan };
+  // A self-hosted relay is reached with settings service.env keeps for the service.
+  const onPrem = hasCloudPublicConfig && (yield* onPremConnectEnabled);
+  const onPremEnv = onPrem ? yield* onPremServiceEnvConfig : {};
+  const serviceEnvBefore = (yield* CliService.readServiceEnv(baseDir)).entries;
   // A publish-only link is not "on", but a rollback must put it back.
   const priorPublishOnly =
     hasCloudPublicConfig &&
@@ -290,6 +313,16 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       }, or use --yes for the default. See \`t3 up --help\`.`,
     });
   }
+  // A new server, relay or endpoint needs a new sign-in and link, even with T3 Connect on.
+  const relinkOnPrem =
+    onPrem &&
+    routes.connect &&
+    current.connect &&
+    onPremSettingsChanged(onPremEnv, serviceEnvBefore);
+  const onPremEntries = onPrem && routes.connect ? onPremEnv : {};
+  const previousOnPremEntries = Object.fromEntries(
+    Object.keys(onPremEntries).map((key) => [key, serviceEnvBefore[key]]),
+  );
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
   if (routes.lan && !current.lan) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
@@ -317,7 +350,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (needsRestart(current, routes) || stopped);
+    (needsRestart(current, routes) || stopped || relinkOnPrem);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
@@ -347,7 +380,8 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)));
   let linkedForConnect = false;
   let markedReplaceRevoked = false;
-  if (routes.connect && !current.connect) {
+  const credentialBefore = onPrem ? yield* readRelayCredential : null;
+  if (routes.connect && (!current.connect || relinkOnPrem)) {
     const linked = yield* linkEnvironmentForConnect({
       headless: flags.headless,
       installRelayClient: true,
@@ -400,7 +434,9 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       : Effect.void;
   const previousLan = yield* CliService.readServiceEnv(baseDir).pipe(
     Effect.map((result) => result.entries.T3CODE_LAN),
-    Effect.tap(() => CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) })),
+    Effect.tap(() =>
+      CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan), ...onPremEntries }),
+    ),
     Effect.onError(() => restoreConnectState.pipe(Effect.ignore)),
   );
   // When the service step fails, an installed service still runs with the old
@@ -408,9 +444,10 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   // A new T3 Connect link is undone too, with any tunnel the failed start saved, so a
   // rerun sees it as a change and restarts. The sign-in stays.
   const restoreServiceEnv = before.service.installed
-    ? CliService.writeServiceEnv(baseDir, { T3CODE_LAN: previousLan }).pipe(
-        Effect.ensuring(restoreConnectState.pipe(Effect.ignore)),
-      )
+    ? CliService.writeServiceEnv(baseDir, {
+        T3CODE_LAN: previousLan,
+        ...previousOnPremEntries,
+      }).pipe(Effect.ensuring(restoreConnectState.pipe(Effect.ignore)))
     : Effect.void;
   // A failed update or restart may still have started the service with the new
   // settings, so restart it once more on the old ones.
@@ -499,7 +536,9 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       }
     }
   }
-  if (started && routes.connect && !current.connect) yield* waitForReachability();
+  if (started && routes.connect && (!current.connect || relinkOnPrem)) {
+    yield* onPrem ? waitForOnPremPairing(credentialBefore) : waitForReachability();
+  }
 
   const after = yield* readSetup();
   yield* Console.log(

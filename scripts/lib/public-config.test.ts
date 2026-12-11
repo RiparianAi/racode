@@ -79,6 +79,7 @@ describe("loadRepoEnv", () => {
         RIPARIAN_AUTH_MODE: "riparian",
         VITE_RIPARIAN_AUTH_MODE: "riparian",
         RIPARIAN_AUTH_BASE_URL: "https://riparian.example.test",
+        T3CODE_SELF_HOSTED_RELAY: "1",
       });
       const leaked = Object.keys(env).filter((name) =>
         /CLERK|HOSTED_APP_URL|RELAY_URL|RELAY_OTLP|RELAY_CLIENT_OTLP/u.test(name),
@@ -106,6 +107,56 @@ const CLOUD_BASE_ENV = {
   T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: "https://traces.example.test",
   T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: "trace-token",
 };
+
+describe("loadRepoEnv for the On-Prem edition", () => {
+  it("drops Clerk and the Cloud relay so the build can't fall back to them", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env"),
+      "T3CODE_CLERK_PUBLISHABLE_KEY=pk_root\nT3CODE_CLERK_CLI_OAUTH_CLIENT_ID=oauth_root\nT3CODE_RELAY_URL=https://stage-relay.example.test\n",
+    );
+    const env = loadRepoEnv({
+      baseEnv: { RIPARIAN_AUTH_MODE: "riparian", VITE_CLERK_PUBLISHABLE_KEY: "pk_ci" },
+      repoRoot,
+    });
+    expect(env.RIPARIAN_AUTH_MODE).toBe("riparian");
+    expect(env.T3CODE_SELF_HOSTED_RELAY).toBe("1");
+    for (const key of [
+      "T3CODE_CLERK_PUBLISHABLE_KEY",
+      "VITE_CLERK_PUBLISHABLE_KEY",
+      "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
+      "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
+      "T3CODE_RELAY_URL",
+      "VITE_T3CODE_RELAY_URL",
+    ]) {
+      expect(env[key]).toBeUndefined();
+    }
+  });
+
+  it("treats RIPARIAN_EDITION=onprem as the On-Prem edition", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env"),
+      "T3CODE_CLERK_PUBLISHABLE_KEY=pk_root\nT3CODE_RELAY_URL=https://stage-relay.example.test\n",
+    );
+    const env = loadRepoEnv({ baseEnv: { RIPARIAN_EDITION: "onprem" }, repoRoot });
+    expect(env.RIPARIAN_AUTH_MODE).toBe("riparian");
+    expect(env.T3CODE_SELF_HOSTED_RELAY).toBe("1");
+    expect(env.T3CODE_CLERK_PUBLISHABLE_KEY).toBeUndefined();
+    expect(env.T3CODE_RELAY_URL).toBeUndefined();
+  });
+
+  it("keeps a configured Riparian server URL", () => {
+    const env = loadRepoEnv({
+      baseEnv: {
+        RIPARIAN_AUTH_MODE: "riparian",
+        RIPARIAN_AUTH_BASE_URL: "https://riparian.example.test",
+      },
+      repoRoot: makeTemporaryDirectory(),
+    });
+    expect(env.RIPARIAN_AUTH_BASE_URL).toBe("https://riparian.example.test");
+  });
+});
 
 function makeTemporaryDirectory() {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-public-config-"));
