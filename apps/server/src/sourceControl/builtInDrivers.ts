@@ -15,7 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
-import { isOnPremServer, resolveRiparianServerBaseUrl } from "../riparian/endpoints.ts";
+import { riparianEndpointPolicy } from "../riparian/endpointPolicy.ts";
 import * as ServerSourceControlHost from "./ServerSourceControlHost.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
@@ -71,10 +71,7 @@ export const make = Effect.gen(function* () {
   const flags = yield* FeatureFlags.FeatureFlags;
   const env = yield* HostProcess.Environment;
   // On-Prem comes from the build as well as the environment, so a Riparian driver never reaches Cloud.
-  const riparianPolicy = {
-    onPrem: isOnPremServer(env),
-    serverBaseUrl: resolveRiparianServerBaseUrl(env)?.origin ?? null,
-  };
+  const riparianPolicy = riparianEndpointPolicy(env);
   const serverScope = yield* Effect.scope;
   const loaded = new Map<SourceControlProviderKind, SourceControlDriverInstance>();
 

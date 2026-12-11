@@ -14,6 +14,14 @@
     "./server/policy": {
       "types": "./src/server/policy.ts",
       "import": "./src/server/policy.ts"
+    },
+    "./server/config": {
+      "types": "./src/server/RiparianConfig.ts",
+      "import": "./src/server/RiparianConfig.ts"
+    },
+    "./server/credentialHelper": {
+      "types": "./src/server/credentialHelper.ts",
+      "import": "./src/server/credentialHelper.ts"
     }
   },
   "scripts": {

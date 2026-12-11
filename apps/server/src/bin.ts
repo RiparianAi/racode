@@ -75,6 +75,16 @@ if (
   const launcherOptions = launcher?.parseServiceLauncherArgs(process.argv.slice(3));
   if (launcher !== undefined && launcherOptions !== undefined) {
     await launcher.runServiceLauncherCli(launcherOptions);
+  } else if (process.argv[2] === "__git-credential-riparian") {
+    // Git runs this as the credential helper for Riparian servers; see riparian/gitCredentialEnv.ts.
+    const [{ runGitCredentialHelper }, { riparianEndpointPolicy }] = await Promise.all([
+      import("@t3tools/source-control-riparian/server/credentialHelper"),
+      import("./riparian/endpointPolicy.ts"),
+    ]);
+    await runGitCredentialHelper({
+      action: process.argv[3] ?? "",
+      policy: riparianEndpointPolicy(process.env),
+    });
   } else if (process.argv[2] === "__process-launcher") {
     // Single executables host the launcher here; other builds run it with `node -e`.
     const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");

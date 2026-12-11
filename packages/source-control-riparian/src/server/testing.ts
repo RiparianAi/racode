@@ -40,7 +40,7 @@ export const MIXED_HOSTS = {
   },
 };
 
-function writeHosts(hosts: unknown): string {
+export function writeHosts(hosts: unknown): string {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ra-config-"));
   NodeFS.writeFileSync(NodePath.join(dir, "hosts.json"), JSON.stringify(hosts), { mode: 0o600 });
   return dir;
