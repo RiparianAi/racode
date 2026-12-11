@@ -1,3 +1,8 @@
+import {
+  RIPARIAN_DEFAULT_INSTALL_BASE_URL,
+  RIPARIAN_RELEASES_URL,
+} from "@t3tools/shared/riparianBrand";
+
 export type RiparianAuthMode = "clerk" | "riparian";
 
 export interface RiparianRuntimeConfig {
@@ -119,8 +124,8 @@ export function resolveRiparianInstallCommands(baseCommand: string): RiparianIns
 
   if (!installBaseUrl) {
     return {
-      unixInstall: "curl -fsSL https://t3.codes/install.sh | sh",
-      windowsInstall: "irm https://t3.codes/install.ps1 | iex",
+      unixInstall: `curl -fsSL ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/t3code/install.sh | sh`,
+      windowsInstall: `irm ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/t3code/install.ps1 | iex`,
       command,
     };
   }
@@ -146,5 +151,5 @@ export function resolveRiparianDesktopDownloadUrl(): string {
   if (installBaseUrl) {
     return `${installBaseUrl}/`;
   }
-  return "https://t3.codes/download";
+  return RIPARIAN_RELEASES_URL;
 }

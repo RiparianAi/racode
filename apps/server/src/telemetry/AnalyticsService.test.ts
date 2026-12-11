@@ -1,3 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
+
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -10,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -168,6 +173,77 @@ const sendFor = (
     }).pipe(Effect.provide(runtimeLayer));
     return batches;
   });
+
+/** Builds the service from exactly this config and host environment, with no test defaults. */
+const rawAnalyticsLayer = (
+  config: Readonly<Record<string, unknown>>,
+  environment: NodeJS.ProcessEnv,
+  client: Layer.Layer<HttpClient.HttpClient>,
+) =>
+  AnalyticsService.layer.pipe(
+    Layer.provideMerge(
+      ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-raw-" }),
+    ),
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown(config))),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(HostProcess.Platform, "linux"),
+        Layer.succeed(HostProcess.Architecture, "x64"),
+        Layer.succeed(HostProcess.Environment, environment),
+        ManagedPolicy.layerTest(),
+        client,
+      ),
+    ),
+  );
+
+/** Records and flushes one event, returning whether it was queued and every URL requested. */
+const requestsFor = (config: Readonly<Record<string, unknown>>, environment: NodeJS.ProcessEnv) =>
+  Effect.gen(function* () {
+    const requested: Array<string> = [];
+    const client = HttpClient.make((request) => {
+      requested.push(request.url);
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(request, new Response(null, { status: 204 })),
+      );
+    });
+    const queued = yield* Effect.gen(function* () {
+      const analytics = yield* AnalyticsService.AnalyticsService;
+      const queued = yield* analytics.record("test.raw");
+      yield* analytics.flush;
+      return queued;
+    }).pipe(
+      Effect.provide(
+        rawAnalyticsLayer(config, environment, Layer.succeed(HttpClient.HttpClient, client)),
+      ),
+    );
+    return { queued, requested };
+  });
+
+const listen = (handler: NodeHttp.RequestListener) =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<NodeHttp.Server>((resolve) => {
+          const server = NodeHttp.createServer(handler);
+          server.listen(0, "127.0.0.1", () => resolve(server));
+        }),
+    ),
+    (server) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            server.closeAllConnections();
+            server.close(() => resolve());
+          }),
+      ),
+  ).pipe(
+    Effect.map((server) => `http://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}`),
+  );
+
+const OPTED_IN = {
+  T3CODE_TELEMETRY_ENABLED: true,
+  T3CODE_TELEMETRY_KEY: "phc_test_key",
+};
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
   it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
@@ -425,5 +501,122 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
 
       assert.deepEqual(capturedPaths, []);
     }),
+  );
+
+  it.effect("sends nothing to anyone without explicit telemetry configuration", () =>
+    Effect.gen(function* () {
+      for (const config of [
+        {},
+        { T3CODE_TELEMETRY_ENABLED: true },
+        {
+          T3CODE_TELEMETRY_KEY: "phc_test_key",
+          T3CODE_TELEMETRY_HOST: "https://telemetry.example.com",
+        },
+        { T3CODE_TELEMETRY_ENABLED: true, T3CODE_TELEMETRY_HOST: "https://telemetry.example.com" },
+        { ...OPTED_IN },
+      ]) {
+        const { queued, requested } = yield* requestsFor(config, {});
+        assert.isFalse(queued, JSON.stringify(config));
+        assert.deepEqual(requested, [], JSON.stringify(config));
+      }
+    }),
+  );
+
+  it.effect("never sends to upstream T3 ingest, even when configured", () =>
+    Effect.gen(function* () {
+      for (const host of [
+        "https://ingest.t3.codes",
+        "https://t3.codes",
+        "https://us.ingest.t3.codes",
+      ]) {
+        const { queued, requested } = yield* requestsFor(
+          { ...OPTED_IN, T3CODE_TELEMETRY_HOST: host },
+          {},
+        );
+        assert.isFalse(queued, host);
+        assert.deepEqual(requested, [], host);
+      }
+    }),
+  );
+
+  it.effect("sends to an explicitly configured Cloud host", () =>
+    Effect.gen(function* () {
+      const { queued, requested } = yield* requestsFor(
+        { ...OPTED_IN, T3CODE_TELEMETRY_HOST: "https://telemetry.example.com" },
+        {},
+      );
+      assert.isTrue(queued);
+      assert.deepEqual(requested, ["https://telemetry.example.com/batch/"]);
+    }),
+  );
+
+  it.effect("only sends to the install's own Riparian server in On-Prem", () =>
+    Effect.gen(function* () {
+      const onPrem = {
+        RIPARIAN_EDITION: "onprem",
+        RIPARIAN_SERVER_URL: "https://riparian.corp.internal",
+      };
+      for (const environment of [
+        onPrem,
+        { T3CODE_SELF_HOSTED_RELAY: "1", RIPARIAN_SERVER_URL: "https://riparian.corp.internal" },
+      ]) {
+        const external = yield* requestsFor(
+          { ...OPTED_IN, T3CODE_TELEMETRY_HOST: "https://telemetry.example.com" },
+          environment,
+        );
+        assert.isFalse(external.queued);
+        assert.deepEqual(external.requested, []);
+      }
+      const unconfigured = yield* requestsFor(
+        { ...OPTED_IN, T3CODE_TELEMETRY_HOST: "https://riparian.corp.internal" },
+        { RIPARIAN_EDITION: "onprem" },
+      );
+      assert.deepEqual(unconfigured.requested, []);
+
+      const own = yield* requestsFor(
+        { ...OPTED_IN, T3CODE_TELEMETRY_HOST: "https://riparian.corp.internal/ingest" },
+        onPrem,
+      );
+      assert.deepEqual(own.requested, ["https://riparian.corp.internal/ingest/batch/"]);
+    }),
+  );
+
+  it.effect("never follows a redirect to another host", () =>
+    Effect.gen(function* () {
+      for (const status of [302, 307, 308]) {
+        const redirectHits: Array<string> = [];
+        const ingestHits: Array<string> = [];
+        const target = yield* listen((request, response) => {
+          redirectHits.push(request.url ?? "");
+          response.writeHead(204).end();
+        });
+        const ingest = yield* listen((request, response) => {
+          ingestHits.push(request.url ?? "");
+          response.writeHead(status, { location: `${target}/batch/` }).end();
+        });
+
+        yield* Effect.gen(function* () {
+          const analytics = yield* AnalyticsService.AnalyticsService;
+          assert.isTrue(yield* analytics.record("test.redirect"));
+          yield* analytics.flush;
+        }).pipe(
+          Effect.provide(
+            rawAnalyticsLayer(
+              { ...OPTED_IN, T3CODE_TELEMETRY_HOST: ingest },
+              {},
+              FetchHttpClient.layer,
+            ),
+          ),
+        );
+
+        // The shutdown flush retries the failed batch against the ingest host only.
+        assert.isNotEmpty(ingestHits, `status ${status}`);
+        assert.isTrue(
+          ingestHits.every((path) => path === "/batch/"),
+          `status ${status}`,
+        );
+        assert.deepEqual(redirectHits, [], `status ${status}`);
+      }
+    }).pipe(Effect.scoped),
   );
 });

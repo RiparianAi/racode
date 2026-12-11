@@ -20,6 +20,7 @@ import { PROJECT_FAVICON_EXTENSIONS } from "@t3tools/shared/projectFavicon";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
+import { isRiparianOnPremEdition } from "@t3tools/shared/riparianEdition";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
@@ -135,6 +136,11 @@ export const getAppBranding = DesktopIpc.makeSyncIpcMethod({
  * stops them. Read once here: a sync IPC handler cannot wait on the filesystem. Until the login
  * shell's environment (which may opt out) is known, answer null so the renderer asks again.
  */
+declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
+
+const buildRiparianEdition =
+  typeof __T3CODE_BUILD_RIPARIAN_EDITION__ === "undefined" ? "" : __T3CODE_BUILD_RIPARIAN_EDITION__;
+
 export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.installRelayTelemetry")(
   function* () {
     const ipc = yield* DesktopIpc.DesktopIpc;
@@ -151,7 +157,13 @@ export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.instal
         handler: () =>
           shellEnvironment.discoveryFinished.pipe(
             Effect.map((known) =>
-              !policyAllows || !isRelayTracingEnabled(env) ? false : known ? true : null,
+              !policyAllows ||
+              !isRelayTracingEnabled(env) ||
+              isRiparianOnPremEdition(env, buildRiparianEdition)
+                ? false
+                : known
+                  ? true
+                  : null,
             ),
           ),
       }),

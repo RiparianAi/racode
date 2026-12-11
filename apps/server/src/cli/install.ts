@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { RIPARIAN_DEFAULT_INSTALL_BASE_URL } from "@t3tools/shared/riparianBrand";
 import { pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
@@ -58,9 +59,13 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
+    const base = (
+      environment.RIPARIAN_INSTALL_BASE_URL?.trim() || RIPARIAN_DEFAULT_INSTALL_BASE_URL
+    ).replace(/\/+$/, "");
+    const url = `${base}/releases/t3code/install.${windows ? "ps1" : "sh"}`;
     const script = windows
-      ? "irm https://t3.codes/install.ps1 | iex"
-      : "curl -fsSL https://t3.codes/install.sh | sh";
+      ? `irm ${hostShellWord(platform, url)} | iex`
+      : `curl -fsSL ${hostShellWord(platform, url)} | sh`;
     return yield* new CliInstallError({
       reason: `Only the standalone t3 can install itself. Use \`${script}\`, or Settings in the desktop app.`,
     });

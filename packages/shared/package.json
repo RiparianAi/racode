@@ -751,6 +751,10 @@
     "./riparianBrand": {
       "types": "./src/riparianBrand.ts",
       "import": "./src/riparianBrand.ts"
+    },
+    "./riparianEdition": {
+      "types": "./src/riparianEdition.ts",
+      "import": "./src/riparianEdition.ts"
     }
   },
   "scripts": {

@@ -1,11 +1,12 @@
+import { RIPARIAN_REPO_URL, RIPARIAN_TERMS_URL } from "@t3tools/shared/riparianBrand";
 import { getLocale, msg } from "gt-i18n";
 
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { m } from "../i18n/messages.ts";
 
 export const PICKER_ORIGIN = "https://frontend-picker.invalid";
-export const GUIDE = "https://t3.codes/docs/custom-frontends";
-export const TERMS = "https://t3.codes/terms-of-service#liability";
+export const GUIDE = `${RIPARIAN_REPO_URL}/blob/main/docs/user/custom-frontends.md`;
+export const TERMS = `${RIPARIAN_TERMS_URL}#liability`;
 
 const escapeHtml = (value: string) =>
   value.replace(

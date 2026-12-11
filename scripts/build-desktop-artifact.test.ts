@@ -404,6 +404,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.notInclude(stable, "${version}");
       assert.notInclude(nightly, "${version}");
       assert.notEqual(stable, nightly);
+      assert.equal(stable, "RA-Code-${arch}.${ext}");
+      assert.equal(nightly, "RA-Code-Nightly-${arch}.${ext}");
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
@@ -411,6 +413,88 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect("brands every platform's installer and Linux package as RA Code", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const repoRoot = path.join(import.meta.dirname, "..");
+      for (const [platform, target] of [
+        ["mac", "dmg"],
+        ["win", "nsis"],
+        ["linux", "AppImage"],
+      ] as const) {
+        for (const [version, productName] of [
+          ["0.0.37", "RA Code"],
+          ["0.0.38-nightly.20261026.3740", "RA Code (Nightly)"],
+        ] as const) {
+          const config = yield* createBuildConfig(
+            platform,
+            target,
+            version,
+            false,
+            false,
+            undefined,
+            undefined,
+          );
+          assert.equal(config.appId, "ai.riparian.racode");
+          assert.equal(config.productName, productName);
+          assert.equal(config.artifactName, "RA-Code-${version}-${arch}.${ext}");
+          if (platform !== "linux") continue;
+          // Unpublished builds keep the versioned name, such as RA-Code-0.0.37-x86_64.AppImage.
+          assert.isNull(config.publish);
+          assert.notProperty(config, "appImage");
+          assert.equal((config.linux as { executableName: string }).executableName, "racode");
+          assert.deepStrictEqual((config.deb as { fpm: ReadonlyArray<string> }).fpm, [
+            `${path.join(repoRoot, "apps/desktop/resources/linux/ai.riparian.racode.metainfo.xml")}=/usr/share/metainfo/ai.riparian.racode.metainfo.xml`,
+            `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/racode/copyright`,
+          ]);
+        }
+      }
+    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
+  it.effect("ships RA Code Linux metadata and launch-checks the racode executable", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = path.join(import.meta.dirname, "..");
+      const linuxResources = path.join(repoRoot, "apps/desktop/resources/linux");
+      assert.isFalse(
+        yield* fs.exists(path.join(linuxResources, "com.t3tools.t3code.metainfo.xml")),
+      );
+      const metainfo = yield* fs.readFileString(
+        path.join(linuxResources, "ai.riparian.racode.metainfo.xml"),
+      );
+      assert.include(metainfo, "<id>ai.riparian.racode</id>");
+      assert.include(metainfo, "<name>RA Code</name>");
+      assert.include(metainfo, '<launchable type="desktop-id">racode.desktop</launchable>');
+      assert.include(metainfo, '<icon type="stock">racode</icon>');
+      assert.include(metainfo, "<binary>racode</binary>");
+      assert.notInclude(metainfo, 'type="bugtracker"');
+      assert.include(metainfo, "https://github.com/RiparianAi/racode<");
+      assert.notMatch(metainfo, /t3code|RiparianDev/u);
+
+      const releaseWorkflow = yield* fs.readFileString(
+        path.join(repoRoot, ".github/workflows/release-desktop.yml"),
+      );
+      assert.include(releaseWorkflow, '--executable "$RUNNER_TEMP/squashfs-root/racode"');
+      assert.notInclude(releaseWorkflow, "squashfs-root/t3code");
+    }),
+  );
+
+  it.effect("names the running RA Code apps in the Windows installer's close prompt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const installer = yield* fs.readFileString(
+        path.join(import.meta.dirname, "../apps/desktop/resources/installer.nsh"),
+      );
+      assert.include(installer, "$$_ -in 'RA Code', 'RA Code (Nightly)' }");
+      assert.include(installer, '${If} $1 == "RA Code"');
+      assert.include(installer, '${OrIf} $1 == "RA Code (Nightly)"');
+      assert.notInclude(installer, "T3 Code");
+    }),
   );
 
   // pnpm writes "set this to true or false" placeholders into allowBuilds when a

@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   applyShellEnvironment,
+  pathSetup,
   pathSetupCommand,
   CommandAvailability,
   CommandResolutionCache,
@@ -792,5 +793,19 @@ describe("pathSetupCommand", () => {
     ["/Users/theo/it's here", "/bin/zsh", "darwin", undefined],
   ] as const)("%s with %s on %s", (directory, shell, platform, expected) => {
     expect(pathSetupCommand({ directory, home: "/Users/theo", shell, platform })).toBe(expected);
+  });
+  it.each([
+    ["/bin/zsh", 'export PATH="$HOME/.local/bin:$PATH"'],
+    ["/usr/bin/fish", "fish_add_path --prepend --move --path $HOME/.local/bin"],
+  ] as const)("puts the folder first with prepend for %s", (shell, line) => {
+    expect(
+      pathSetup({
+        directory: "/home/theo/.local/bin",
+        home: "/home/theo",
+        shell,
+        platform: "linux",
+        prepend: true,
+      })?.line,
+    ).toBe(line);
   });
 });

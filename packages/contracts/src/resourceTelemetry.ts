@@ -463,6 +463,12 @@ export const ShellEnvironmentPatch = Schema.Struct({
   GLAB_CONFIG_DIR: Schema.optionalKey(Schema.NullOr(Schema.String)),
   FNM_DIR: Schema.optionalKey(Schema.NullOr(Schema.String)),
   FNM_MULTISHELL_PATH: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  RIPARIAN_EDITION: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  RIPARIAN_AUTH_MODE: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  RIPARIAN_SERVER_URL: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  RIPARIAN_AUTH_BASE_URL: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  T3CODE_SELF_HOSTED_RELAY: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  T3CODE_MODEL_MANIFEST_URL: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 export type ShellEnvironmentPatch = typeof ShellEnvironmentPatch.Type;
 

@@ -1,6 +1,6 @@
 // @effect-diagnostics globalTimers:off -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
-import { pipe } from "effect/Function";
+import { flow, pipe } from "effect/Function";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DesktopPendingSnapShot,
@@ -94,6 +94,22 @@ import {
 } from "./snapShot.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readImageDimensions } from "@t3tools/shared/imageDimensions";
+import { rebrandCustomerText } from "@t3tools/shared/riparianBrand";
+
+function rebrandMessage<T extends { readonly message: string | null }>(value: T): T {
+  return value.message === null ? value : { ...value, message: rebrandCustomerText(value.message) };
+}
+
+function rebrandSnapShotState(state: DesktopSnapShotState): DesktopSnapShotState {
+  return {
+    ...rebrandMessage(state),
+    shortcutMessage:
+      state.shortcutMessage === null ? null : rebrandCustomerText(state.shortcutMessage),
+    ...(state.gnomeExtension ? { gnomeExtension: rebrandMessage(state.gnomeExtension) } : {}),
+    ...(state.kdeHelper ? { kdeHelper: rebrandMessage(state.kdeHelper) } : {}),
+    ...(state.hyprlandHelper ? { hyprlandHelper: rebrandMessage(state.hyprlandHelper) } : {}),
+  };
+}
 
 const isCaptureSetupRequiredError = Schema.is(CaptureSetupRequiredError);
 
@@ -1727,8 +1743,9 @@ export const make = Effect.gen(function* () {
           };
         }),
       ),
+      Effect.map(rebrandSnapShotState),
     ),
-    checkShortcut,
+    checkShortcut: flow(checkShortcut, Effect.map(rebrandMessage)),
     setShortcutSuppressed,
     capture: startupReady.whenOpen(capture),
     listPending: fileSystem.readDirectory(captureDirectory).pipe(

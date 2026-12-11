@@ -6,6 +6,7 @@ import {
   computeHasCloudPublicConfig,
   makeCloudCliOAuthConfig,
   resolveConnectEndpointUrl,
+  resolveRelayClientTracingConfig,
 } from "./publicConfig.ts";
 
 const provideEnv = (env: Readonly<Record<string, string>>) =>
@@ -65,4 +66,23 @@ it("resolves T3CODE_CONNECT_ENDPOINT_URL direct LAN/VPN origin", () => {
     resolveConnectEndpointUrl({ T3CODE_CONNECT_ENDPOINT_URL: "http://192.168.1.10:3773/path" }),
     null,
   );
+});
+
+it("never exports relay traces from an On-Prem server", () => {
+  const tracing = {
+    tracesUrl: "https://traces.example.com",
+    tracesDataset: "relay",
+    tracesToken: "token",
+  };
+  assert.deepEqual(resolveRelayClientTracingConfig({}, tracing), {
+    ...tracing,
+    tracesUrl: "https://traces.example.com/",
+  });
+  for (const env of [
+    { RIPARIAN_EDITION: "onprem" },
+    { RIPARIAN_AUTH_MODE: "riparian" },
+    { T3CODE_SELF_HOSTED_RELAY: "1" },
+  ]) {
+    assert.isNull(resolveRelayClientTracingConfig(env, tracing));
+  }
 });

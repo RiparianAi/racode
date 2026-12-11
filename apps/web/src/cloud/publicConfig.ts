@@ -63,18 +63,20 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
   return {
     clerkPublishableKey: riparianOnPrem ? null : clerkPublishableKey,
     clerkJwtTemplate: riparianOnPrem ? "riparian" : clerkJwtTemplate,
-    relayUrl: normalizeSecureRelayUrl(
-      riparianConfig ? riparianConfig.relayUrl : (relayUrl ?? ""),
-    ),
-    relayTracing: {
-      tracesUrl: normalizeSecureUrl(
-        (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",
-      ),
-      tracesDataset: trimNonEmpty(
-        import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET as string | undefined,
-      ),
-      tracesToken: trimNonEmpty(import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN as string | undefined),
-    },
+    relayUrl: normalizeSecureRelayUrl(riparianConfig ? riparianConfig.relayUrl : (relayUrl ?? "")),
+    relayTracing: riparianOnPrem
+      ? { tracesUrl: null, tracesDataset: null, tracesToken: null }
+      : {
+          tracesUrl: normalizeSecureUrl(
+            (import.meta.env.VITE_RELAY_OTLP_TRACES_URL as string | undefined) ?? "",
+          ),
+          tracesDataset: trimNonEmpty(
+            import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET as string | undefined,
+          ),
+          tracesToken: trimNonEmpty(
+            import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN as string | undefined,
+          ),
+        },
   };
 }
 
