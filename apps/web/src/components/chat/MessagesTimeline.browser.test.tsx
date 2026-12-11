@@ -816,6 +816,19 @@ describe("MessagesTimeline messages", () => {
     expect(maxNestedCommits).toBeLessThan(20);
   });
 
+  it("names RA Code as the author of agent messages", async () => {
+    setup();
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={[message("Done.", { role: "assistant" }, "agent-reply")]}
+      />,
+    );
+    expect([...screen.container.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
+      "RA Code",
+    ]);
+  });
+
   it("keeps rows in item order after a reload or thread switch, before any timer runs", async () => {
     setup();
     // NVDA's browse mode keeps the first DOM order it reads, so a timer that sorts rows later is too late.
