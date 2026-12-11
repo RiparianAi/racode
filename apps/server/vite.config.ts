@@ -98,6 +98,18 @@ export default mergeConfig(
     pack: {
       plugins: [
         {
+          // Packaging checks this stamp so a bundle is never shipped as the other edition.
+          name: "riparian:edition",
+          generateBundle() {
+            if (packBootstrap || packExecutable) return;
+            this.emitFile({
+              type: "asset",
+              fileName: "riparian-edition.json",
+              source: `${JSON.stringify({ edition: resolveBuildRiparianEdition(repoEnv) })}\n`,
+            });
+          },
+        },
+        {
           // Every server module reads its version from this manifest import.
           name: "t3code:build-version",
           load(id) {

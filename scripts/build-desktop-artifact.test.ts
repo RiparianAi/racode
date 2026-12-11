@@ -10,12 +10,16 @@ import * as FileSystem from "effect/FileSystem";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
+  assertBuildInputEditions,
+  assertOnPremBundleHasNoClerk,
+  assertWslRuntimeArchiveEdition,
   buildDesktopBundles,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
@@ -27,6 +31,8 @@ import {
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
+  resolveBuildOptions,
+  resolveDesktopRuntimeDependencies,
   resolveMergedStageDependencies,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
@@ -490,7 +496,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const installer = yield* fs.readFileString(
         path.join(import.meta.dirname, "../apps/desktop/resources/installer.nsh"),
       );
-      assert.include(installer, "$$_ -in 'RA Code', 'RA Code (Nightly)' }");
+      assert.include(installer, "$$_ -in 'RA Code', 'RA Code (Nightly)', ");
       assert.include(installer, '${If} $1 == "RA Code"');
       assert.include(installer, '${OrIf} $1 == "RA Code (Nightly)"');
       assert.notInclude(installer, "T3 Code");
@@ -1143,4 +1149,326 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
     ),
   );
+
+  it.effect("packages Cloud and On-Prem with disjoint identities and no On-Prem update feed", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const repoRoot = path.join(import.meta.dirname, "..");
+      for (const [platform, target] of [
+        ["mac", "dmg"],
+        ["win", "nsis"],
+        ["linux", "AppImage"],
+      ] as const) {
+        const cloud = yield* createBuildConfig(
+          platform,
+          target,
+          "0.0.37",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+          "cloud",
+        );
+        const onPrem = yield* createBuildConfig(
+          platform,
+          target,
+          "0.0.37",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+          "onprem",
+        );
+        assert.equal(onPrem.appId, "ai.riparian.racode.onprem");
+        assert.equal(onPrem.productName, "RA Code On-Prem");
+        assert.equal(onPrem.artifactName, "RA-Code-On-Prem-${version}-${arch}.${ext}");
+        assert.isNull(onPrem.publish);
+        assert.isNotNull(cloud.publish);
+        for (const key of ["appId", "productName", "artifactName"] as const) {
+          assert.notEqual(onPrem[key], cloud[key]);
+        }
+        if (platform === "mac") {
+          const mac = onPrem.mac as {
+            protocols: ReadonlyArray<{ name: string; schemes: ReadonlyArray<string> }>;
+            extendInfo: Record<string, unknown>;
+          };
+          assert.deepStrictEqual(mac.protocols[0], {
+            name: "RA Code On-Prem",
+            schemes: ["racode-onprem", "racode-onprem-dev"],
+          });
+          assert.include(String(mac.extendInfo.NSMicrophoneUsageDescription), "RA Code On-Prem");
+          assert.equal(
+            (onPrem.dmg as { background: string }).background,
+            "dmg/dmg-background-onprem-latest.png",
+          );
+          assert.equal(
+            (cloud.dmg as { background: string }).background,
+            "dmg/dmg-background-latest.png",
+          );
+        }
+        if (platform === "linux") {
+          const linux = onPrem.linux as {
+            executableName: string;
+            protocols: ReadonlyArray<{ schemes: ReadonlyArray<string> }>;
+            desktop: { entry: { StartupWMClass: string } };
+          };
+          assert.equal(linux.executableName, "racode-onprem");
+          assert.deepStrictEqual(linux.protocols[0]?.schemes, [
+            "racode-onprem",
+            "racode-onprem-dev",
+          ]);
+          assert.equal(linux.desktop.entry.StartupWMClass, "ai.riparian.RACodeOnPrem");
+          assert.notProperty(onPrem, "appImage");
+          assert.deepStrictEqual((onPrem.deb as { fpm: ReadonlyArray<string> }).fpm, [
+            `${path.join(repoRoot, "apps/desktop/resources/linux/ai.riparian.racode.onprem.metainfo.xml")}=/usr/share/metainfo/ai.riparian.racode.onprem.metainfo.xml`,
+            `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/racode-onprem/copyright`,
+          ]);
+        }
+      }
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "RiparianAi/racode" } }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("ships On-Prem Linux metadata, DMG backgrounds and installer names", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const resources = path.join(import.meta.dirname, "../apps/desktop/resources");
+      const metainfo = yield* fs.readFileString(
+        path.join(resources, "linux/ai.riparian.racode.onprem.metainfo.xml"),
+      );
+      assert.include(metainfo, "<id>ai.riparian.racode.onprem</id>");
+      assert.include(metainfo, "<name>RA Code On-Prem</name>");
+      assert.include(metainfo, '<launchable type="desktop-id">racode-onprem.desktop</launchable>');
+      assert.include(metainfo, "<binary>racode-onprem</binary>");
+      for (const channel of ["latest", "nightly"]) {
+        assert.include(
+          yield* fs.readFileString(
+            path.join(resources, `dmg/dmg-background-onprem-${channel}.svg`),
+          ),
+          "RA Code On-Prem into Applications.",
+        );
+      }
+      const installer = yield* fs.readFileString(path.join(resources, "installer.nsh"));
+      assert.include(installer, "'RA Code On-Prem', 'RA Code On-Prem (Nightly)' }");
+      assert.include(installer, '${OrIf} $1 == "RA Code On-Prem (Nightly)"');
+    }),
+  );
+
+  it("stages Clerk passkeys only for Cloud", () => {
+    const dependencies = {
+      "@clerk/electron-passkeys": "1.0.0",
+      "@napi-rs/keyring": "1.0.0",
+    };
+    assert.deepStrictEqual(Object.keys(resolveDesktopRuntimeDependencies(dependencies, {})), [
+      "@clerk/electron-passkeys",
+      "@napi-rs/keyring",
+    ]);
+    assert.deepStrictEqual(
+      Object.keys(resolveDesktopRuntimeDependencies(dependencies, {}, "onprem")),
+      ["@napi-rs/keyring"],
+    );
+  });
+
+  const editionMismatch = <E extends { readonly _tag: string }>(
+    error: E,
+  ): Extract<E, { readonly _tag: "RiparianEditionMismatchError" }> => {
+    if (error._tag !== "RiparianEditionMismatchError") return assert.fail(error._tag);
+    return error as Extract<E, { readonly _tag: "RiparianEditionMismatchError" }>;
+  };
+
+  const writeStamp = (dir: string, edition: string | undefined) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      yield* fs.makeDirectory(dir, { recursive: true });
+      if (edition !== undefined) {
+        yield* fs.writeFileString(
+          path.join(dir, "riparian-edition.json"),
+          JSON.stringify({ edition }),
+        );
+      }
+    });
+
+  it.effect("refuses build inputs stamped as the other edition, even under --skip-build", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-edition-stamps-" });
+        const desktop = path.join(root, "desktop");
+        const server = path.join(root, "server");
+        const legacy = path.join(root, "legacy");
+        yield* writeStamp(desktop, "onprem");
+        yield* writeStamp(server, "cloud");
+        yield* writeStamp(legacy, undefined);
+        const inputs = [
+          { artifact: "desktop-dist", artifactPath: desktop },
+          { artifact: "server-dist", artifactPath: server },
+        ];
+        const onPrem = editionMismatch(
+          yield* Effect.flip(assertBuildInputEditions("onprem", inputs)),
+        );
+        assert.equal(onPrem.artifact, "server-dist");
+        assert.equal(onPrem.found, "cloud");
+        const cloud = editionMismatch(
+          yield* Effect.flip(assertBuildInputEditions("cloud", inputs)),
+        );
+        assert.equal(cloud.artifact, "desktop-dist");
+        // A bundle from before editions existed is Cloud, never On-Prem.
+        yield* assertBuildInputEditions("cloud", [{ artifact: "legacy", artifactPath: legacy }]);
+        const unstamped = editionMismatch(
+          yield* Effect.flip(
+            assertBuildInputEditions("onprem", [{ artifact: "legacy", artifactPath: legacy }]),
+          ),
+        );
+        assert.equal(unstamped.found, "cloud");
+      }),
+    ),
+  );
+
+  it.effect("checks the edition stamped into a supplied WSL runtime archive", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-edition-" });
+        const makeArchive = (name: string, edition: string | undefined) =>
+          Effect.gen(function* () {
+            const content = path.join(root, `${name}-content`);
+            yield* writeStamp(path.join(content, "t3-1.2.3-linux-x64/client"), edition);
+            yield* fs.writeFileString(
+              path.join(content, "t3-1.2.3-linux-x64/client/index.html"),
+              "<html></html>",
+            );
+            const handle = yield* spawner.spawn(
+              ChildProcess.make("tar", ["-czf", `${name}.tar.gz`, "-C", content, "."], {
+                cwd: root,
+              }),
+            );
+            assert.equal(Number(yield* handle.exitCode), 0);
+            return path.join(root, `${name}.tar.gz`);
+          });
+        const onPremArchive = yield* makeArchive("onprem", "onprem");
+        const cloudArchive = yield* makeArchive("cloud", "cloud");
+        const legacyArchive = yield* makeArchive("legacy", undefined);
+        yield* assertWslRuntimeArchiveEdition(onPremArchive, "onprem");
+        yield* assertWslRuntimeArchiveEdition(cloudArchive, "cloud");
+        yield* assertWslRuntimeArchiveEdition(legacyArchive, "cloud");
+        const mismatch = editionMismatch(
+          yield* Effect.flip(assertWslRuntimeArchiveEdition(cloudArchive, "onprem")),
+        );
+        assert.equal(mismatch.artifact, "wsl-runtime");
+        assert.equal(mismatch.found, "cloud");
+        yield* Effect.flip(assertWslRuntimeArchiveEdition(legacyArchive, "onprem"));
+      }),
+    ),
+  );
+
+  it.effect("passes a clean On-Prem package and names every Clerk trace in a dirty one", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-onprem-clerk-" });
+        const desktop = path.join(root, "dist-electron");
+        const server = path.join(root, "server-dist");
+        const appModules = path.join(root, "app/node_modules");
+        const serverModules = path.join(root, "server/node_modules");
+        yield* fs.makeDirectory(desktop, { recursive: true });
+        yield* fs.makeDirectory(path.join(server, "client/assets"), { recursive: true });
+        yield* fs.makeDirectory(path.join(appModules, "@napi-rs/keyring"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(desktop, "main.cjs.map"),
+          JSON.stringify({
+            sources: ["../src/main.ts", "../src/riparian/clerkMainBridge.onprem.ts"],
+          }),
+        );
+        yield* fs.writeFileString(path.join(desktop, "main.cjs"), "function DesktopClerk() {}");
+        yield* fs.writeFileString(path.join(server, "client/assets/index.js"), "export {};");
+        const input = {
+          bundleDirs: [desktop, server],
+          stagedNodeModules: [appModules, serverModules],
+          stagedDependencies: { "@napi-rs/keyring": "1.0.0" },
+        };
+        yield* assertOnPremBundleHasNoClerk(input);
+
+        yield* fs.writeFileString(
+          path.join(server, "client/assets/index.js.map"),
+          JSON.stringify({
+            sources: [
+              "../../node_modules/.pnpm/@clerk+react@6/node_modules/@clerk/react/dist/index.mjs",
+            ],
+          }),
+        );
+        yield* fs.writeFileString(
+          path.join(desktop, "preload.cjs"),
+          'require("@clerk/electron/preload");',
+        );
+        yield* fs.writeFileString(
+          path.join(server, "client/assets/csp.js"),
+          "const csp = 'https://challenges.cloudflare.com';",
+        );
+        yield* fs.makeDirectory(path.join(serverModules, "@clerk/electron-passkeys"), {
+          recursive: true,
+        });
+        const failure = yield* Effect.flip(
+          assertOnPremBundleHasNoClerk({
+            ...input,
+            stagedDependencies: { ...input.stagedDependencies, "@clerk/electron-passkeys": "1" },
+          }),
+        );
+        if (failure._tag !== "OnPremBundleContainsClerkError") return assert.fail(failure._tag);
+        const findings = failure.findings.join("\n");
+        assert.include(findings, "staged dependency @clerk/electron-passkeys");
+        assert.include(findings, "@clerk/react/dist/index.mjs");
+        assert.include(findings, 'preload.cjs: references "@clerk/electron');
+        assert.include(findings, "challenges.cloudflare.com");
+        assert.include(findings, path.join(serverModules, "@clerk"));
+      }),
+    ),
+  );
+
+  it.effect("takes the edition from --edition or RIPARIAN_EDITION and refuses unknown ones", () => {
+    const cliInput = {
+      platform: Option.some("linux" as const),
+      target: Option.none(),
+      arch: Option.some("x64" as const),
+      buildVersion: Option.none(),
+      outputDir: Option.none(),
+      skipBuild: Option.none(),
+      keepStage: Option.none(),
+      signed: Option.none(),
+      verbose: Option.none(),
+      mockUpdates: Option.none(),
+      mockUpdateServerPort: Option.none(),
+      wslRuntime: Option.none(),
+      edition: Option.none(),
+    };
+    const resolve = (env: Record<string, string>, edition = Option.none<"cloud" | "onprem">()) =>
+      resolveBuildOptions({ ...cliInput, edition }).pipe(
+        Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+        Effect.provideService(HostProcess.Platform, "linux"),
+      );
+    return Effect.gen(function* () {
+      assert.equal((yield* resolve({})).edition, "cloud");
+      assert.equal((yield* resolve({ RIPARIAN_EDITION: " OnPrem " })).edition, "onprem");
+      assert.equal(
+        (yield* resolve({ RIPARIAN_EDITION: "onprem" }, Option.some("cloud"))).edition,
+        "cloud",
+      );
+      const invalid = yield* Effect.flip(resolve({ RIPARIAN_EDITION: "enterprise" }));
+      assert.equal(invalid._tag, "InvalidRiparianBuildEditionError");
+    });
+  });
 });
