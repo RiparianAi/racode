@@ -8,6 +8,8 @@ import { FingerprintPatternIcon, MailIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
+import { isRiparianOnPremEdition } from "../../riparian/edition";
+import { OnPremFirstRunStep } from "../../riparian/OnPremFirstRunStep";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, useClientSettingsHydrationStatus } from "../../hooks/useSettings";
@@ -91,10 +93,12 @@ export function DesktopSignInStep({
   const [skipped, setSkipped] = useLocalStorage(SKIPPED_STORAGE_KEY, false, Schema.Boolean);
   // Skip works even when storage refuses the write; storing it only spares the next launch.
   const [skippedNow, setSkippedNow] = useState(false);
+  // On-Prem asks for its server first, so it shows before any Connect config exists.
+  const onPrem = isRiparianOnPremEdition();
   if (
     !enabled ||
     !isElectron ||
-    !hasCloudPublicConfig() ||
+    (!onPrem && !hasCloudPublicConfig()) ||
     !hydrated ||
     onboardingDone ||
     connectDenied ||
@@ -103,16 +107,12 @@ export function DesktopSignInStep({
   ) {
     return children;
   }
-  return (
-    <SignedOutGate
-      onSkip={() => {
-        setSkippedNow(true);
-        setSkipped(true);
-      }}
-    >
-      {children}
-    </SignedOutGate>
-  );
+  const skip = () => {
+    setSkippedNow(true);
+    setSkipped(true);
+  };
+  if (onPrem) return <OnPremFirstRunStep onSkip={skip}>{children}</OnPremFirstRunStep>;
+  return <SignedOutGate onSkip={skip}>{children}</SignedOutGate>;
 }
 
 // Clerk hooks need the provider, which exists only when Connect is configured.

@@ -6,6 +6,7 @@ import "./index.css";
 
 import { trackKeyboardLayout } from "./keyboardLayout";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
+import { BUILD_RIPARIAN_EDITION, isRiparianOnPremEdition } from "./riparian/edition";
 import { isRiparianOnPremMode } from "./riparian/riparianConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
@@ -23,18 +24,24 @@ const { clerkPublishableKey } = cloudConfig;
 
 const app = <AppRoot router={router} />;
 
-const riparianOnPrem = isRiparianOnPremMode();
+// An On-Prem build always mounts Riparian sign-in, even before a server is set up; this constant
+// branch also lets the bundler drop both Clerk shells from it.
+const onPremBuild = BUILD_RIPARIAN_EDITION === "onprem";
+const riparianOnPrem = onPremBuild || isRiparianOnPremMode();
 
 // Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
-const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
-  ? riparianOnPrem
+const managedAuthShellModule =
+  onPremBuild || isRiparianOnPremEdition()
     ? import("./riparian/RiparianManagedAuthShell")
-    : clerkPublishableKey
-      ? isElectron
-        ? import("./components/clerk/ElectronManagedAuthShell")
-        : import("./components/clerk/BrowserManagedAuthShell")
-      : null
-  : null;
+    : hasCloudPublicConfig(cloudConfig)
+      ? riparianOnPrem
+        ? import("./riparian/RiparianManagedAuthShell")
+        : clerkPublishableKey
+          ? isElectron
+            ? import("./components/clerk/ElectronManagedAuthShell")
+            : import("./components/clerk/BrowserManagedAuthShell")
+          : null
+      : null;
 
 const initialRouteLoad = router.load();
 if (isElectron) {
