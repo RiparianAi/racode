@@ -5,6 +5,7 @@ import {
   type DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
 } from "@t3tools/contracts";
+import { rebrandCustomerText } from "@t3tools/shared/riparianBrand";
 
 interface PendingActivation {
   readonly request: DesktopAppActivationRequest;
@@ -25,7 +26,7 @@ function failure(
     requestId,
     ok: false,
     code,
-    message,
+    message: rebrandCustomerText(message),
   };
 }
 

@@ -141,6 +141,7 @@ import {
   resolveSelectedProviderEnvironmentId,
 } from "./ProviderSettingsPanel.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { CONNECT_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
 function providerInstanceName(instance: ProviderInstanceConfig): string {
   return (
@@ -220,7 +221,7 @@ function ProviderLastChecked({ environmentId }: { environmentId: EnvironmentId }
   );
 }
 
-const T3_CONNECT_NAME = "T3 Connect";
+const T3_CONNECT_NAME = CONNECT_BRAND_NAME;
 
 function providerEnvironmentDetail(
   environment: EnvironmentPresentation,
