@@ -86,7 +86,7 @@ export function isRiparianOnPremMode(): boolean {
 }
 
 /** Where the user puts this machine's LAN or VPN address; T3 Code listens on port 3773. */
-export const ON_PREM_ENDPOINT_PLACEHOLDER = "http://<this-machine-ip>:3773";
+const ON_PREM_ENDPOINT_PLACEHOLDER = "http://<this-machine-ip>:3773";
 
 export interface RiparianInstallCommands {
   readonly unixInstall: string;

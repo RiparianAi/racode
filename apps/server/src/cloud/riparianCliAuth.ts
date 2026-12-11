@@ -12,14 +12,14 @@ declare const __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__: string | undefined;
 declare const __T3CODE_BUILD_SELF_HOSTED_RELAY__: string | undefined;
 
 /** The client ID Riparian's device sign-in records for `t3 connect`. */
-export const RIPARIAN_CLI_CLIENT_ID = "t3-connect";
+const RIPARIAN_CLI_CLIENT_ID = "t3-connect";
 
 export type CliAuthProvider = "clerk" | "riparian";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
 /** The non-secret On-Prem settings `t3 connect` persists to service.env for the daemon and later shells. */
-export const ON_PREM_CONNECT_ENV_KEYS = [
+const ON_PREM_CONNECT_ENV_KEYS = [
   "T3CODE_RELAY_URL",
   "T3CODE_SELF_HOSTED_RELAY",
   "RIPARIAN_AUTH_MODE",
@@ -31,7 +31,7 @@ const readDefine = (value: string | undefined): string =>
   typeof value === "string" ? value.trim() : "";
 
 /** The On-Prem edition's build-time defaults; empty in Cloud builds. */
-export const buildTimeOnPremDefaults: Readonly<Record<string, string>> = Object.fromEntries(
+const buildTimeOnPremDefaults: Readonly<Record<string, string>> = Object.fromEntries(
   (
     [
       [
@@ -118,7 +118,7 @@ export interface RiparianCliAuthConfig {
   readonly clientId: string;
 }
 
-export function riparianCliAuthEndpoints(authOrigin: string): RiparianCliAuthConfig {
+function riparianCliAuthEndpoints(authOrigin: string): RiparianCliAuthConfig {
   return {
     provider: "riparian",
     authOrigin,
@@ -184,7 +184,7 @@ export function effectiveOnPremEnv(
 }
 
 /** service.env's entries under baseDir, parsed as the service launcher parses them. */
-export function readServiceEnvSync(baseDir: string): Record<string, string | undefined> {
+function readServiceEnvSync(baseDir: string): Record<string, string | undefined> {
   try {
     return NodeUtil.parseEnv(NodeFS.readFileSync(NodePath.join(baseDir, SERVICE_ENV_FILE), "utf8"));
   } catch (cause) {
