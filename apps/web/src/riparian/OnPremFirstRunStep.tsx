@@ -21,8 +21,8 @@ export function OnPremFirstRunStep({
 }) {
   const gt = useGT();
   const auth = useRiparianAuthContext();
-  const [serverUrl] = useState(
-    () => window.desktopBridge?.getRiparianServerConfig?.()?.serverUrl ?? null,
+  const [{ serverUrl, relayUrl }] = useState(
+    () => window.desktopBridge?.getRiparianServerConfig?.() ?? { serverUrl: null, relayUrl: null },
   );
   const [changingServer, setChangingServer] = useState(false);
   if (auth?.isSignedIn) return children;
@@ -48,6 +48,7 @@ export function OnPremFirstRunStep({
                 </p>
                 <RiparianServerForm
                   initialServerUrl={serverUrl ?? ""}
+                  initialRelayUrl={relayUrl ?? ""}
                   {...(serverUrl === null
                     ? { onSkip }
                     : { onCancel: () => setChangingServer(false) })}

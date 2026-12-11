@@ -41,6 +41,27 @@ describe("OnPremFirstRunStep", () => {
     });
   });
 
+  it("keeps a separate relay when the server is changed", async () => {
+    using bridge = installOnPremDesktopBridge({
+      serverUrl: "https://riparian.corp.internal:8090",
+      relayUrl: "https://riparian.corp.internal:8091",
+    });
+    await using screen = await render(
+      <OnPremFirstRunStep onSkip={() => {}}>
+        <p>agent setup</p>
+      </OnPremFirstRunStep>,
+    );
+    await screen.getByRole("button", { name: "Change server" }).click();
+    await expect
+      .element(screen.getByLabelText("Relay URL (optional)"))
+      .toHaveValue("https://riparian.corp.internal:8091");
+    await screen.getByRole("button", { name: "Save and connect" }).click();
+    expect(bridge.setRiparianServerConfig).toHaveBeenCalledWith({
+      serverUrl: "https://riparian.corp.internal:8090",
+      relayUrl: "https://riparian.corp.internal:8091",
+    });
+  });
+
   it("lets a set-up server sign in, change, or skip", async () => {
     using _bridge = installOnPremDesktopBridge({
       serverUrl: "https://riparian.corp.internal",
