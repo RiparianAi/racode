@@ -27,6 +27,5 @@
     <category>Development</category>
   </categories>
   <url type="homepage">https://riparianai.dev</url>
-  <url type="bugtracker">https://github.com/RiparianDev/racode/issues</url>
-  <url type="vcs-browser">https://github.com/RiparianDev/racode</url>
+  <url type="vcs-browser">https://github.com/RiparianAi/racode</url>
 </component>
