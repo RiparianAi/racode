@@ -1358,10 +1358,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const path = yield* Path.Path;
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-edition-" });
-        const makeArchive = (name: string, edition: string | undefined) =>
+        const makeArchive = (
+          name: string,
+          edition: string | undefined,
+          executableEdition: string | null | undefined = edition,
+        ) =>
           Effect.gen(function* () {
             const content = path.join(root, `${name}-content`);
             yield* writeStamp(path.join(content, "t3-1.2.3-linux-x64/client"), edition);
+            yield* writeStamp(
+              path.join(content, "t3-1.2.3-linux-x64"),
+              executableEdition ?? undefined,
+            );
             yield* fs.writeFileString(
               path.join(content, "t3-1.2.3-linux-x64/client/index.html"),
               "<html></html>",
@@ -1386,6 +1394,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(mismatch.artifact, "wsl-runtime");
         assert.equal(mismatch.found, "cloud");
         yield* Effect.flip(assertWslRuntimeArchiveEdition(legacyArchive, "onprem"));
+        for (const executableEdition of ["cloud", null]) {
+          const mixed = editionMismatch(
+            yield* Effect.flip(
+              assertWslRuntimeArchiveEdition(
+                yield* makeArchive(`mixed-${executableEdition}`, "onprem", executableEdition),
+                "onprem",
+              ),
+            ),
+          );
+          assert.equal(mixed.artifact, "wsl-runtime t3 executable");
+          assert.equal(mixed.found, "cloud");
+        }
       }),
     ),
   );

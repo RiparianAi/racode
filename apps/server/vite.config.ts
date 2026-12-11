@@ -98,10 +98,11 @@ export default mergeConfig(
     pack: {
       plugins: [
         {
-          // Packaging checks this stamp so a bundle is never shipped as the other edition.
+          // Packaging checks this stamp so a bundle or `t3` executable is never shipped as the
+          // other edition. The embedded CLI bundle needs none: its executable's stamp covers it.
           name: "riparian:edition",
           generateBundle() {
-            if (packBootstrap || packExecutable) return;
+            if (packExecutable && !packBootstrap) return;
             this.emitFile({
               type: "asset",
               fileName: "riparian-edition.json",

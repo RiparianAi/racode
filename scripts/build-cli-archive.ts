@@ -32,6 +32,7 @@ import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-package
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import { RIPARIAN_EDITION_STAMP } from "./lib/riparian-edition-bundle.ts";
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64"]);
@@ -634,6 +635,11 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
 
   yield* Effect.log(`[cli-archive] Staging ${stem}...`);
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
+  // The executable's edition stamp goes at the archive root, beside client/'s own.
+  const executableStamp = path.join(path.dirname(builtExecutable), RIPARIAN_EDITION_STAMP);
+  if (yield* fs.exists(executableStamp)) {
+    yield* fs.copyFile(executableStamp, path.join(contentDir, RIPARIAN_EDITION_STAMP));
+  }
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageRuntimeExternals({

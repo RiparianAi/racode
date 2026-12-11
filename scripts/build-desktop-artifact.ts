@@ -3894,26 +3894,45 @@ export const assertBuildInputEditions = Effect.fn("assertBuildInputEditions")(fu
 });
 
 /** The edition stamped into a CLI release archive's bundled web client. */
+/**
+ * A CLI archive joins a separately built `t3` executable and web client, so each carries its own
+ * stamp: `client/` its bundle's, and the archive root the executable's.
+ */
 export const assertWslRuntimeArchiveEdition = Effect.fn("assertWslRuntimeArchiveEdition")(
   function* (archivePath: string, edition: RiparianEdition) {
     const listing = yield* spawnAndCollectOutput(ChildProcess.make("tar", ["-tzf", archivePath]));
-    const stampMember = parseWslRuntimeArchiveMembers(listing.stdout).find(
-      (member) => member.split("/").slice(-2).join("/") === `client/${RIPARIAN_EDITION_STAMP}`,
-    );
-    const stamp =
-      stampMember === undefined
-        ? undefined
-        : (yield* spawnAndCollectOutput(
-            ChildProcess.make("tar", ["-xzOf", archivePath, stampMember]),
-          )).stdout;
-    const found = parseRiparianEditionStamp(stamp);
-    if (listing.exitCode !== 0 || found !== edition) {
-      return yield* new RiparianEditionMismatchError({
+    const members = parseWslRuntimeArchiveMembers(listing.stdout);
+    const parts = [
+      {
         artifact: "wsl-runtime",
-        artifactPath: archivePath,
-        expected: edition,
-        found: listing.exitCode === 0 ? found : null,
-      });
+        stampMember: members.find(
+          (member) => member.split("/").slice(-2).join("/") === `client/${RIPARIAN_EDITION_STAMP}`,
+        ),
+      },
+      {
+        artifact: "wsl-runtime t3 executable",
+        stampMember: members.find((member) => {
+          const segments = member.split("/");
+          return segments.length === 2 && segments[1] === RIPARIAN_EDITION_STAMP;
+        }),
+      },
+    ];
+    for (const { artifact, stampMember } of parts) {
+      const stamp =
+        stampMember === undefined
+          ? undefined
+          : (yield* spawnAndCollectOutput(
+              ChildProcess.make("tar", ["-xzOf", archivePath, stampMember]),
+            )).stdout;
+      const found = parseRiparianEditionStamp(stamp);
+      if (listing.exitCode !== 0 || found !== edition) {
+        return yield* new RiparianEditionMismatchError({
+          artifact,
+          artifactPath: archivePath,
+          expected: edition,
+          found: listing.exitCode === 0 ? found : null,
+        });
+      }
     }
   },
 );
