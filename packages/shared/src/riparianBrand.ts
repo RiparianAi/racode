@@ -1,14 +1,50 @@
 export const APP_BRAND_NAME = "RA Code";
 export const CONNECT_BRAND_NAME = "RA Connect";
 
+export const RIPARIAN_PRIVACY_POLICY_URL = "https://riparian.ai/privacy";
+export const RIPARIAN_TERMS_URL = "https://riparian.ai/terms";
+export const RIPARIAN_MOBILE_APP_URL = "https://riparian.ai";
+export const RIPARIAN_SUPPORT_URL = "https://riparian.ai/#contact";
+// Serves /releases/t3code/install.{sh,ps1}; switch to app.riparian.ai at the V2 production cutover.
+export const RIPARIAN_DEFAULT_INSTALL_BASE_URL = "https://app.riparianai.dev";
+export const RIPARIAN_RELEASE_REPOSITORY = "RiparianAi/racode";
+export const RIPARIAN_REPO_URL = `https://github.com/${RIPARIAN_RELEASE_REPOSITORY}`;
+export const RIPARIAN_RELEASES_URL = `${RIPARIAN_REPO_URL}/releases`;
+
+// Localized rules cover the inflected T3 product phrases in the committed web/desktop catalogs.
 const BRAND_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bT3 Code\b/g, "RA Code"],
+  [/\bT3 Code(s)?\b/g, "RA Code$1"],
+  [/\bT3-Code\b/g, "RA-Code"],
   [/\bT3 Connect\b/g, "RA Connect"],
   [/\bT3-Connect\b/g, "RA-Connect"],
   [/\bT3 Account\b/g, "RA Account"],
   [/\bT3-Account\b/g, "RA-Account"],
   [/\bT3 App\b/g, "RA App"],
   [/\bT3 Tools(?:\s+Inc\.)?\b/g, "RiparianAi"],
+  [/\bT3 team\b/g, "Riparian team"],
+  [/\bT3 tool\b/g, "Riparian tool"],
+  [/\bT3 home\b/g, "RA Code home"],
+  [/\bT3 ([Ss])erver\b/g, "RA Code $1erver"],
+  [/\bT3 ([Dd])esktop\b/g, "RA Code $1esktop"],
+  [/\bT3-(Team|Tool)\b/g, "Riparian-$1"],
+  [/\bT3-(Home|Server)/g, "RA-Code-$1"],
+  [/\bT3-(teamet|verktyg)/g, "Riparian-$1"],
+  [/\bT3-(hemkatalog|hemmappen|server|skrivbordsapp)/g, "RA Code-$1"],
+  [/\b(equipo|herramienta) de T3\b/g, "$1 de Riparian"],
+  [/\b(inicio|directorio|servidor) de T3\b/g, "$1 de RA Code"],
+  [/\b(directorio|servidor) T3\b/g, "$1 de RA Code"],
+  [/\bT3 para (escritorio|desktop)\b/g, "RA Code para $1"],
+  [/(équipe|outil) T3\b/g, "$1 Riparian"],
+  [/\b(répertoire|home|serveur) T3\b/g, "$1 RA Code"],
+  [/\b(equipe|ferramenta) do T3\b/g, "$1 da Riparian"],
+  [/\b(pasta) T3\b/g, "$1 do RA Code"],
+  [/(zespołu|zespołowi|narzędzie) T3\b/g, "$1 Riparian"],
+  [/(domowego|domowym|domowy|[Ss]erwer|serwera) T3\b/g, "$1 RA Code"],
+  [/\bT3 na komputerze\b/g, "RA Code na komputerze"],
+  [/(команды|команде|инструмента) T3\b/g, "$1 Riparian"],
+  [/(папке|папку|папки|каталог|каталогом|[Сс]ервер|сервера|десктопный) T3\b/g, "$1 RA Code"],
+  [/\bT3 (チーム|ツール|팀|도구|团队|工具)/g, "Riparian $1"],
+  [/\bT3 (ホーム|サーバー|デスクトップ|홈|서버|데스크톱|主目录|服务器|桌面版)/g, "RA Code $1"],
 ];
 
 export function rebrandCustomerText(text: string): string {

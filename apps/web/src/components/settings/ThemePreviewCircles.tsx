@@ -13,6 +13,7 @@ import {
   type ThemeDefinition,
 } from "../../themePalette";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
 const THEME_PREVIEW_ROLES = [
   "sidebar",
@@ -59,7 +60,7 @@ const STANDARD_THEME_PREVIEW_COLORS: Record<
 export const STANDARD_THEME_CARDS: ReadonlyArray<ThemeCardDefinition> = [
   {
     id: "default",
-    label: "T3 Code",
+    label: APP_BRAND_NAME,
     previews: (["light", "dark"] as const).map((mode) => ({
       mode,
       colors: STANDARD_THEME_PREVIEW_COLORS[mode],
