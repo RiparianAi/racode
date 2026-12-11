@@ -45,8 +45,9 @@ type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /**
  * Sends one Riparian auth request to the configured server, or during setup a status probe to a
- * server the user has typed but not saved. Never follows redirects, so a session token only ever
- * reaches the origin it was issued for.
+ * server the user has typed but not saved. Refuses a request meant for a server that is no longer
+ * configured, and never follows redirects, so a session token only reaches the origin it was
+ * issued for.
  */
 export async function sendRiparianAuthRequest(
   request: RiparianAuthRequest,
@@ -67,6 +68,15 @@ export async function sendRiparianAuthRequest(
     origin = normalizeRiparianServerUrl(request.candidateServerUrl);
     if (origin === null) {
       throw new DesktopRiparianRequestError({ reason: "Enter a valid Riparian server URL." });
+    }
+  } else if (origin !== null) {
+    // The server can change while a request is in flight; a token for one must never reach another.
+    const expected =
+      request.serverUrl === undefined ? null : normalizeRiparianServerUrl(request.serverUrl);
+    if (expected !== origin) {
+      throw new DesktopRiparianRequestError({
+        reason: "The Riparian server changed. Restart RA Code On-Prem to continue.",
+      });
     }
   }
   if (origin === null) {

@@ -145,8 +145,10 @@ export const RiparianAuthRequestSchema = Schema.Struct({
   method: Schema.Literals(["GET", "POST"]),
   /** JSON request body. */
   body: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16_384))),
-  /** Bearer session token for the configured server. */
+  /** Bearer session token for `serverUrl`. */
   sessionToken: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
+  /** The saved server the request is for; the host refuses it unless that is still the configured one. */
+  serverUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_048))),
   /** A server not yet saved, probed only through `/api/v1/auth/status` during setup. */
   candidateServerUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_048))),
 });

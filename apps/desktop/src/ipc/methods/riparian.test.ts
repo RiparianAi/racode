@@ -118,13 +118,42 @@ describe("sendRiparianAuthRequest", () => {
   vitestIt("sends allowlisted requests to the configured server with a bearer token", async () => {
     const { calls, fetch } = recorder();
     const response = await sendRiparianAuthRequest(
-      { path: "/api/v1/auth/relay-token", method: "GET", sessionToken: "session-1" },
+      {
+        path: "/api/v1/auth/relay-token",
+        method: "GET",
+        sessionToken: "session-1",
+        serverUrl: "https://riparian.corp.internal",
+      },
       { serverUrl: "https://riparian.corp.internal", fetch },
     );
     expect(response).toEqual({ status: 200, body: '{"ok":true}' });
     expect(calls[0]?.url).toBe("https://riparian.corp.internal/api/v1/auth/relay-token");
     expect(calls[0]?.init.redirect).toBe("error");
     expect(new Headers(calls[0]?.init.headers).get("authorization")).toBe("Bearer session-1");
+  });
+
+  vitestIt("refuses a request meant for a server that is no longer configured", async () => {
+    const { calls, fetch } = recorder();
+    for (const request of [
+      {
+        path: "/api/v1/auth/relay-token",
+        method: "GET",
+        sessionToken: "session-a",
+        serverUrl: "https://a.example.com",
+      },
+      { path: "/api/v1/auth/relay-token", method: "GET", sessionToken: "session-a" },
+      {
+        path: "/api/v1/auth/login",
+        method: "POST",
+        body: "{}",
+        serverUrl: "https://a.example.com",
+      },
+    ] as const) {
+      await expect(
+        sendRiparianAuthRequest(request, { serverUrl: "https://b.example.com", fetch }),
+      ).rejects.toThrow(/server changed/);
+    }
+    expect(calls).toHaveLength(0);
   });
 
   vitestIt("probes an unsaved server only for status and never with a token", async () => {
@@ -169,7 +198,7 @@ describe("sendRiparianAuthRequest", () => {
     ).rejects.toThrow(/No Riparian server/);
     await expect(
       sendRiparianAuthRequest(
-        { path: "/api/v1/auth/login", method: "GET" },
+        { path: "/api/v1/auth/login", method: "GET", serverUrl: "https://riparian.corp.internal" },
         { serverUrl: "https://riparian.corp.internal", fetch },
       ),
     ).rejects.toThrow();

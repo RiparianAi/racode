@@ -224,6 +224,7 @@ async function sendAuthRequest(input: {
     const reply = await desktopRequest({
       path: input.path,
       method: input.method,
+      serverUrl: input.baseUrl,
       ...(input.body === undefined ? {} : { body: input.body }),
       ...(sessionToken === null ? {} : { sessionToken }),
     });

@@ -82,6 +82,7 @@ describe("RiparianAuthProvider", () => {
     expect(bridge.riparianAuthRequest).toHaveBeenCalledWith({
       path: "/api/v1/auth/status",
       method: "GET",
+      serverUrl: "https://riparian.corp.internal",
       sessionToken: "session-a",
     });
     expect(fetchSpy).not.toHaveBeenCalled();
