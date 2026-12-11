@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -9,12 +10,15 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Terminal from "effect/Terminal";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 
@@ -305,4 +309,508 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       }),
     );
   },
+);
+
+const RIPARIAN_A = "https://riparian-a.acme.test";
+const RIPARIAN_B = "http://10.0.0.20:8080";
+const riparianEnv = (authBaseUrl: string, relayUrl = "http://10.0.0.5:8091") => ({
+  RIPARIAN_AUTH_MODE: "riparian",
+  RIPARIAN_AUTH_BASE_URL: authBaseUrl,
+  T3CODE_RELAY_URL: relayUrl,
+  T3CODE_SELF_HOSTED_RELAY: "1",
+});
+
+interface RecordedJsonRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly json: Record<string, unknown> | null;
+  readonly authorization: string | undefined;
+}
+
+type Reply = { readonly status: number; readonly body: unknown };
+
+const problemReply = (status: number, error?: string): Reply => ({
+  status,
+  body: { type: "about:blank", title: "Bad Request", status, ...(error ? { error } : {}) },
+});
+
+const riparianGrant = (n: number, expiresIn = 3600): Reply => ({
+  status: 200,
+  body: {
+    access_token: `relay-jwt-${n}`,
+    token_type: "Bearer",
+    expires_in: expiresIn,
+    expires_at: "2026-12-11T20:00:00Z",
+    refresh_token: `rip_drt_${n}`,
+    refresh_token_expires_at: "2027-01-10T20:00:00Z",
+    user: { id: "usr_1", email: "owner@acme.local" },
+  },
+});
+
+const riparianServer = (
+  routes: Record<string, Array<Reply>>,
+  requests: Array<RecordedJsonRequest>,
+) =>
+  HttpClient.make((request) =>
+    Effect.suspend(() => {
+      const text =
+        request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
+      requests.push({
+        method: request.method,
+        url: request.url,
+        json: text ? (JSON.parse(text) as Record<string, unknown>) : null,
+        authorization: request.headers.authorization,
+      });
+      const queue = routes[request.url];
+      const reply = (queue && queue.length > 1 ? queue.shift() : queue?.[0]) ?? {
+        status: 404,
+        body: {},
+      };
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(reply.status === 204 ? null : JSON.stringify(reply.body), {
+            status: reply.status,
+            headers: {
+              "content-type": reply.status >= 400 ? "application/problem+json" : "application/json",
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+/** An in-memory secret store, keyed by name, shared by the managers a test builds. */
+const memorySecrets = (store: Map<string, Uint8Array>) =>
+  Layer.mock(ServerSecretStore.ServerSecretStore)({
+    get: (name) => Effect.sync(() => Option.fromNullishOr(store.get(name))),
+    set: (name, value) => Effect.sync(() => void store.set(name, new Uint8Array(value))),
+    remove: (name) => Effect.sync(() => void store.delete(name)),
+  });
+
+const provideManager = (
+  env: Readonly<Record<string, string>>,
+  httpClient: HttpClient.HttpClient,
+  store: Map<string, Uint8Array>,
+) =>
+  Effect.provide(
+    CliTokenManager.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(HttpClient.HttpClient, httpClient),
+          memorySecrets(store),
+          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+      Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+    ),
+  );
+
+const storedTokens = (store: Map<string, Uint8Array>) =>
+  [...store.entries()].map(([name, bytes]) => ({
+    name,
+    token: JSON.parse(new TextDecoder().decode(bytes)) as CliTokenManager.PersistedToken,
+  }));
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
+  "CliTokenManager in On-Prem (Riparian) mode",
+  (it) => {
+    it.effect(
+      "runs the JSON device flow, backing off on 429 and slow_down, with no Clerk calls",
+      () =>
+        Effect.gen(function* () {
+          const requests: Array<RecordedJsonRequest> = [];
+          const http = riparianServer(
+            {
+              [`${RIPARIAN_A}/api/v1/auth/device/start`]: [
+                {
+                  status: 200,
+                  body: {
+                    device_code: "rip_dev_1",
+                    user_code: "BCDF-GHJK",
+                    verification_uri: `${RIPARIAN_A}/auth/device`,
+                    verification_uri_complete: `${RIPARIAN_A}/auth/device?user_code=BCDF-GHJK`,
+                    expires_in: 600,
+                    interval: 5,
+                  },
+                },
+              ],
+              [`${RIPARIAN_A}/api/v1/auth/device/token`]: [
+                problemReply(400, "authorization_pending"),
+                { status: 429, body: { status: 429 } },
+                problemReply(400, "slow_down"),
+                riparianGrant(1),
+              ],
+            },
+            requests,
+          );
+          const prompts: Array<CliTokenManager.DeviceAuthorizationPrompt> = [];
+          const fiber = yield* CliTokenManager.deviceAuthorizationLogin((prompt) =>
+            Effect.sync(() => void prompts.push(prompt)),
+          ).pipe(
+            Effect.provideService(HttpClient.HttpClient, http),
+            Effect.provide(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: riparianEnv(RIPARIAN_A) })),
+            ),
+            Effect.forkChild,
+          );
+          yield* TestClock.adjust(Duration.seconds(60));
+          const { token, identity } = yield* Fiber.join(fiber);
+
+          assert.equal(identity, "owner@acme.local");
+          assert.equal(token.accessToken, "relay-jwt-1");
+          assert.equal(token.refreshToken, "rip_drt_1");
+          assert.equal(
+            prompts[0]?.verificationUriComplete,
+            `${RIPARIAN_A}/auth/device?user_code=BCDF-GHJK`,
+          );
+          assert.deepEqual(requests[0]?.json, { client_id: "t3-connect" });
+          const polls = requests.filter((r) => r.url.endsWith("/device/token"));
+          assert.lengthOf(polls, 4);
+          for (const poll of polls) {
+            assert.deepEqual(poll.json, {
+              grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+              device_code: "rip_dev_1",
+              client_id: "t3-connect",
+            });
+          }
+          assert.isTrue(requests.every((r) => r.url.startsWith(RIPARIAN_A)));
+        }),
+    );
+
+    it.effect("refuses an approval link on another origin before showing it", () =>
+      Effect.gen(function* () {
+        const prompts: Array<CliTokenManager.DeviceAuthorizationPrompt> = [];
+        const error = yield* CliTokenManager.deviceAuthorizationLogin((prompt) =>
+          Effect.sync(() => void prompts.push(prompt)),
+        ).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            riparianServer(
+              {
+                [`${RIPARIAN_A}/api/v1/auth/device/start`]: [
+                  {
+                    status: 200,
+                    body: {
+                      device_code: "rip_dev_1",
+                      user_code: "BCDF-GHJK",
+                      verification_uri: "https://evil.example/auth/device",
+                      expires_in: 600,
+                      interval: 5,
+                    },
+                  },
+                ],
+              },
+              [],
+            ),
+          ),
+          Effect.provide(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: riparianEnv(RIPARIAN_A) })),
+          ),
+          Effect.flip,
+        );
+        assert.instanceOf(error, CliTokenManager.CloudCliAuthorizationError);
+        assert.lengthOf(prompts, 0);
+      }),
+    );
+  },
+);
+
+it.effect("binds credentials to their server and relay, and never sends one elsewhere", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, Uint8Array>();
+    const requests: Array<RecordedJsonRequest> = [];
+    const http = riparianServer(
+      {
+        [`${RIPARIAN_A}/api/v1/auth/device/token`]: [riparianGrant(2)],
+        [`${RIPARIAN_B}/api/v1/auth/device/token`]: [riparianGrant(9)],
+      },
+      requests,
+    );
+    const expired = { accessToken: "relay-jwt-0", refreshToken: "rip_drt_0", expiresAtEpochMs: 0 };
+
+    yield* Effect.gen(function* () {
+      yield* (yield* CliTokenManager.CloudCliTokenManager).store(expired);
+    }).pipe(provideManager(riparianEnv(RIPARIAN_A), http, store));
+    const [saved] = storedTokens(store);
+    assert.equal(saved?.token.provider, "riparian");
+    assert.equal(saved?.token.authOrigin, RIPARIAN_A);
+    assert.equal(saved?.token.relayOrigin, "http://10.0.0.5:8091");
+
+    // Another Riparian server, the same server with another relay, and Clerk see nothing.
+    for (const env of [
+      riparianEnv(RIPARIAN_B),
+      riparianEnv(RIPARIAN_A, "http://10.0.0.6:8091"),
+      TEST_ENV,
+    ]) {
+      const seen = yield* Effect.gen(function* () {
+        const manager = yield* CliTokenManager.CloudCliTokenManager;
+        return [yield* manager.hasCredential, yield* manager.getExisting] as const;
+      }).pipe(provideManager(env, http, store));
+      assert.isFalse(seen[0]);
+      assert.isTrue(Option.isNone(seen[1]));
+    }
+    assert.lengthOf(requests, 0);
+
+    // A file for this binding that names another server is refused too.
+    const forged = new TextEncoder().encode(
+      JSON.stringify({
+        ...expired,
+        provider: "riparian",
+        authOrigin: RIPARIAN_B,
+        relayOrigin: "http://10.0.0.5:8091",
+      }),
+    );
+    store.set(saved!.name, forged);
+    const forgedSeen = yield* Effect.gen(function* () {
+      return yield* (yield* CliTokenManager.CloudCliTokenManager).getExisting;
+    }).pipe(provideManager(riparianEnv(RIPARIAN_A), http, store));
+    assert.isTrue(Option.isNone(forgedSeen));
+    assert.lengthOf(requests, 0);
+
+    // Its own server refreshes it, with JSON, and rotates it.
+    store.set(saved!.name, new TextEncoder().encode(JSON.stringify({ ...saved!.token })));
+    const refreshed = yield* Effect.gen(function* () {
+      return yield* (yield* CliTokenManager.CloudCliTokenManager).getExisting;
+    }).pipe(provideManager(riparianEnv(RIPARIAN_A), http, store));
+    assert.equal(Option.getOrThrow(refreshed).refreshToken, "rip_drt_2");
+    assert.deepEqual(
+      requests.map((r) => [r.url, r.json]),
+      [
+        [
+          `${RIPARIAN_A}/api/v1/auth/device/token`,
+          { grant_type: "refresh_token", refresh_token: "rip_drt_0", client_id: "t3-connect" },
+        ],
+      ],
+    );
+  }),
+);
+
+it.effect("recovers when another process already rotated the refresh token", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, Uint8Array>();
+    const requests: Array<RecordedJsonRequest> = [];
+    const env = riparianEnv(RIPARIAN_A);
+    let secretName = "";
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        requests.push({
+          method: request.method,
+          url: request.url,
+          json: null,
+          authorization: undefined,
+        });
+        // A sibling rotated first: the stored token is now fresh, and ours is spent.
+        store.set(
+          secretName,
+          new TextEncoder().encode(
+            JSON.stringify({
+              accessToken: "relay-jwt-sibling",
+              refreshToken: "rip_drt_sibling",
+              expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+              provider: "riparian",
+              authOrigin: RIPARIAN_A,
+              relayOrigin: "http://10.0.0.5:8091",
+            }),
+          ),
+        );
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(JSON.stringify(problemReply(400, "invalid_grant").body), { status: 400 }),
+        );
+      }),
+    );
+    yield* Effect.gen(function* () {
+      yield* (yield* CliTokenManager.CloudCliTokenManager).store({
+        accessToken: "relay-jwt-0",
+        refreshToken: "rip_drt_0",
+        expiresAtEpochMs: 0,
+      });
+    }).pipe(provideManager(env, http, store));
+    secretName = [...store.keys()][0]!;
+    const token = yield* Effect.gen(function* () {
+      return yield* (yield* CliTokenManager.CloudCliTokenManager).getExisting;
+    }).pipe(provideManager(env, http, store));
+    assert.equal(Option.getOrThrow(token).refreshToken, "rip_drt_sibling");
+    assert.lengthOf(requests, 1);
+  }),
+);
+
+it.effect("asks to sign in again when the Riparian refresh token is spent or revoked", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, Uint8Array>();
+    const env = riparianEnv(RIPARIAN_A);
+    const http = riparianServer(
+      { [`${RIPARIAN_A}/api/v1/auth/device/token`]: [problemReply(400, "invalid_grant")] },
+      [],
+    );
+    const error = yield* Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      yield* manager.store({ accessToken: "a", refreshToken: "rip_drt_0", expiresAtEpochMs: 0 });
+      return yield* manager.getExisting.pipe(Effect.flip);
+    }).pipe(provideManager(env, http, store));
+    assert.instanceOf(error, CliTokenManager.CloudCliCredentialRefreshError);
+    assert.isTrue(error.requiresLogin);
+    assert.include(error.message, "OAuth error: invalid_grant");
+
+    const limited = yield* Effect.gen(function* () {
+      return yield* (yield* CliTokenManager.CloudCliTokenManager).getExisting.pipe(Effect.flip);
+    }).pipe(
+      provideManager(
+        env,
+        riparianServer(
+          { [`${RIPARIAN_A}/api/v1/auth/device/token`]: [{ status: 429, body: {} }] },
+          [],
+        ),
+        store,
+      ),
+    );
+    assert.instanceOf(limited, CliTokenManager.CloudCliCredentialRefreshError);
+    assert.isFalse((limited as CliTokenManager.CloudCliCredentialRefreshError).requiresLogin);
+  }),
+);
+
+it.effect("revokes the refresh token at its own server on logout, then forgets it", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, Uint8Array>();
+    const requests: Array<RecordedJsonRequest> = [];
+    const http = riparianServer(
+      { [`${RIPARIAN_A}/api/v1/auth/logout`]: [{ status: 204, body: "" }] },
+      requests,
+    );
+    yield* Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      yield* manager.store({
+        accessToken: "relay-jwt-1",
+        refreshToken: "rip_drt_1",
+        expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+      });
+      yield* manager.clear;
+      assert.isFalse(yield* manager.hasCredential);
+    }).pipe(provideManager(riparianEnv(RIPARIAN_A), http, store));
+    assert.equal(store.size, 0);
+    assert.deepEqual(
+      requests.map((r) => [r.method, r.url, r.authorization]),
+      [["POST", `${RIPARIAN_A}/api/v1/auth/logout`, "Bearer rip_drt_1"]],
+    );
+  }),
+);
+
+it.live("serializes rotation across processes with a file lock, so only one refresh is sent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const store = new Map<string, Uint8Array>();
+      const env = riparianEnv(RIPARIAN_A);
+      let refreshes = 0;
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const http = HttpClient.make((request) =>
+        Effect.gen(function* () {
+          refreshes++;
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(JSON.stringify(riparianGrant(refreshes).body), { status: 200 }),
+          );
+        }),
+      );
+      const config = yield* ServerConfig.ServerConfig;
+      // Two managers, as the CLI and the background service would build, sharing one home.
+      const manager = Effect.gen(function* () {
+        return yield* (yield* CliTokenManager.CloudCliTokenManager).getExisting;
+      }).pipe(
+        Effect.provideService(ServerConfig.ServerConfig, config),
+        provideManager(env, http, store),
+      );
+      yield* Effect.gen(function* () {
+        yield* (yield* CliTokenManager.CloudCliTokenManager).store({
+          accessToken: "relay-jwt-0",
+          refreshToken: "rip_drt_0",
+          expiresAtEpochMs: 0,
+        });
+      }).pipe(provideManager(env, http, store));
+      // The second runs while the first holds the lock mid-rotation.
+      const first = yield* manager.pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      const second = yield* manager.pipe(Effect.forkChild);
+      yield* Deferred.succeed(release, undefined);
+      const [firstToken, secondToken] = [yield* Fiber.join(first), yield* Fiber.join(second)];
+      assert.equal(refreshes, 1);
+      assert.equal(Option.getOrThrow(firstToken).refreshToken, "rip_drt_1");
+      assert.equal(Option.getOrThrow(secondToken).refreshToken, "rip_drt_1");
+    }).pipe(
+      Effect.provide(
+        ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "cli-token-lock-" }),
+      ),
+      Effect.provide(NodeServices.layer),
+    ),
+  ),
+);
+
+it.effect("signs in interactively with the device flow; Enter opens the approval page", () =>
+  Effect.gen(function* () {
+    const store = new Map<string, Uint8Array>();
+    const requests: Array<RecordedJsonRequest> = [];
+    const launched: Array<string> = [];
+    const http = riparianServer(
+      {
+        [`${RIPARIAN_A}/api/v1/auth/device/start`]: [
+          {
+            status: 200,
+            body: {
+              device_code: "rip_dev_1",
+              user_code: "BCDF-GHJK",
+              verification_uri: `${RIPARIAN_A}/auth/device`,
+              verification_uri_complete: `${RIPARIAN_A}/auth/device?user_code=BCDF-GHJK`,
+              expires_in: 600,
+              interval: 5,
+            },
+          },
+        ],
+        [`${RIPARIAN_A}/api/v1/auth/device/token`]: [
+          problemReply(400, "authorization_pending"),
+          riparianGrant(1),
+        ],
+      },
+      requests,
+    );
+    const keys = yield* Queue.unbounded<Terminal.UserInput, Cause.Done>();
+    yield* Queue.offer(keys, {
+      input: Option.none(),
+      key: { name: "return", ctrl: false, meta: false, shift: false },
+    });
+    const layer = CliTokenManager.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(HttpClient.HttpClient, http),
+          memorySecrets(store),
+          Layer.mock(ExternalLauncher.ExternalLauncher)({
+            launchBrowser: (url) => Effect.sync(() => void launched.push(url)),
+          }),
+          Layer.mock(Terminal.Terminal)({
+            "~effect/Terminal": "~effect/Terminal",
+            readInput: Effect.succeed(keys),
+          }),
+          NodeCrypto.layer,
+        ),
+      ),
+      Layer.provideMerge(
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: riparianEnv(RIPARIAN_A) })),
+      ),
+    );
+    const fiber = yield* Effect.gen(function* () {
+      return yield* (yield* CliTokenManager.CloudCliTokenManager).get;
+    }).pipe(Effect.provide(layer), Effect.forkChild);
+    for (let second = 0; second < 15; second++) {
+      yield* TestClock.adjust(Duration.seconds(1));
+    }
+    const result = yield* Fiber.join(fiber);
+    assert.equal(result._tag, "Authorized");
+    assert.deepEqual(launched, [`${RIPARIAN_A}/auth/device?user_code=BCDF-GHJK`]);
+    assert.isTrue(requests.every((r) => r.url.startsWith(RIPARIAN_A)));
+    assert.equal(storedTokens(store)[0]?.token.refreshToken, "rip_drt_1");
+  }),
 );
