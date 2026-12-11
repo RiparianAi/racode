@@ -6,11 +6,14 @@ import {
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { isSelfHostedRelayEnabled } from "@t3tools/shared/riparianEdition";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
+
+import { isOnPremServer } from "../riparian/endpoints.ts";
 
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
@@ -87,7 +90,7 @@ export function resolveRelayClientTracingConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
   fallback = buildTimeRelayClientTracing,
 ) {
-  if (!isRelayTracingEnabled(env)) {
+  if (!isRelayTracingEnabled(env) || isOnPremServer(env)) {
     return null;
   }
 
@@ -217,13 +220,6 @@ export function makeCloudCliOAuthConfig({
 }
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
-
-export function isSelfHostedRelayEnabled(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  const raw = env.T3CODE_SELF_HOSTED_RELAY?.trim().toLowerCase();
-  return raw === "1" || raw === "true";
-}
 
 export function resolveConnectEndpointUrl(
   env: Readonly<Record<string, string | undefined>> = process.env,
