@@ -13,6 +13,7 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -47,7 +48,14 @@ import {
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
-import { relayUrlConfig } from "../cloud/publicConfig.ts";
+import {
+  connectEndpointUrlRawConfig,
+  normalizeConnectEndpointUrl,
+  onPremConnectEnabled,
+  relayUrlConfig,
+} from "../cloud/publicConfig.ts";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { readServiceEnvOnPremEntries } from "../cloud/riparianCliAuth.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -148,6 +156,8 @@ function stringToBytes(value: string): Uint8Array {
 
 interface CloudCliStatus {
   readonly desired: boolean;
+  /** Pairing with a self-hosted relay, or `null` for T3 Connect's managed tunnel. */
+  readonly onPremPairing?: OnPremPairing | null;
   readonly authenticated: boolean;
   readonly linked: boolean;
   readonly revoked: boolean;
@@ -231,22 +241,115 @@ function formatCloudStatus(
             "",
             "This link only publishes agent activity. Remote access through T3 Connect is off, so other devices need their own route to this machine, such as LAN or Tailscale.",
           ]
-        : status.reachability === null
-          ? [
-              "",
-              `No running server answered, so reachability was not checked. Check the background service with \`${commands.serviceStatus}\`.`,
-            ]
-          : status.reachability.status === "reachable"
+        : status.onPremPairing
+          ? ["", formatOnPremPairing(status.onPremPairing, status.relayUrl)]
+          : status.reachability === null
             ? [
                 "",
-                `✓ Other devices can reach this machine · ${formatConnectReachable(status.reachability)}`,
+                `No running server answered, so reachability was not checked. Check the background service with \`${commands.serviceStatus}\`.`,
               ]
-            : ["", formatReachabilityFailure(status.reachability)]),
+            : status.reachability.status === "reachable"
+              ? [
+                  "",
+                  `✓ Other devices can reach this machine · ${formatConnectReachable(status.reachability)}`,
+                ]
+              : ["", formatReachabilityFailure(status.reachability)]),
     ...(nextStep ? ["", `Next: ${nextStep}`] : []),
   ].join("\n");
 }
 
 const CLOUD_CLI_LIVE_SERVER_TIMEOUT = Duration.seconds(5);
+
+type OnPremPairing = "paired" | "not-linked" | "revoked" | "other-relay" | "stale";
+
+function formatOnPremPairing(pairing: OnPremPairing, relayUrl: string | null): string {
+  switch (pairing) {
+    case "paired":
+      return `✓ Paired with the On-Prem relay · ${relayUrl ?? ""}`;
+    case "revoked":
+      return "✕ The On-Prem relay revoked this link. Run `t3 connect` to pair again.";
+    case "other-relay":
+      return "✕ This machine is linked to another relay than T3CODE_RELAY_URL. Run `t3 connect` to pair with it.";
+    case "stale":
+      return "✕ The server has not finished pairing with the On-Prem relay yet.";
+    case "not-linked":
+      return "✕ Not paired with the On-Prem relay yet. Start the server, or run `t3 connect`.";
+  }
+}
+
+/**
+ * Whether this machine is paired with the configured self-hosted relay: linked,
+ * not revoked, and to that relay. With `previousCredential`, the link must also be
+ * new, so a link from before `t3 connect` doesn't count.
+ */
+export const readOnPremPairing = Effect.fn("cloud.cli.read_on_prem_pairing")(function* (
+  previousCredential?: string | null,
+) {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const expected = normalizeSecureRelayUrl(yield* relayUrlConfig);
+  const [linkedUser, revoked, relayUrl, credential] = yield* Effect.all([
+    secrets.get(CLOUD_LINKED_USER_ID),
+    secrets.get(CLOUD_LINK_REVOKED),
+    secrets.get(RELAY_URL_SECRET),
+    secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
+  ]);
+  if (Option.isNone(linkedUser) || Option.isNone(credential)) return "not-linked" as const;
+  if (Option.isSome(revoked)) return "revoked" as const;
+  const linkedRelay = Option.isSome(relayUrl)
+    ? normalizeSecureRelayUrl(bytesToString(relayUrl.value))
+    : null;
+  if (linkedRelay === null || linkedRelay !== expected) return "other-relay" as const;
+  if (previousCredential !== undefined && bytesToString(credential.value) === previousCredential) {
+    return "stale" as const;
+  }
+  return "paired" as const;
+});
+
+/** The relay credential before `t3 connect` links again, to tell a new link from an old one. */
+export const readRelayCredential = Effect.gen(function* () {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const credential = yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+  return Option.isSome(credential) ? bytesToString(credential.value) : null;
+});
+
+const ON_PREM_PAIRING_WAIT = Duration.seconds(60);
+const ON_PREM_PAIRING_RETRY = Duration.seconds(2);
+
+/**
+ * The On-Prem form of waitForReachability: no tunnel or public DNS to probe, so
+ * setup succeeds only once the server holds a new, unrevoked link to the
+ * configured relay.
+ */
+export const waitForOnPremPairing = Effect.fn("cloud.cli.wait_for_on_prem_pairing")(function* (
+  previousCredential: string | null,
+) {
+  yield* Console.log("Checking the On-Prem relay pairing...");
+  const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(ON_PREM_PAIRING_WAIT);
+  let last: OnPremPairing = "not-linked";
+  while (true) {
+    last = yield* readOnPremPairing(previousCredential);
+    if (last === "paired") {
+      yield* Console.log("✓ Paired with the On-Prem relay.");
+      return;
+    }
+    if ((yield* Clock.currentTimeMillis) >= deadline) break;
+    yield* Effect.sleep(ON_PREM_PAIRING_RETRY);
+  }
+  yield* Console.error(
+    formatAlertBox(
+      `${formatOnPremPairing(last, null)}\n  Fix: run \`t3 service status\`, then \`t3 connect status\`.`,
+    ),
+  );
+  yield* Effect.sync(() => {
+    process.exitCode = 1;
+  });
+});
+
+/** The LAN or VPN address other devices reach this machine at, from T3CODE_CONNECT_ENDPOINT_URL. */
+const directEndpoint = connectEndpointUrlRawConfig.pipe(
+  Effect.map(normalizeConnectEndpointUrl),
+  Effect.orElseSucceed(() => null),
+);
 
 const confirmRelayClientInstall = (version: string) =>
   Prompt.run(
@@ -579,6 +682,13 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
+  // A fresh shell reaches the same On-Prem server the background service uses:
+  // service.env's settings sit under the shell's.
+  const serviceEnvOnPrem = ConfigProvider.layerAdd(
+    ConfigProvider.fromEnv({
+      env: yield* Effect.sync(() => readServiceEnvOnPremEntries(config.baseDir)),
+    }),
+  );
   const minimumLogLevel = options?.quietLogs ? "Error" : config.logLevel;
   const layerRuntime = Layer.mergeAll(
     ServerSecretStore.layer,
@@ -595,7 +705,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     Layer.provideMerge(ServerConfig.layer(config)),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
-  return yield* run.pipe(Effect.provide(layerRuntime));
+  return yield* run.pipe(Effect.provide(layerRuntime), Effect.provide(serviceEnvOnPrem));
 });
 
 /** Status, unlink, and logout stay available so a machine can leave Connect the policy turned off. */
@@ -619,7 +729,19 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   readonly installRelayClient?: boolean;
 }) {
   const publishOnly = options.publishOnly ?? false;
-  if (!publishOnly) {
+  const onPrem = yield* onPremConnectEnabled;
+  const endpoint = yield* directEndpoint;
+  if (onPrem && !publishOnly && endpoint === null) {
+    yield* Console.warn(
+      [
+        "T3CODE_CONNECT_ENDPOINT_URL is not set, so the relay will offer only this machine's loopback address.",
+        "Other devices can't reach it. Set it to this machine's LAN or VPN address, and allow LAN access:",
+        "  T3CODE_CONNECT_ENDPOINT_URL=http://<this-machine-ip>:3773 t3 up --connect --lan",
+      ].join("\n"),
+    );
+  }
+  // A self-hosted relay, or a direct LAN/VPN endpoint, needs no Cloudflare tunnel client.
+  if (!publishOnly && !onPrem && endpoint === null) {
     const relayClient = yield* RelayClient.RelayClient;
     const installed = yield* acquireRelayClientForLink(
       relayClient,
@@ -763,11 +885,13 @@ const connectStatusCommand = Command.make("status", {
         const desired = cliDesired || Option.isSome(managedTunnel);
         // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
         const authenticated = cliAuthenticated || Option.isSome(relayCredential);
-        // A publish-only link has no tunnel for other devices to reach.
+        const onPrem = yield* onPremConnectEnabled;
+        // A publish-only link has no tunnel for other devices to reach, and a self-hosted relay none to probe.
         const reachability =
-          desired && linkMode === "managed" ? yield* checkLiveReachability() : null;
+          desired && linkMode === "managed" && !onPrem ? yield* checkLiveReachability() : null;
         const status: CloudCliStatus = {
           desired,
+          onPremPairing: onPrem && desired ? yield* readOnPremPairing() : null,
           authenticated,
           linked: Option.isSome(cloudUserId),
           revoked: Option.isSome(cloudUserId) && Option.isSome(revoked),

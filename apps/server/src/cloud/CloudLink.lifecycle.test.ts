@@ -993,6 +993,7 @@ describe("checkLinkStatus and revocation invariants", () => {
     ) => Effect.Effect<ManagedEndpointRuntime.CloudManagedEndpointRuntimeStatus>;
     readonly failRevokeCloudConnectAccess?: () => boolean;
     readonly requireConnectDeviceApproval?: boolean;
+    readonly env?: Readonly<Record<string, string>>;
   }) => {
     const values = new Map<string, Uint8Array>(
       Array.from(
@@ -1151,7 +1152,9 @@ describe("checkLinkStatus and revocation invariants", () => {
           ),
           Layer.provideMerge(
             ConfigProvider.layer(
-              ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),
+              ConfigProvider.fromEnv({
+                env: { T3CODE_RELAY_URL: "https://relay.example.test", ...options.env },
+              }),
             ),
           ),
           Layer.provideMerge(authLayer),
@@ -2091,6 +2094,65 @@ describe("checkLinkStatus and revocation invariants", () => {
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     },
   );
+
+  it.effect.each([
+    {
+      label: "On-Prem sign-in",
+      env: { RIPARIAN_AUTH_MODE: "riparian", RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080" },
+    },
+    { label: "a self-hosted relay", env: { T3CODE_SELF_HOSTED_RELAY: "1" } },
+  ])("asks a self-hosted relay for no managed tunnel with $label", ({ env }) => {
+    const payloads: Array<unknown> = [];
+    const harness = makeRealAuthCloudHarness({
+      env: { T3CODE_RELAY_URL: "http://10.0.0.5:8091", ...env },
+      initialSecrets: [[CLOUD_CLI_DESIRED_LINK_SECRET, "managed"]],
+      onHttpRequest: (request) =>
+        Effect.gen(function* () {
+          if (request.body._tag === "Uint8Array") {
+            payloads.push(JSON.parse(new TextDecoder().decode(request.body.body)));
+          }
+          if (request.url.endsWith("/v1/client/environment-link-challenges")) {
+            return Response.json({
+              challenge: "challenge-1",
+              expiresAt: "2099-01-01T00:00:00.000Z",
+            });
+          }
+          if (request.url.endsWith("/v1/client/environment-links")) {
+            return Response.json({
+              ok: true,
+              cloudUserId: "user-123",
+              environmentId: "env_123",
+              endpoint: {
+                httpBaseUrl: "http://127.0.0.1:3773",
+                wsBaseUrl: "ws://127.0.0.1:3773",
+                providerKind: "manual",
+              },
+              // The Go relay answers with no managed endpoint runtime.
+              endpointRuntime: null,
+              relayIssuer: "http://10.0.0.5:8091",
+              environmentCredential: "env-cred-onprem",
+              cloudMintPublicKey: cloudMintKeys.publicKey,
+            });
+          }
+          return yield* Effect.die(`Unexpected ${request.method} ${request.url}`);
+        }),
+    });
+
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+        "managed",
+      );
+      expect(payloads).toHaveLength(2);
+      for (const payload of payloads) {
+        expect(payload).toMatchObject({ managedTunnelsEnabled: false });
+      }
+      expect(harness.applyConfigCalls.every((config) => config === null)).toBe(true);
+      expect(
+        new TextDecoder().decode(harness.values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
+      ).toBe("env-cred-onprem");
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
 
   it.effect(
     "defers startup reconciliation with a retryable error when the status probe is unavailable, while keeping 404 fallback",

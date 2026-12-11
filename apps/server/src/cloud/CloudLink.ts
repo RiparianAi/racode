@@ -110,6 +110,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   connectEndpointUrlRawConfig,
+  onPremConnectEnabled,
   normalizeConnectEndpointUrl,
   relayUrlConfig,
 } from "./publicConfig.ts";
@@ -1061,7 +1062,9 @@ const make = Effect.gen(function* () {
       );
       const mode = yield* readCliDesiredLinkMode.pipe(withSecrets);
       const directManualEndpoint = yield* resolveDirectManualEndpoint;
-      const managedTunnelsEnabled = directManualEndpoint === null && mode !== "publish_only";
+      // A self-hosted relay has no Cloudflare tunnels to manage.
+      const managedTunnelsEnabled =
+        !(yield* onPremConnectEnabled) && directManualEndpoint === null && mode !== "publish_only";
       const relayUrl = yield* requireRelayUrl;
       const challenge = yield* relayClientRequest({
         url: `${relayUrl}/v1/client/environment-link-challenges`,
