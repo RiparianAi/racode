@@ -249,6 +249,41 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
+  it.effect("adds the CLI's folder ahead of the app's own racode executable on PATH", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      for (const folderOnPath of [false, true]) {
+        const home = yield* fs.makeTempDirectoryScoped();
+        const app = path.join(home, "opt", "RA Code", "racode");
+        const usrBin = path.join(home, "usr", "bin");
+        yield* fs.makeDirectory(path.dirname(app), { recursive: true });
+        yield* fs.writeFileString(app, "ELF");
+        yield* fs.chmod(app, 0o755);
+        yield* fs.makeDirectory(usrBin, { recursive: true });
+        yield* fs.symlink(app, path.join(usrBin, "racode"));
+        const localBin = path.join(home, ".local", "bin");
+        const env: NodeJS.ProcessEnv = {
+          PATH: folderOnPath ? `${usrBin}:${localBin}` : usrBin,
+          SHELL: "/bin/zsh",
+        };
+        const command = yield* commandIn({ home, env, executablePath: app });
+
+        const installed = yield* command.install;
+        expect(installed).toMatchObject({
+          installedPath: path.join(localBin, "racode"),
+          onPath: false,
+          pathSetup: { file: "~/.zshrc", added: false },
+        });
+        expect(installed.shadowedBy).toBeUndefined();
+        expect((yield* command.addToPath).pathSetup).toEqual({ file: "~/.zshrc", added: true });
+        expect(yield* fs.readFileString(path.join(home, ".zshrc"))).toBe(
+          '\n# Added by T3 Code\nexport PATH="$HOME/.local/bin:$PATH"\n',
+        );
+      }
+    }),
+  );
+
   it.effect("leaves the Windows PATH alone when it cannot be read", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
