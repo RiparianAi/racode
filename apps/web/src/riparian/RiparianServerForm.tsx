@@ -7,9 +7,18 @@ import { Input } from "../components/ui/input";
 
 type ProbeState =
   | { readonly kind: "idle" }
-  | { readonly kind: "checking" }
-  | { readonly kind: "reachable" }
-  | { readonly kind: "unreachable" };
+  | { readonly kind: "checking" | "reachable" | "unreachable"; readonly serverUrl: string };
+
+/** A Riparian server answers its status check with a JSON object, signed in or not. */
+function isRiparianStatusReply(reply: { readonly status: number; readonly body: string }) {
+  if (!((reply.status >= 200 && reply.status < 300) || reply.status === 401)) return false;
+  try {
+    const parsed: unknown = JSON.parse(reply.body);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Edits RA Code On-Prem's Riparian server and optional relay. Saving hands both to the desktop
@@ -32,7 +41,7 @@ export function RiparianServerForm({
     initialRelayUrl === initialServerUrl ? "" : initialRelayUrl,
   );
   const [showRelay, setShowRelay] = useState(relayUrl !== "");
-  const [probe, setProbe] = useState<ProbeState>({ kind: "idle" });
+  const [lastProbe, setProbe] = useState<ProbeState>({ kind: "idle" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,22 +51,29 @@ export function RiparianServerForm({
   const relayInvalid = relayUrl.trim() !== "" && normalizedRelay === null;
   const canSubmit = normalizedServer !== null && !relayInvalid && !saving;
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  // A check answers only for the address it was made for, even if it finishes after an edit.
+  const probe =
+    lastProbe.kind !== "idle" && lastProbe.serverUrl === normalizedServer
+      ? lastProbe
+      : ({ kind: "idle" } as const);
 
   const checkServer = async () => {
     const request = bridge?.riparianAuthRequest;
     if (!request || normalizedServer === null) return;
-    setProbe({ kind: "checking" });
+    const checked = normalizedServer;
+    setProbe({ kind: "checking", serverUrl: checked });
     try {
       const reply = await request({
         path: "/api/v1/auth/status",
         method: "GET",
-        candidateServerUrl: normalizedServer,
+        candidateServerUrl: checked,
       });
       setProbe({
-        kind: reply.status >= 200 && reply.status < 500 ? "reachable" : "unreachable",
+        kind: isRiparianStatusReply(reply) ? "reachable" : "unreachable",
+        serverUrl: checked,
       });
     } catch {
-      setProbe({ kind: "unreachable" });
+      setProbe({ kind: "unreachable", serverUrl: checked });
     }
   };
 
@@ -93,10 +109,7 @@ export function RiparianServerForm({
           disabled={saving}
           placeholder="https://riparian.example.com"
           aria-invalid={serverInvalid}
-          onChange={(event) => {
-            setServerUrl(event.target.value);
-            setProbe({ kind: "idle" });
-          }}
+          onChange={(event) => setServerUrl(event.target.value)}
         />
         {serverInvalid ? (
           <p role="alert" className="text-xs text-destructive">

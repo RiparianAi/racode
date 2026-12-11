@@ -41,6 +41,31 @@ describe("OnPremFirstRunStep", () => {
     });
   });
 
+  it("finds only a Riparian server, and only for the address it checked", async () => {
+    using bridge = installOnPremDesktopBridge(null);
+    bridge.riparianAuthRequest.mockResolvedValue({ status: 404, body: "<html>Not Found</html>" });
+    await using screen = await render(
+      <OnPremFirstRunStep onSkip={() => {}}>
+        <p>agent setup</p>
+      </OnPremFirstRunStep>,
+    );
+    const input = screen.getByLabelText("Riparian server URL");
+    await input.fill("https://www.corp.internal");
+    await screen.getByRole("button", { name: "Check server" }).click();
+    await expect.element(screen.getByText("Could not reach that server.")).toBeInTheDocument();
+
+    let answer: (reply: { status: number; body: string }) => void = () => {};
+    bridge.riparianAuthRequest.mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    await input.fill("https://riparian.corp.internal");
+    await screen.getByRole("button", { name: "Check server" }).click();
+    await input.fill("https://other.corp.internal");
+    answer({ status: 200, body: JSON.stringify({ authenticated: false }) });
+    await expect.element(screen.getByRole("button", { name: "Check server" })).toBeEnabled();
+    expect(screen.container.textContent).not.toContain("Server found.");
+  });
+
   it("keeps a separate relay when the server is changed", async () => {
     using bridge = installOnPremDesktopBridge({
       serverUrl: "https://riparian.corp.internal:8090",
