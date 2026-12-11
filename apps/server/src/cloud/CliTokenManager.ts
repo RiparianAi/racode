@@ -36,13 +36,19 @@ import * as ServerConfig from "../config.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   cliOAuthConfig,
+  cloudCliOAuthConfig,
   hostedAppUrlConfig,
+  onPremEnvConfig,
   relayUrlConfig,
   type CliOAuthConfig,
   type CloudCliOAuthConfig,
 } from "./publicConfig.ts";
 import { renderLoopbackAuthorizationCompleteHtml } from "./cliAuthHtml.ts";
-import { isVerificationUriOnOrigin, type RiparianCliAuthConfig } from "./riparianCliAuth.ts";
+import {
+  isRiparianAuthMode,
+  isVerificationUriOnOrigin,
+  type RiparianCliAuthConfig,
+} from "./riparianCliAuth.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 
 const CLOUD_CLI_OAUTH_TOKEN_SECRET = "cloud-cli-oauth-token";
@@ -598,21 +604,21 @@ export const deviceAuthorizationLogin = Effect.fn("cloud.cli_token.device_author
 interface CredentialBinding {
   readonly provider: CliOAuthConfig["provider"];
   readonly secretName: string;
-  readonly auth: CliOAuthConfig;
+  /** The Riparian server's endpoints; Clerk's are read only when a sign-in needs them. */
+  readonly riparian?: RiparianCliAuthConfig;
   readonly authOrigin?: string;
   readonly relayOrigin?: string;
 }
 
 /** Where the credential for the configured sign-in lives, and which server it belongs to. */
 const resolveCredentialBinding = Effect.gen(function* () {
+  const clerk = {
+    provider: "clerk",
+    secretName: CLOUD_CLI_OAUTH_TOKEN_SECRET,
+  } as CredentialBinding;
+  if (!isRiparianAuthMode(yield* onPremEnvConfig)) return clerk;
   const auth = yield* cliOAuthConfig;
-  if (auth.provider === "clerk") {
-    return {
-      provider: "clerk",
-      secretName: CLOUD_CLI_OAUTH_TOKEN_SECRET,
-      auth,
-    } as CredentialBinding;
-  }
+  if (auth.provider !== "riparian") return clerk;
   const relayOrigin = new URL(yield* relayUrlConfig).origin;
   const digest = NodeCrypto.createHash("sha256")
     .update(`${auth.authOrigin}\n${relayOrigin}`)
@@ -621,7 +627,7 @@ const resolveCredentialBinding = Effect.gen(function* () {
   return {
     provider: "riparian",
     secretName: `${RIPARIAN_CLI_TOKEN_SECRET_PREFIX}${digest}`,
-    auth,
+    riparian: auth,
     authOrigin: auth.authOrigin,
     relayOrigin,
   } as CredentialBinding;
@@ -721,8 +727,8 @@ export const make = Effect.gen(function* () {
     binding: CredentialBinding,
     token: PersistedToken,
   ) {
-    if (binding.auth.provider !== "riparian") return token;
-    const auth = binding.auth;
+    const auth = binding.riparian;
+    if (auth === undefined) return token;
     const rotate = (current: PersistedToken) =>
       riparianRefresh(auth, current.refreshToken).pipe(
         Effect.map(({ token: next }) =>
@@ -895,10 +901,10 @@ export const make = Effect.gen(function* () {
     if (isFresh(token.value, now)) {
       return token;
     }
-    if (binding.auth.provider === "riparian") {
+    if (binding.riparian !== undefined) {
       return Option.some(yield* refreshRiparian(binding, token.value).pipe(Effect.uninterruptible));
     }
-    const metadata = binding.auth;
+    const metadata = yield* cloudCliOAuthConfig;
     return Option.some(
       // The endpoint can rotate the refresh token before shutdown interrupts us.
       // Keep the lock through persistence; the exchange still times out internally.
@@ -942,11 +948,11 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(token)) {
         return { _tag: "Authorized", token: token.value } as const;
       }
-      if (binding.auth.provider === "riparian") {
-        const { token: authorized } = yield* Effect.scoped(riparianLogin(binding.auth));
+      if (binding.riparian !== undefined) {
+        const { token: authorized } = yield* Effect.scoped(riparianLogin(binding.riparian));
         return { _tag: "Authorized", token: yield* persist(binding, authorized) } as const;
       }
-      const authorization = yield* Effect.scoped(login(binding.auth));
+      const authorization = yield* Effect.scoped(login(yield* cloudCliOAuthConfig));
       return authorization._tag === "Authorized"
         ? ({ _tag: "Authorized", token: yield* persist(binding, authorization.token) } as const)
         : authorization;

@@ -130,6 +130,29 @@ export const onPremEnvConfig = Config.all({
   ),
 );
 
+/** The On-Prem settings `t3 connect` persists to service.env, as this process sees them. */
+export const onPremServiceEnvConfig = Config.all({
+  T3CODE_RELAY_URL: Config.String("T3CODE_RELAY_URL").pipe(Config.option),
+  T3CODE_SELF_HOSTED_RELAY: Config.String("T3CODE_SELF_HOSTED_RELAY").pipe(Config.option),
+  RIPARIAN_AUTH_MODE: Config.String("RIPARIAN_AUTH_MODE").pipe(Config.option),
+  RIPARIAN_AUTH_BASE_URL: Config.String("RIPARIAN_AUTH_BASE_URL").pipe(Config.option),
+  T3CODE_CONNECT_ENDPOINT_URL: Config.String("T3CODE_CONNECT_ENDPOINT_URL").pipe(Config.option),
+}).pipe(
+  Config.map((values): Record<string, string> =>
+    Object.fromEntries(
+      Object.entries(values).flatMap(([key, value]) =>
+        value._tag === "Some" && value.value.trim() !== "" ? [[key, value.value.trim()]] : [],
+      ),
+    ),
+  ),
+);
+
+/** Whether T3 Connect pairs with a self-hosted relay over a direct endpoint, never a managed tunnel. */
+export const onPremConnectEnabled = onPremEnvConfig.pipe(
+  Effect.map(isOnPremConnect),
+  Effect.orElseSucceed(() => false),
+);
+
 // An On-Prem install never falls back to the build's Cloud relay.
 export const relayUrlConfig = onPremEnvConfig.pipe(
   Config.flatMap((env) => makeRelayUrlConfig(isOnPremConnect(env) ? "" : buildTimeRelayUrl)),

@@ -13,6 +13,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Duration from "effect/Duration";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
@@ -30,6 +33,7 @@ import {
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -43,6 +47,8 @@ import {
   acquireRelayClientForLink,
   disconnectCloud,
   linkEnvironmentForConnect,
+  readOnPremPairing,
+  waitForOnPremPairing,
 } from "./connect.ts";
 import { HttpClient } from "effect/http";
 import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
@@ -412,3 +418,122 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     );
   },
 );
+
+const ON_PREM_ENV = {
+  RIPARIAN_AUTH_MODE: "riparian",
+  RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080",
+  T3CODE_RELAY_URL: "http://10.0.0.5:8091",
+  T3CODE_SELF_HOSTED_RELAY: "1",
+};
+
+const encode = (value: string) => new TextEncoder().encode(value);
+
+const memorySecretStore = (secrets: Map<string, Uint8Array>) =>
+  Layer.mock(ServerSecretStore.ServerSecretStore)({
+    get: (key) => Effect.succeed(Option.fromUndefinedOr(secrets.get(key))),
+    set: (key, value) => Effect.sync(() => void secrets.set(key, value)),
+    remove: (key) => Effect.sync(() => void secrets.delete(key)),
+  });
+
+const onPremLinkLayer = (secrets: Map<string, Uint8Array>, env: Record<string, string>) =>
+  Layer.mergeAll(
+    memorySecretStore(secrets),
+    Layer.mock(CliTokenManager.CloudCliTokenManager)({
+      getExisting: Effect.succeedSome({
+        accessToken: "relay-jwt",
+        refreshToken: "rip_drt_1",
+        expiresAtEpochMs: Date.UTC(2099, 0, 1),
+        identity: "owner@acme.local",
+      }),
+    }),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({ revokeCloudConnectAccess: () => Effect.void }),
+    // Any use of the Cloudflare relay client fails the test.
+    Layer.mock(RelayClient.RelayClient)({}),
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make(() => Effect.die("unused")),
+    ),
+    ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+    Layer.fresh(TestConsole.layer),
+  );
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("t3 connect On-Prem", (it) => {
+  it.effect("links without installing cloudflared, and warns when no LAN/VPN endpoint is set", () =>
+    Effect.gen(function* () {
+      const secrets = new Map<string, Uint8Array>();
+      const warned = yield* Effect.gen(function* () {
+        const result = yield* linkEnvironmentForConnect({ headless: true });
+        assert.deepEqual(result, { identity: "owner@acme.local" });
+        return (yield* TestConsole.warnLines).join("\n");
+      }).pipe(Effect.provide(onPremLinkLayer(secrets, ON_PREM_ENV)));
+      assert.include(warned, "T3CODE_CONNECT_ENDPOINT_URL is not set");
+      assert.isTrue(secrets.has(CLOUD_CLI_DESIRED_LINK_SECRET));
+
+      const quiet = yield* Effect.gen(function* () {
+        yield* linkEnvironmentForConnect({ headless: true });
+        return (yield* TestConsole.warnLines).join("\n");
+      }).pipe(
+        Effect.provide(
+          onPremLinkLayer(new Map(), {
+            ...ON_PREM_ENV,
+            T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.42:3773",
+          }),
+        ),
+      );
+      assert.notInclude(quiet, "T3CODE_CONNECT_ENDPOINT_URL");
+    }),
+  );
+
+  it.effect("counts only a current, unrevoked link to the configured relay as paired", () =>
+    Effect.gen(function* () {
+      const linked = (relayUrl: string, credential = "cred-new", revoked = false) =>
+        new Map<string, Uint8Array>([
+          [CLOUD_LINKED_USER_ID, encode("usr_1")],
+          [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode(credential)],
+          [RELAY_URL_SECRET, encode(relayUrl)],
+          ...(revoked ? ([[CLOUD_LINK_REVOKED, encode("true")]] as const) : []),
+        ]);
+      const check = (secrets: Map<string, Uint8Array>, previous?: string | null) =>
+        readOnPremPairing(previous).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              memorySecretStore(secrets),
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: ON_PREM_ENV })),
+            ),
+          ),
+        );
+      assert.equal(yield* check(new Map()), "not-linked");
+      assert.equal(yield* check(linked("http://10.0.0.5:8091/")), "paired");
+      assert.equal(yield* check(linked("http://10.0.0.5:8091", "cred", true)), "revoked");
+      assert.equal(yield* check(linked("http://10.0.0.9:8091")), "other-relay");
+      // A link from before `t3 connect` isn't the new pairing.
+      assert.equal(yield* check(linked("http://10.0.0.5:8091", "cred-old"), "cred-old"), "stale");
+      assert.equal(yield* check(linked("http://10.0.0.5:8091", "cred-new"), "cred-old"), "paired");
+    }),
+  );
+
+  it.effect("fails setup when the server never pairs with the relay", () =>
+    Effect.gen(function* () {
+      const fiber = yield* waitForOnPremPairing("cred-old").pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            memorySecretStore(
+              new Map([
+                [CLOUD_LINKED_USER_ID, encode("usr_1")],
+                [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("cred-old")],
+                [RELAY_URL_SECRET, encode("http://10.0.0.5:8091")],
+              ]),
+            ),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: ON_PREM_ENV })),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust(Duration.seconds(70));
+      yield* Fiber.join(fiber);
+      assert.equal(process.exitCode, 1);
+      process.exitCode = 0;
+    }),
+  );
+});
