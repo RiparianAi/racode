@@ -10,7 +10,7 @@ import {
 import { gitConfigEnv } from "../vcs/VcsProcess.ts";
 import { riparianEndpointPolicy } from "./endpointPolicy.ts";
 
-export const GIT_CREDENTIAL_SUBCOMMAND = "__git-credential-riparian";
+const GIT_CREDENTIAL_SUBCOMMAND = "__git-credential-riparian";
 
 /** The Git subcommands that talk to a remote, and so may need a credential. */
 const NETWORK_SUBCOMMANDS = new Set(["clone", "fetch", "pull", "push", "ls-remote"]);

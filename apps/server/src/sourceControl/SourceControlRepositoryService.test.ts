@@ -138,6 +138,52 @@ it.effect("keeps a host's raw response text out of a failed repository lookup", 
   }),
 );
 
+it.effect("lists a host's repositories, and refuses a host that cannot list them", () =>
+  Effect.gen(function* () {
+    const repository = {
+      nameWithOwner: "acme/web",
+      name: "web",
+      url: "https://app.riparian.ai/acme/web.git",
+      sshUrl: "https://app.riparian.ai/acme/web.git",
+      description: null,
+      defaultBranch: "main",
+    };
+    const limits: Array<number | undefined> = [];
+    const listed = yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      return yield* service.listRepositories({
+        provider: SourceControlProviderKind.make("riparian"),
+        limit: 50,
+      });
+    }).pipe(
+      Effect.provide(
+        layer({
+          provider: makeProvider({
+            kind: SourceControlProviderKind.make("riparian"),
+            listRepositories: (input) => {
+              limits.push(input.limit);
+              return Effect.succeed([repository]);
+            },
+          }),
+        }),
+      ),
+    );
+    assert.deepStrictEqual(listed, {
+      provider: SourceControlProviderKind.make("riparian"),
+      repositories: [repository],
+    });
+    assert.deepStrictEqual(limits, [50]);
+
+    const refused = yield* Effect.gen(function* () {
+      const service = yield* SourceControlRepositoryService.SourceControlRepositoryService;
+      return yield* service
+        .listRepositories({ provider: SourceControlProviderKind.make("github") })
+        .pipe(Effect.flip);
+    }).pipe(Effect.provide(layer({})));
+    assert.strictEqual(refused.operation, "listRepositories");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("clones a looked-up repository after creating missing parent directories", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

@@ -15,7 +15,7 @@ import {
 type Environment = Readonly<Record<string, string | undefined>>;
 
 /** The username Git sends; Riparian's git server reads only the password (ADR-0061). */
-export const GIT_USERNAME = "riparian";
+const GIT_USERNAME = "riparian";
 
 export interface GitCredentialRequest {
   readonly protocol: string;

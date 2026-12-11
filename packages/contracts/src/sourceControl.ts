@@ -70,6 +70,19 @@ export const SourceControlRepositorySummary = Schema.Struct({
 });
 export type SourceControlRepositorySummary = typeof SourceControlRepositorySummary.Type;
 
+export const SourceControlListRepositoriesInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  cwd: Schema.optional(TrimmedNonEmptyString),
+  limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))),
+});
+export type SourceControlListRepositoriesInput = typeof SourceControlListRepositoriesInput.Type;
+
+export const SourceControlListRepositoriesResult = Schema.Struct({
+  provider: SourceControlProviderKind,
+  repositories: Schema.Array(SourceControlRepositorySummary),
+});
+export type SourceControlListRepositoriesResult = typeof SourceControlListRepositoriesResult.Type;
+
 export const SourceControlRepositoryLookupInput = Schema.Struct({
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,
