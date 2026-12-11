@@ -8,6 +8,7 @@ import {
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { RIPARIAN_BACKEND_ENV_NAMES } from "@t3tools/shared/riparianEdition";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -121,6 +122,7 @@ const WSL_FORWARDED_ENV_NAMES = [
   "OTEL_METRICS_EXPORTER",
   "OTEL_LOGS_EXPORTER",
   "OTEL_RESOURCE_ATTRIBUTES",
+  ...RIPARIAN_BACKEND_ENV_NAMES,
 ] as const;
 
 const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";

@@ -29,6 +29,10 @@ const buildDefaults: Required<RiparianEndpointOptions> = {
       : __T3CODE_BUILD_MODEL_MANIFEST_URL__,
 };
 
+/** Whether this server is On-Prem, from its build or its environment. */
+export const isOnPremServer = (env: Environment) =>
+  isRiparianOnPremEdition(env, buildDefaults.buildEdition);
+
 const isUpstreamUrl = (url: URL) => {
   const hostname = url.hostname.toLowerCase();
   return (

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./publicConfig.ts";
+import {
+  hasCloudPublicConfig,
+  resolveCloudPublicConfig,
+  resolveRelayTracingConfig,
+} from "./publicConfig.ts";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -75,5 +79,41 @@ describe("hasCloudPublicConfig", () => {
 
       expect(hasCloudPublicConfig()).toBe(true);
     });
+  });
+});
+
+describe("relay tracing", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_URL", "https://traces.example.com/v1/traces");
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_DATASET", "relay");
+    vi.stubEnv("VITE_RELAY_OTLP_TRACES_TOKEN", "token");
+  });
+
+  it("exports relay traces in Cloud", () => {
+    vi.stubGlobal("window", { location: new URL("https://app.example.com") });
+
+    expect(resolveRelayTracingConfig()).toEqual({
+      tracesUrl: "https://traces.example.com/v1/traces",
+      tracesDataset: "relay",
+      tracesToken: "token",
+    });
+  });
+
+  it("never exports relay traces in On-Prem", () => {
+    vi.stubGlobal("window", {
+      location: new URL("https://riparian.corp.internal"),
+      __RIPARIAN_CONFIG__: {
+        authMode: "riparian",
+        authBaseUrl: "https://riparian.corp.internal",
+        relayUrl: "https://relay.corp.internal",
+      },
+    });
+
+    expect(resolveCloudPublicConfig().relayTracing).toEqual({
+      tracesUrl: null,
+      tracesDataset: null,
+      tracesToken: null,
+    });
+    expect(resolveRelayTracingConfig()).toBeNull();
   });
 });

@@ -45,3 +45,10 @@ it("reports the server's relay tracing policy to clients", () => {
     ),
   );
 });
+
+it("turns relay tracing off on an On-Prem server", () => {
+  assert.isFalse(allowedFor({ RIPARIAN_EDITION: "onprem" }, undefined));
+  assert.isFalse(
+    allowedFor({ T3CODE_SELF_HOSTED_RELAY: "1", T3CODE_TELEMETRY_ENABLED: "true" }, undefined),
+  );
+});

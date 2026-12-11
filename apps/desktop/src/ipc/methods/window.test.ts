@@ -323,6 +323,21 @@ describe("installRelayTelemetryEnabled", () => {
     }),
   );
 
+  it.effect("turns relay tracing off in the On-Prem edition", () =>
+    Effect.gen(function* () {
+      for (const env of [
+        { RIPARIAN_EDITION: "onprem" },
+        { RIPARIAN_AUTH_MODE: "riparian", T3CODE_TELEMETRY_ENABLED: "true" },
+        { T3CODE_SELF_HOSTED_RELAY: "1" },
+      ]) {
+        assert.deepEqual(yield* relayTelemetryEnabled(env), {
+          beforeDiscovery: false,
+          afterDiscovery: false,
+        });
+      }
+    }),
+  );
+
   it.effect("turns relay tracing off when the managed policy turns telemetry off", () =>
     Effect.gen(function* () {
       const policy = (limits: ManagedPolicyLimits) => ({
