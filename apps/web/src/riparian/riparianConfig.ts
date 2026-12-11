@@ -90,6 +90,9 @@ export function isRiparianOnPremMode(): boolean {
   return resolveRiparianConfig().authMode === "riparian";
 }
 
+/** Where the user puts this machine's LAN or VPN address; T3 Code listens on port 3773. */
+const ON_PREM_ENDPOINT_PLACEHOLDER = "http://<this-machine-ip>:3773";
+
 export interface RiparianInstallCommands {
   readonly unixInstall: string;
   readonly windowsInstall: string;
@@ -116,7 +119,15 @@ export function resolveRiparianInstallCommands(baseCommand: string): RiparianIns
   let command = baseCommand;
   if (baseCommand.trim() === "t3 connect" && cfg.relayUrl) {
     if (cfg.authMode === "riparian") {
-      command = `T3CODE_RELAY_URL=${cfg.relayUrl} T3CODE_SELF_HOSTED_RELAY=1 t3 connect`;
+      // Signs in to this Riparian server and pairs over a LAN/VPN address other devices can reach.
+      command = [
+        "RIPARIAN_AUTH_MODE=riparian",
+        ...(cfg.authBaseUrl ? [`RIPARIAN_AUTH_BASE_URL=${cfg.authBaseUrl}`] : []),
+        `T3CODE_RELAY_URL=${cfg.relayUrl}`,
+        "T3CODE_SELF_HOSTED_RELAY=1",
+        `T3CODE_CONNECT_ENDPOINT_URL=${ON_PREM_ENDPOINT_PLACEHOLDER}`,
+        "t3 up --connect --lan",
+      ].join(" ");
     } else if (cfg.relayUrl !== "https://relay.t3.codes") {
       command = `T3CODE_RELAY_URL=${cfg.relayUrl} t3 connect`;
     }

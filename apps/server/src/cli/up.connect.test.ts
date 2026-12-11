@@ -20,7 +20,7 @@ import {
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
 } from "../cloud/config.ts";
 import * as CliService from "./service.ts";
-import { connectCommand, upCommand } from "./up.ts";
+import { connectCommand, onPremSettingsChanged, upCommand } from "./up.ts";
 
 // T3 Connect's flows run only in builds with its public config, and they call
 // the relay; this file swaps in the link and unlink steps.
@@ -68,6 +68,7 @@ vi.mock("./connect.ts", async (importOriginal) => {
         link.desired = false;
         return { status: "succeeded" } as const;
       }),
+    waitForOnPremPairing: () => Effect.sync(() => void events.push("pair")),
   };
 });
 
@@ -467,6 +468,142 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             yield* fs.readFileString(`${baseDir}/userdata/secrets/${CLOUD_LINKED_USER_ID}.bin`),
           ).toBe("user-owner");
         }),
+    );
+  },
+);
+
+const ON_PREM_SERVICE_ENV = [
+  "T3CODE_LAN=true",
+  "T3CODE_RELAY_URL=http://10.0.0.5:8091",
+  "T3CODE_SELF_HOSTED_RELAY=1",
+  "RIPARIAN_AUTH_MODE=riparian",
+  "RIPARIAN_AUTH_BASE_URL=http://10.0.0.5:8080",
+  "T3CODE_CONNECT_ENDPOINT_URL=http://10.0.0.42:3773",
+  "",
+].join("\n");
+
+it("treats a new server, relay or endpoint as a change that needs a new pairing", () => {
+  const before = {
+    T3CODE_RELAY_URL: "http://10.0.0.5:8091",
+    RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080",
+    T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.42:3773",
+  };
+  expect(onPremSettingsChanged(before, before)).toBe(false);
+  expect(
+    onPremSettingsChanged({ ...before, RIPARIAN_AUTH_BASE_URL: "http://10.0.0.9:8080" }, before),
+  ).toBe(true);
+  expect(
+    onPremSettingsChanged({ ...before, T3CODE_RELAY_URL: "http://10.0.0.9:8091" }, before),
+  ).toBe(true);
+  expect(
+    onPremSettingsChanged(
+      { ...before, T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.43:3773" },
+      before,
+    ),
+  ).toBe(true);
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
+  "t3 connect On-Prem",
+  (it) => {
+    const runOnPrem = (env: Record<string, string>, restartFails: boolean, connectOn = true) =>
+      Effect.gen(function* () {
+        events.length = 0;
+        link.desired = connectOn;
+        link.mode = "managed";
+        link.replaceRevoked = false;
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-onprem-test-" });
+        yield* fs.writeFileString(`${baseDir}/service.env`, ON_PREM_SERVICE_ENV);
+        vi.spyOn(BootService, "layer").mockReturnValue(
+          Layer.succeed(
+            BootService.BootService,
+            BootService.BootService.of({
+              status: Effect.succeed({
+                supported: true,
+                installed: true,
+                current: true,
+                unitPath: "/home/me/.config/systemd/user/t3code.service",
+                logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+              }),
+              withStopped: (operation) => operation,
+              restart: Effect.sync(() => events.push("restart")).pipe(
+                Effect.andThen(
+                  restartFails
+                    ? Effect.fail(new BootService.BootServiceCommandError({ step: "restart" }))
+                    : Effect.succeed("restarted" as const),
+                ),
+              ),
+              install: () => Effect.die("an installed, current service is not reinstalled"),
+              uninstall: Effect.succeed(false),
+            }),
+          ),
+        );
+        yield* Command.runWith(connectCommand, { version: packageJson.version })([
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+              Layer.fresh(TestConsole.layer),
+            ),
+          ),
+          Effect.exit,
+        );
+        return yield* fs.readFileString(`${baseDir}/service.env`);
+      });
+
+    const movedServer = {
+      T3CODE_RELAY_URL: "http://10.0.0.9:8091",
+      T3CODE_SELF_HOSTED_RELAY: "1",
+      RIPARIAN_AUTH_MODE: "riparian",
+      RIPARIAN_AUTH_BASE_URL: "http://10.0.0.9:8080",
+      T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.42:3773",
+    };
+
+    it.effect("signs in and pairs again when the server moves, and keeps it in service.env", () =>
+      Effect.gen(function* () {
+        const serviceEnv = yield* runOnPrem(movedServer, false);
+        expect(events).toEqual(["link", "restart", "pair"]);
+        expect(serviceEnv).toContain("RIPARIAN_AUTH_BASE_URL=http://10.0.0.9:8080");
+        expect(serviceEnv).toContain("T3CODE_RELAY_URL=http://10.0.0.9:8091");
+        expect(serviceEnv).toContain("RIPARIAN_AUTH_MODE=riparian");
+      }),
+    );
+
+    it.effect("puts the old server back in service.env when the restart fails", () =>
+      Effect.gen(function* () {
+        const serviceEnv = yield* runOnPrem(movedServer, true);
+        expect(events[0]).toBe("link");
+        expect(serviceEnv).toBe(ON_PREM_SERVICE_ENV);
+      }),
+    );
+
+    it.effect("changes nothing when the On-Prem settings are the same and Connect is on", () =>
+      Effect.gen(function* () {
+        const serviceEnv = yield* runOnPrem(
+          {
+            ...movedServer,
+            T3CODE_RELAY_URL: "http://10.0.0.5:8091",
+            RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080",
+          },
+          false,
+        );
+        expect(events).not.toContain("link");
+        expect(serviceEnv).toBe(ON_PREM_SERVICE_ENV);
+      }),
+    );
+
+    it.effect("reads the On-Prem settings from service.env in a fresh shell", () =>
+      Effect.gen(function* () {
+        // No On-Prem settings in this shell: service.env's are in effect, so setup
+        // checks the On-Prem pairing, not a Cloudflare tunnel, and keeps them.
+        const serviceEnv = yield* runOnPrem({}, false, false);
+        expect(events).toEqual(["link", "restart", "pair"]);
+        expect(serviceEnv).toBe(ON_PREM_SERVICE_ENV);
+      }),
     );
   },
 );
