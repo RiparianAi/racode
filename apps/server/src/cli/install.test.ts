@@ -48,6 +48,38 @@ const setup = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("t3 install", (it) => {
+  it.effect("points a non-standalone t3 at the Riparian install scripts", () =>
+    Effect.gen(function* () {
+      const hint = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv = {}) =>
+        installCli().pipe(
+          Effect.flip,
+          Effect.map((error) => error.reason),
+          Effect.provideService(HostProcess.Platform, platform),
+          Effect.provideService(HostProcess.HomeDirectory, "/home/user"),
+          Effect.provideService(HostProcess.IsExecutable, false),
+          Effect.provideService(HostProcess.ExecutablePath, "/usr/bin/node"),
+          Effect.provideService(HostProcess.Environment, env),
+        );
+
+      assert.include(
+        yield* hint("linux"),
+        "`curl -fsSL https://app.riparianai.dev/releases/t3code/install.sh | sh`",
+      );
+      assert.include(
+        yield* hint("win32"),
+        '`irm "https://app.riparianai.dev/releases/t3code/install.ps1" | iex`',
+      );
+      assert.include(
+        yield* hint("linux", { RIPARIAN_INSTALL_BASE_URL: " https://git.example.com/a b// " }),
+        "`curl -fsSL 'https://git.example.com/a b/releases/t3code/install.sh' | sh`",
+      );
+      assert.include(
+        yield* hint("win32", { RIPARIAN_INSTALL_BASE_URL: "https://git.example.com/$x/" }),
+        '`irm "https://git.example.com/`$x/releases/t3code/install.ps1" | iex`',
+      );
+    }),
+  );
+
   it.effect("installs the running runtime, records it, and never replaces another t3", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

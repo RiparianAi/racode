@@ -232,11 +232,13 @@ it.effect("installs the build the update action downloaded, not the one it offer
   ).pipe(Effect.provide(DesktopState.layer)),
 );
 
-it.effect("names RA Code in the recovery page and the copied details", () =>
+it.effect("names RA Code in the recovery page, copied details and release links", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const shown = yield* Deferred.make<void>();
       const copied = yield* Deferred.make<string>();
+      const opened = yield* Deferred.make<ReadonlyArray<string>>();
+      const openedUrls: string[] = [];
       const loaded: string[] = [];
       let navigate: ((event: { preventDefault: () => void }, url: string) => void) | undefined;
       const recovery = {
@@ -272,6 +274,13 @@ it.effect("names RA Code in the recovery page and the copied details", () =>
             } as unknown as ElectronApp.ElectronApp["Service"]),
             Layer.succeed(ElectronShell.ElectronShell, {
               copyText: (text: string) => Deferred.succeed(copied, text).pipe(Effect.asVoid),
+              openExternal: (url: string) =>
+                Effect.suspend(() => {
+                  openedUrls.push(url);
+                  return openedUrls.length === 2
+                    ? Deferred.succeed(opened, openedUrls).pipe(Effect.asVoid)
+                    : Effect.void;
+                }),
             } as unknown as ElectronShell.ElectronShell["Service"]),
             Layer.succeed(ElectronTheme.ElectronTheme, {
               shouldUseDarkColors: Effect.succeed(false),
@@ -303,6 +312,12 @@ it.effect("names RA Code in the recovery page and the copied details", () =>
       navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/copy");
       const details = yield* Deferred.await(copied);
       expect(details).toMatch(/^RA Code 0\.1\.3 \(darwin arm64\) could not start\./);
+      navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/reinstall");
+      navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/releases");
+      expect(yield* Deferred.await(opened)).toEqual([
+        "https://github.com/RiparianAi/racode/releases",
+        "https://github.com/RiparianAi/racode/releases",
+      ]);
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );
