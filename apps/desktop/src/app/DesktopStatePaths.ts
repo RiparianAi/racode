@@ -1,4 +1,7 @@
+import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
 import * as Option from "effect/Option";
+
+import { desktopEditionIdentity } from "../riparian/edition.ts";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
 
@@ -14,9 +17,10 @@ export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
   readonly t3Home: Option.Option<string>;
+  readonly riparianEdition?: RiparianEdition;
 }): string {
   return Option.getOrElse(normalizeConfiguredBaseDir(input.t3Home), () =>
-    input.joinPath(input.homeDirectory, ".racode"),
+    input.joinPath(input.homeDirectory, desktopEditionIdentity(input.riparianEdition).homeDirName),
   );
 }
 

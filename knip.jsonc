@@ -99,6 +99,8 @@
         "src/preview-pip-preload.ts!",
         "src/mac-permission-preload.ts!",
         "src/preview/Annotation.css!",
+        // On-Prem builds alias the Clerk bridges to these stubs in vite.config.ts.
+        "src/riparian/*.onprem.ts!",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.

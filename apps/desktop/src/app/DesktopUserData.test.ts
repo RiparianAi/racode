@@ -41,6 +41,31 @@ it.effect.each(["racode", "RA Code (Alpha)"])(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect.each([
+  { platform: "win32" as const, isDevelopment: false, expected: "racode-onprem-v2" },
+  { platform: "darwin" as const, isDevelopment: true, expected: "racode-onprem-dev" },
+])(
+  "gives On-Prem its own profile and never copies a Cloud or V1 one ($platform)",
+  ({ platform, isDevelopment, expected }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-onprem-profile-" });
+      for (const name of ["racode", "racode-v2", "RA Code (Alpha)", "RA Code (Dev)"]) {
+        yield* fs.makeDirectory(path.join(directory, name), { recursive: true });
+        yield* fs.writeFileString(path.join(directory, name, "Local State"), "cloud state");
+      }
+      const userDataPath = yield* resolveUserDataPath({
+        appDataDirectory: directory,
+        isDevelopment,
+        platform,
+        riparianEdition: "onprem",
+      });
+      assert.equal(userDataPath, path.join(directory, expected));
+      assert.isFalse(yield* fs.exists(path.join(directory, expected, "Local State")));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 const gpuCacheDirectories = [
   "GPUCache",
   "GrShaderCache",

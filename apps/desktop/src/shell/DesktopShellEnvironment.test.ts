@@ -120,6 +120,7 @@ function runShellEnvironment(input: {
   ) => string | { output: string; exitCode: number };
   readonly failure?: PlatformError.PlatformError;
   readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
+  readonly riparianEdition?: "cloud" | "onprem";
 }) {
   const layerEnvironment = Layer.effect(
     DesktopEnvironment.DesktopEnvironment,
@@ -130,6 +131,7 @@ function runShellEnvironment(input: {
         platform: input.platform,
         stateDir,
         homeDirectory: "/test-home",
+        riparianEdition: input.riparianEdition ?? "cloud",
       } as DesktopEnvironment.DesktopEnvironment["Service"]);
     }),
   ).pipe(Layer.provide(NodeServices.layer));
@@ -966,6 +968,41 @@ describe("DesktopShellEnvironment", () => {
 
       assert.equal(env.T3CODE_TELEMETRY_ENABLED, "false");
       assert.equal(env.DO_NOT_TRACK, "1");
+    }),
+  );
+
+  it.effect("never sends On-Prem server settings, or their absence, to a running backend", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = {
+        SHELL: "/bin/zsh",
+        PATH: "/usr/bin",
+        RIPARIAN_SERVER_URL: "https://riparian.corp.internal",
+      };
+      yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        riparianEdition: "onprem",
+        handler: () => envOutput({ PATH: "/opt/bin:/usr/bin", T3CODE_MODEL_MANIFEST_URL: "off" }),
+        use: (service) =>
+          Effect.gen(function* () {
+            assert.isTrue(yield* service.awaitDiscovery);
+            const snapshot = yield* Stream.runHead(service.updates);
+            assert.isTrue(Option.isSome(snapshot));
+            const published = Option.getOrThrow(snapshot).environment;
+            assert.equal(published.PATH, "/opt/bin:/usr/bin");
+            assert.equal(published.T3CODE_MODEL_MANIFEST_URL, "off");
+            for (const name of [
+              "RIPARIAN_EDITION",
+              "RIPARIAN_AUTH_MODE",
+              "RIPARIAN_SERVER_URL",
+              "RIPARIAN_AUTH_BASE_URL",
+              "T3CODE_SELF_HOSTED_RELAY",
+            ]) {
+              assert.notProperty(published, name);
+            }
+            return true;
+          }),
+      });
     }),
   );
 

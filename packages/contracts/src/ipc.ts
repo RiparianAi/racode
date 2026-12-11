@@ -120,6 +120,44 @@ export const DesktopAppBrandingSchema = Schema.Struct({
   displayName: Schema.String,
 });
 
+export const RiparianEditionSchema = Schema.Literals(["cloud", "onprem"]);
+export type RiparianEditionName = typeof RiparianEditionSchema.Type;
+
+/** RA Code On-Prem's Riparian server and relay origins, as the desktop host resolves them. */
+export const RiparianServerConfigSchema = Schema.Struct({
+  serverUrl: Schema.NullOr(Schema.String),
+  relayUrl: Schema.NullOr(Schema.String),
+});
+export type RiparianServerConfig = typeof RiparianServerConfigSchema.Type;
+
+/** The only Riparian auth endpoints the On-Prem desktop host requests for its renderer. */
+export const RiparianAuthPathSchema = Schema.Literals([
+  "/api/v1/auth/status",
+  "/api/v1/auth/login",
+  "/api/v1/auth/setup",
+  "/api/v1/auth/logout",
+  "/api/v1/auth/relay-token",
+]);
+export type RiparianAuthPath = typeof RiparianAuthPathSchema.Type;
+
+export const RiparianAuthRequestSchema = Schema.Struct({
+  path: RiparianAuthPathSchema,
+  method: Schema.Literals(["GET", "POST"]),
+  /** JSON request body. */
+  body: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16_384))),
+  /** Bearer session token for the configured server. */
+  sessionToken: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
+  /** A server not yet saved, probed only through `/api/v1/auth/status` during setup. */
+  candidateServerUrl: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2_048))),
+});
+export type RiparianAuthRequest = typeof RiparianAuthRequestSchema.Type;
+
+export const RiparianAuthResponseSchema = Schema.Struct({
+  status: Schema.Int,
+  body: Schema.String,
+});
+export type RiparianAuthResponse = typeof RiparianAuthResponseSchema.Type;
+
 export const DesktopSnapShotMode = Schema.Literals(["direct", "portal", "unavailable"]);
 export type DesktopSnapShotMode = typeof DesktopSnapShotMode.Type;
 
@@ -1133,6 +1171,14 @@ export interface DesktopBridge {
     readonly relayUrl: string;
   } | null;
   getAppBranding: () => DesktopAppBranding | null;
+  /** The RA Code edition this desktop build was compiled as. */
+  readonly riparianEdition?: RiparianEditionName;
+  /** RA Code On-Prem's resolved server config; `null` on Cloud or before the host answers. */
+  getRiparianServerConfig?: () => RiparianServerConfig | null;
+  /** Saves On-Prem server and relay origins (`null` clears) and relaunches when they change. */
+  setRiparianServerConfig?: (config: RiparianServerConfig) => Promise<RiparianServerConfig>;
+  /** Sends an allowlisted Riparian auth request from the main process (On-Prem only). */
+  riparianAuthRequest?: (request: RiparianAuthRequest) => Promise<RiparianAuthResponse>;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
   getRelayTelemetryEnabled: () => boolean | null;

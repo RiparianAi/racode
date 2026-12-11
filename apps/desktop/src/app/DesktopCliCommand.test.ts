@@ -15,10 +15,17 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const environmentFor = (
   path: Path.Path,
-  input: { home: string; baseDir: string; platform?: NodeJS.Platform; isPackaged?: boolean },
+  input: {
+    home: string;
+    baseDir: string;
+    platform?: NodeJS.Platform;
+    isPackaged?: boolean;
+    riparianEdition?: "cloud" | "onprem";
+  },
 ) =>
   DesktopEnvironment.DesktopEnvironment.of({
     path,
+    riparianEdition: input.riparianEdition ?? "cloud",
     platform: input.platform ?? "linux",
     isPackaged: input.isPackaged ?? true,
     homeDirectory: input.home,
@@ -37,6 +44,7 @@ const commandIn = (
     isPackaged?: boolean;
     env?: NodeJS.ProcessEnv;
     executablePath?: string;
+    riparianEdition?: "cloud" | "onprem";
   },
   spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"],
 ) =>
@@ -110,6 +118,35 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
 };
 
 it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+  it.effect("installs On-Prem's racode-onprem command beside Cloud's racode", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const cloud = yield* commandIn({ home, env, baseDir: path.join(home, ".racode") });
+      const onPrem = yield* commandIn({
+        home,
+        env,
+        baseDir: path.join(home, ".racode-onprem"),
+        riparianEdition: "onprem",
+      });
+      const cloudInstalled = yield* cloud.install;
+      const onPremInstalled = yield* onPrem.install;
+      expect(cloudInstalled.installedPath).toBe(path.join(home, ".local", "bin", "racode"));
+      expect(onPremInstalled.installedPath).toBe(path.join(home, ".local", "bin", "racode-onprem"));
+      expect(onPremInstalled.launcherPath).toBe(
+        path.join(home, ".racode-onprem", "bin", "racode-onprem"),
+      );
+      expect(yield* fs.readLink(path.join(home, ".local", "bin", "racode"))).toBe(
+        path.join(home, ".racode", "bin", "racode"),
+      );
+      yield* onPrem.uninstall;
+      expect(yield* fs.exists(path.join(home, ".local", "bin", "racode-onprem"))).toBe(false);
+      expect((yield* cloud.state).installedPath).toBe(path.join(home, ".local", "bin", "racode"));
+    }),
+  );
+
   it.effect("links the launcher onto PATH and removes only that link", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };

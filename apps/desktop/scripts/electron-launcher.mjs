@@ -4,6 +4,11 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
+import {
+  getRiparianEditionIdentity,
+  resolveBuildRiparianEdition,
+} from "@t3tools/shared/riparianEdition";
+
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
@@ -13,11 +18,14 @@ const repoRoot = NodePath.resolve(desktopDir, "..", "..");
 const devBundleIdSuffix = NodePath.basename(repoRoot)
   .toLowerCase()
   .replaceAll(/[^a-z0-9]+/g, "");
-const APP_DISPLAY_NAME = isDevelopment ? "RA Code (Dev)" : "RA Code";
+const editionIdentity = getRiparianEditionIdentity(resolveBuildRiparianEdition(process.env));
+const APP_DISPLAY_NAME = isDevelopment
+  ? `${editionIdentity.baseName} (Dev)`
+  : editionIdentity.baseName;
 const APP_BUNDLE_ID = isDevelopment
-  ? `ai.riparian.racode.dev.${devBundleIdSuffix || "local"}`
-  : "ai.riparian.racode";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["racode-dev"] : ["racode"];
+  ? `${editionIdentity.devAppId}.${devBundleIdSuffix || "local"}`
+  : editionIdentity.appId;
+const APP_PROTOCOL_SCHEMES = [isDevelopment ? editionIdentity.devScheme : editionIdentity.scheme];
 const LAUNCHER_VERSION = 20;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,

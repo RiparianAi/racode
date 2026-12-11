@@ -8,6 +8,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
@@ -105,6 +106,14 @@ export const make = Effect.gen(function* () {
 
     if (environment.platform === "win32") {
       yield* electronApp.setAppUserModelId(environment.appUserModelId);
+    }
+
+    // Cloud's Clerk bridge registers its scheme; On-Prem has no Clerk bridge, so register here.
+    // Linux registers through DesktopLinuxUrlHandler's desktop entry.
+    if (environment.riparianEdition === "onprem" && environment.platform !== "linux") {
+      yield* electronApp.setAsDefaultProtocolClient(
+        ElectronProtocol.getDesktopScheme(environment.isDevelopment, environment.riparianEdition),
+      );
     }
 
     // Packaged bundles carry their icon in Info.plist; setting it again overwrites the user's custom icon.

@@ -4,6 +4,7 @@ import {
   type DesktopServerExposureMode,
   type DesktopUpdateChannel,
 } from "@t3tools/contracts";
+import { normalizeRiparianServerUrl } from "@t3tools/shared/riparianEdition";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Context from "effect/Context";
@@ -48,6 +49,17 @@ export interface DesktopSettings {
   readonly wslDistro: string | null;
   // Requires restart because the pool chooses its primary spec at layer initialization.
   readonly wslOnly: boolean;
+  /**
+   * RA Code On-Prem's Riparian server and relay origins. Absent falls back to the process
+   * environment; a saved origin or an explicit `null` (cleared) wins over it.
+   */
+  readonly riparianServerUrl?: string | null;
+  readonly riparianRelayUrl?: string | null;
+}
+
+export interface RiparianServerUrls {
+  readonly serverUrl: string | null;
+  readonly relayUrl: string | null;
 }
 
 export interface DesktopSettingsChange {
@@ -118,6 +130,8 @@ const DesktopSettingsDocument = Schema.Struct({
   wslMode: optionalReadableKey(Schema.Literals(["local", "wsl"])),
   wslDistro: optionalReadableKey(Schema.NullOr(Schema.String)),
   wslOnly: optionalReadableKey(Schema.Boolean),
+  riparianServerUrl: optionalReadableKey(Schema.NullOr(Schema.String)),
+  riparianRelayUrl: optionalReadableKey(Schema.NullOr(Schema.String)),
 });
 
 type DesktopSettingsDocument = typeof DesktopSettingsDocument.Type;
@@ -191,6 +205,10 @@ export class DesktopAppSettings extends Context.Service<
     readonly setWslOnly: (
       enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    /** Saves already-normalized On-Prem server and relay origins; `null` clears each. */
+    readonly setRiparianServerUrls: (
+      urls: RiparianServerUrls,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly applyWslWindowsFallback: Effect.Effect<
       DesktopSettingsChange,
       DesktopSettingsWriteError
@@ -210,6 +228,12 @@ function normalizeTailscaleServePort(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535
     ? value
     : DEFAULT_TAILSCALE_SERVE_PORT;
+}
+
+/** A saved origin that no longer validates is dropped, falling back to the environment. */
+function normalizeSavedRiparianUrl(value: string | null | undefined) {
+  if (value === undefined || value === null) return value;
+  return normalizeRiparianServerUrl(value) ?? undefined;
 }
 
 function normalizeWslDistro(value: unknown): string | null {
@@ -253,8 +277,20 @@ function normalizeDesktopSettingsDocument(
     wslBackendEnabled,
     wslDistro: normalizeWslDistro(parsed.wslDistro),
     wslOnly: parsed.wslOnly === true,
+    ...riparianUrlFields(
+      normalizeSavedRiparianUrl(parsed.riparianServerUrl),
+      normalizeSavedRiparianUrl(parsed.riparianRelayUrl),
+    ),
   };
 }
+
+const riparianUrlFields = (
+  riparianServerUrl: string | null | undefined,
+  riparianRelayUrl: string | null | undefined,
+) => ({
+  ...(riparianServerUrl === undefined ? {} : { riparianServerUrl }),
+  ...(riparianRelayUrl === undefined ? {} : { riparianRelayUrl }),
+});
 
 function toDesktopSettingsDocument(
   settings: DesktopSettings,
@@ -299,6 +335,12 @@ function toDesktopSettingsDocument(
   }
   if (settings.wslOnly !== defaults.wslOnly) {
     document.wslOnly = settings.wslOnly;
+  }
+  if (settings.riparianServerUrl !== undefined) {
+    document.riparianServerUrl = settings.riparianServerUrl;
+  }
+  if (settings.riparianRelayUrl !== undefined) {
+    document.riparianRelayUrl = settings.riparianRelayUrl;
   }
 
   return document;
@@ -379,6 +421,16 @@ function setWslDistro(settings: DesktopSettings, distro: string | null): Desktop
         ...settings,
         wslDistro: normalized,
       };
+}
+
+function setRiparianServerUrls(
+  settings: DesktopSettings,
+  urls: RiparianServerUrls,
+): DesktopSettings {
+  return settings.riparianServerUrl === urls.serverUrl &&
+    settings.riparianRelayUrl === urls.relayUrl
+    ? settings
+    : { ...settings, riparianServerUrl: urls.serverUrl, riparianRelayUrl: urls.relayUrl };
 }
 
 function setWslOnly(settings: DesktopSettings, enabled: boolean): DesktopSettings {
@@ -606,6 +658,14 @@ export const make = Effect.gen(function* () {
 
       return yield* persist((settings) => setWslOnly(settings, enabled));
     }),
+    setRiparianServerUrls: Effect.fn("desktop.settings.setRiparianServerUrls")(function* (urls) {
+      yield* Effect.annotateCurrentSpan({
+        serverUrl: urls.serverUrl ?? null,
+        relayUrl: urls.relayUrl ?? null,
+      });
+
+      return yield* persist((settings) => setRiparianServerUrls(settings, urls));
+    }),
     setCustomFrontend: Effect.fn("desktop.settings.setCustomFrontend")((customFrontend) =>
       persist((settings) => ({ ...settings, customFrontend })),
     ),
@@ -674,6 +734,11 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setWslOnly: Effect.fn("DesktopAppSettings.setWslOnly")(function (enabled) {
           return update((settings) => setWslOnly(settings, enabled));
         }),
+        setRiparianServerUrls: Effect.fn("DesktopAppSettings.setRiparianServerUrls")(
+          function (urls) {
+            return update((settings) => setRiparianServerUrls(settings, urls));
+          },
+        ),
         setCustomFrontend: Effect.fn("DesktopAppSettings.setCustomFrontend")((customFrontend) =>
           update((settings) => ({ ...settings, customFrontend })),
         ),

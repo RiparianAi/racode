@@ -1,0 +1,95 @@
+import {
+  getRiparianEditionIdentity,
+  normalizeRiparianServerUrl,
+  type RiparianEdition,
+} from "@t3tools/shared/riparianEdition";
+
+import type { DesktopSettings, RiparianServerUrls } from "../settings/DesktopAppSettings.ts";
+
+type Environment = Readonly<Record<string, string | undefined>>;
+
+/** Variables RA Code On-Prem sets on every backend from its own server config, never from a shell. */
+export const RIPARIAN_ONPREM_OWNED_ENV_NAMES = [
+  "RIPARIAN_EDITION",
+  "RIPARIAN_AUTH_MODE",
+  "RIPARIAN_SERVER_URL",
+  "RIPARIAN_AUTH_BASE_URL",
+  "T3CODE_SELF_HOSTED_RELAY",
+  "T3CODE_RELAY_URL",
+] as const;
+
+/** Cloud sign-in and hosted values an On-Prem backend must never inherit from the desktop process. */
+const CLOUD_ONLY_BACKEND_ENV_NAME =
+  /^(?:(?:T3CODE|VITE|EXPO_PUBLIC)_CLERK_|(?:T3CODE|VITE)_HOSTED_APP_URL$|(?:T3CODE|VITE)_RELAY_CLIENT_OTLP_|VITE_RELAY_OTLP_TRACES_|VITE_T3CODE_RELAY_URL$)/u;
+
+const fromEnvironment = (value: string | undefined) =>
+  value?.trim() ? normalizeRiparianServerUrl(value) : null;
+
+/**
+ * The one On-Prem server config the renderer and every backend use. A saved value, including a
+ * cleared `null`, wins over the environment; the relay defaults to the server's own origin.
+ */
+export function resolveRiparianServerConfig(
+  settings: Pick<DesktopSettings, "riparianServerUrl" | "riparianRelayUrl">,
+  env: Environment,
+): RiparianServerUrls {
+  const savedServer = settings.riparianServerUrl !== undefined;
+  const serverUrl = savedServer
+    ? (settings.riparianServerUrl ?? null)
+    : (fromEnvironment(env.RIPARIAN_SERVER_URL) ?? fromEnvironment(env.RIPARIAN_AUTH_BASE_URL));
+  if (serverUrl === null) return { serverUrl: null, relayUrl: null };
+  const relayUrl =
+    settings.riparianRelayUrl !== undefined
+      ? settings.riparianRelayUrl
+      : savedServer
+        ? null
+        : fromEnvironment(env.T3CODE_RELAY_URL);
+  return { serverUrl, relayUrl: relayUrl ?? serverUrl };
+}
+
+/**
+ * Environment changes for a backend this desktop spawns. On-Prem sets its edition, Riparian auth
+ * and server URLs (removing them when unset) and removes every Cloud-only value; Cloud changes
+ * nothing.
+ */
+export function riparianBackendEnvPatch(
+  edition: RiparianEdition,
+  config: RiparianServerUrls,
+  env: Environment,
+): Record<string, string | undefined> {
+  if (edition !== "onprem") return {};
+  const cloudOnly = Object.keys(env).filter((name) => CLOUD_ONLY_BACKEND_ENV_NAME.test(name));
+  return {
+    ...Object.fromEntries(cloudOnly.map((name) => [name, undefined])),
+    RIPARIAN_EDITION: edition,
+    RIPARIAN_AUTH_MODE: getRiparianEditionIdentity(edition).authMode,
+    T3CODE_SELF_HOSTED_RELAY: "1",
+    RIPARIAN_SERVER_URL: config.serverUrl ?? undefined,
+    RIPARIAN_AUTH_BASE_URL: config.serverUrl ?? undefined,
+    T3CODE_RELAY_URL: config.relayUrl ?? undefined,
+  };
+}
+
+/** Applies a patch where `undefined` removes the variable. */
+export function withEnvPatch(
+  env: Environment,
+  patch: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  const next: Record<string, string | undefined> = { ...env };
+  for (const [name, value] of Object.entries(patch)) {
+    if (value === undefined) delete next[name];
+    else next[name] = value;
+  }
+  return next;
+}
+
+/** Origins whose requests keep the desktop `Origin` header: On-Prem's configured server and relay. */
+export function riparianPreservedOrigins(
+  edition: RiparianEdition,
+  settings: Pick<DesktopSettings, "riparianServerUrl" | "riparianRelayUrl">,
+  env: Environment,
+): ReadonlyArray<string> {
+  if (edition !== "onprem") return [];
+  const config = resolveRiparianServerConfig(settings, env);
+  return [...new Set([config.serverUrl, config.relayUrl].filter((url) => url !== null))];
+}

@@ -34,6 +34,11 @@ import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopWslServerTree from "../wsl/DesktopWslServerTree.ts";
+import {
+  resolveRiparianServerConfig,
+  riparianBackendEnvPatch,
+  withEnvPatch,
+} from "../riparian/DesktopRiparianConfig.ts";
 
 export class DesktopBackendObservabilitySettingsReadError extends Schema.TaggedError<DesktopBackendObservabilitySettingsReadError>()(
   "DesktopBackendObservabilitySettingsReadError",
@@ -123,6 +128,8 @@ const WSL_FORWARDED_ENV_NAMES = [
   "OTEL_LOGS_EXPORTER",
   "OTEL_RESOURCE_ATTRIBUTES",
   ...RIPARIAN_BACKEND_ENV_NAMES,
+  // RA Code On-Prem's relay, which may differ from its Riparian server.
+  "T3CODE_RELAY_URL",
 ] as const;
 
 const WSL_SERVER_SYSTEM_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
@@ -252,6 +259,8 @@ interface SharedBootstrapInput {
   readonly bootstrapSecret: string;
   readonly observabilitySettings: BackendObservabilitySettings;
   readonly hostScope: string;
+  /** On-Prem edition, auth and server variables; empty for Cloud. */
+  readonly riparianEnvPatch: Readonly<Record<string, string | undefined>>;
 }
 
 // Matches the server's DESKTOP_HOST_SCOPE_ENV.
@@ -579,6 +588,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
+        ...input.riparianEnvPatch,
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
@@ -617,7 +627,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
-  const env = yield* HostProcess.Environment;
+  const env = withEnvPatch(yield* HostProcess.Environment, input.riparianEnvPatch);
 
   // wslhost loopback forwarding is unreliable on some Windows hosts; advertise the WSL IP instead.
   const wslBindHost = "0.0.0.0";
@@ -843,11 +853,18 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
+    const hostEnv = yield* HostProcess.Environment;
+    const riparianEnvPatch = riparianBackendEnvPatch(
+      environment.riparianEdition,
+      resolveRiparianServerConfig(yield* settings.get, hostEnv),
+      hostEnv,
+    );
     return {
       bootstrapToken,
       bootstrapSecret,
       observabilitySettings,
       hostScope: yield* hostScope,
+      riparianEnvPatch,
     } satisfies SharedBootstrapInput;
   });
 
