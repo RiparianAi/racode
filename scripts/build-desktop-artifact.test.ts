@@ -483,6 +483,20 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
+  it.effect("names the running RA Code apps in the Windows installer's close prompt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const installer = yield* fs.readFileString(
+        path.join(import.meta.dirname, "../apps/desktop/resources/installer.nsh"),
+      );
+      assert.include(installer, "$$_ -in 'RA Code', 'RA Code (Nightly)' }");
+      assert.include(installer, '${If} $1 == "RA Code"');
+      assert.include(installer, '${OrIf} $1 == "RA Code (Nightly)"');
+      assert.notInclude(installer, "T3 Code");
+    }),
+  );
+
   // pnpm writes "set this to true or false" placeholders into allowBuilds when a
   // tarball changes. pnpm ignores them, but the release build decode rejects them.
   it.effect("decodes the repo allowBuilds and every file: tarball it names exists", () =>
