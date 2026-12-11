@@ -505,8 +505,11 @@ NODE`;
 
 // Resolve version-managed Node for providers without making runtime readiness depend on it.
 // The install script already ran the staged t3, so running it again here only adds a second startup.
-export const buildWslRuntimeProbeScript = () =>
-  `bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${T3_HOME_LINE}`)} 2>/dev/null || ${RESOLVED_PATH_LINE}`;
+// The fallback still names the edition's home, so On-Prem never falls back to Cloud's `~/.t3`.
+export const buildWslRuntimeProbeScript = (edition: RiparianEdition = BUILD_RIPARIAN_EDITION) => {
+  const t3HomeLine = wslT3HomeLine(edition);
+  return `bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${t3HomeLine}`)} 2>/dev/null || { ${RESOLVED_PATH_LINE}; ${t3HomeLine}; }`;
+};
 
 const TOOLCHAIN_CHECK_SCRIPT = [
   "for tool in node make g++ python3; do",

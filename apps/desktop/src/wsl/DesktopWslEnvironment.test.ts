@@ -334,6 +334,27 @@ describe("WSL home per edition", () => {
   });
 });
 
+describe("WSL probe fallback", () => {
+  const shAvailable = NodeChildProcess.spawnSync("sh", ["-c", "exit 0"]).status === 0;
+
+  it.runIf(shAvailable)("keeps the edition's home when the login shell fails", () => {
+    const probe = (edition: "cloud" | "onprem") =>
+      NodeChildProcess.spawnSync("sh", ["-s"], {
+        input: [
+          "unset T3CODE_HOME",
+          "bash() { return 1; }",
+          buildWslRuntimeProbeScript(edition),
+        ].join("\n"),
+        encoding: "utf8",
+        env: { HOME: "/home/riparian", PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      }).stdout;
+    const onPrem = probe("onprem");
+    expect(parseResolvedPath(onPrem)).not.toBeNull();
+    expect(onPrem).toContain("t3Home:/home/riparian/.racode-onprem\n");
+    expect(probe("cloud")).toContain("t3Home:\n");
+  });
+});
+
 describe("makeIsAvailable", () => {
   it.effect("needs a registered WSL service, not just the System32 install stub", () =>
     Effect.gen(function* () {
