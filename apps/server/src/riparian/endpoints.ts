@@ -33,13 +33,21 @@ const buildDefaults: Required<RiparianEndpointOptions> = {
 export const isOnPremServer = (env: Environment) =>
   isRiparianOnPremEdition(env, buildDefaults.buildEdition);
 
+const decodedPathname = (url: URL) => {
+  try {
+    return decodeURIComponent(url.pathname);
+  } catch {
+    return url.pathname;
+  }
+};
+
 const isUpstreamUrl = (url: URL) => {
-  const hostname = url.hostname.toLowerCase();
+  const hostname = url.hostname.toLowerCase().replace(/\.+$/u, "");
   return (
     hostname === "t3.codes" ||
     hostname.endsWith(".t3.codes") ||
     (hostname === "raw.githubusercontent.com" &&
-      url.pathname.toLowerCase().startsWith("/pingdotgg/"))
+      decodedPathname(url).toLowerCase().startsWith("/pingdotgg/"))
   );
 };
 

@@ -60,6 +60,9 @@ describe("resolveModelManifestUrl", () => {
       UPSTREAM_MANIFEST,
       "https://t3.codes/models.json",
       "https://cdn.t3.codes/models.json",
+      "https://t3.codes./models.json",
+      "https://raw.githubusercontent.com./pingdotgg/t3code/main/models.json",
+      "https://raw.githubusercontent.com/%70ingdotgg/t3code/main/models.json",
       "https://user:pass@riparian.example.com/models.json",
       "ftp://riparian.example.com/models.json",
       "https://riparian.example.com/models.json?x=1",
@@ -190,6 +193,7 @@ describe("resolveTelemetryIngestHost", () => {
       "  ",
       "not a url",
       "https://ingest.t3.codes",
+      "https://ingest.t3.codes.",
       "https://t3.codes",
       "https://key:secret@telemetry.example.com",
     ]) {
