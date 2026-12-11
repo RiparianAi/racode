@@ -1,21 +1,35 @@
-# RIPARIAN.md — RiparianDev/racode (RA Code) Fork Guide
+# RIPARIAN.md — RiparianAi/racode (RA Code) Fork Guide
 
-This repository (`RiparianDev/racode`) is **RA Code (RiparianAi Code)** — RiparianAi's maintained fork of `pingdotgg/t3code`, tailored to work seamlessly with **PCB** and the RiparianAi platform (Cloud, On-Prem, and Air-Gapped). Read this alongside [AGENTS.md](AGENTS.md) before making changes.
+This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — RiparianAi's maintained fork of `pingdotgg/t3code`, tailored to work seamlessly with **PCB** and the RiparianAi platform (Cloud, On-Prem, and Air-Gapped). Read this alongside [AGENTS.md](AGENTS.md) before making changes.
 
 ## Hard Rules for This Fork
 
 1. **NEVER push or open PRs against `upstream` (`pingdotgg/t3code`).**
-   - Always push to `origin` (`RiparianDev/racode`) and pass `--repo RiparianDev/racode` when using `gh`.
+   - Always push to `origin` (`RiparianAi/racode`) and pass `--repo RiparianAi/racode` when using `gh`.
    - `gh repo clone` may default `gh` commands to `pingdotgg/t3code` — double-check the target repository every time.
 2. **Keep upstream diffs minimal for weekly syncs.**
    - `.github/workflows/sync-upstream.yml` syncs `pingdotgg/t3code` into this fork via PR.
    - Isolate Riparian logic in dedicated directories (`apps/web/src/riparian/`, `apps/mobile/src/riparian/`, `docker/`) and keep edits to upstream files to tiny adapter seams.
 3. **Never edit `infra/relay/`.**
    - Upstream's Cloudflare/PlanetScale relay is only used if deploying the upstream cloud relay.
-   - Riparian's self-hosted / air-gapped relay is implemented in Go + Postgres inside the companion `RiparianDev/RiparianAi-V2` repository (`internal/relay/`, `cmd/riparian/relay.go`).
+   - Riparian's self-hosted / air-gapped relay is implemented in Go + Postgres inside the companion `RiparianAi/riparian` repository (`internal/relay/`, `cmd/riparian/relay.go`).
 4. **Support both Cloud and On-Prem / Air-Gapped modes.**
    - **Cloud mode (`authMode: "clerk"`)**: upstream Clerk + relay flow must continue working unchanged.
    - **On-Prem mode (`authMode: "riparian"`)**: runtime `window.__RIPARIAN_CONFIG__` (injected by `docker/t3code-web-entrypoint.sh` into `/config.js`) switches web/mobile/server to Riparian local auth (`GET /api/v1/auth/relay-token`), private-network Go On-Prem Relay URLs, and customer-hosted `/releases/t3code/install.{sh,ps1}` + `/releases/` download links with zero Clerk/Cloudflare/PlanetScale calls.
+   - **On-Prem `t3 connect` (`RIPARIAN_AUTH_MODE=riparian`)**: the CLI signs in with Riparian's device flow (`POST /api/v1/auth/device/{start,token}`, approved at `<server>/auth/device`), keeps a relay-only `rip_drt_` refresh token bound to that server and relay, and pairs with the Go relay over a LAN/VPN endpoint instead of a Cloudflare tunnel. Riparian logic lives in `apps/server/src/cloud/riparianCliAuth.ts`, with small seams in `publicConfig.ts`, `CliTokenManager.ts`, `CloudLink.ts`, `cli/connect.ts` and `cli/up.ts`:
+
+     ```sh
+     RIPARIAN_AUTH_MODE=riparian \
+     RIPARIAN_AUTH_BASE_URL=https://riparian.example.com \
+     T3CODE_RELAY_URL=https://riparian.example.com:8091 \
+     T3CODE_SELF_HOSTED_RELAY=1 \
+     T3CODE_CONNECT_ENDPOINT_URL=http://<this-machine-ip>:3773 \
+     t3 up --connect --lan
+     ```
+
+     These settings are saved to `service.env`, so later `t3 connect status`, `unlink` and `logout` in a fresh shell, and the background service, use the same server. `RIPARIAN_AUTH_BASE_URL` and `T3CODE_RELAY_URL` must be HTTPS, or HTTP on a private or loopback address.
+
+   - **On-Prem edition builds**: run `.github/workflows/riparian-t3code-release.yml` with `edition: onprem`, or build locally with `RIPARIAN_AUTH_MODE=riparian T3CODE_SELF_HOSTED_RELAY=1 vp run --filter t3 build`. `scripts/lib/public-config.ts` strips Clerk keys and the Stage relay URL from On-Prem builds, so they can't fall back to them.
 5. **Trademarks & Branding.**
    - Follow [TRADEMARK.md](TRADEMARK.md): upstream's MIT license covers source code only, not T3 Code trademarks or branding. Do not ship T3 Code marks in customer-facing RiparianAi releases.
    - Customer-facing branding ("RA Code" / "RiparianAi Code" / "RA Connect") is isolated via `packages/shared/src/riparianBrand.ts`, `apps/web/src/riparian/gtCompat.tsx`, the desktop/mobile `i18n/messages.ts` seams, and the RA Code icons in `assets/prod/` + `apps/web/public/` so weekly upstream merges stay low-conflict.
@@ -23,6 +37,6 @@ This repository (`RiparianDev/racode`) is **RA Code (RiparianAi Code)** — Ripa
 
 ## Companion Repository & Container Build
 
-- **Companion repo**: `RiparianDev/RiparianAi-V2` (hosts Riparian local auth, `/api/v1/auth/relay-token`, Go On-Prem Relay, `/releases/t3code/install.{sh,ps1}`, and `deploy/compose.onprem.yaml` / `deploy/compose.airgap.yaml`).
+- **Companion repo**: `RiparianAi/riparian` (hosts Riparian local auth, `/api/v1/auth/relay-token`, Go On-Prem Relay, `/releases/t3code/install.{sh,ps1}`, and `deploy/compose.onprem.yaml` / `deploy/compose.airgap.yaml`).
 - **Web container**: `docker build -f docker/t3code-web.Dockerfile -t riparian/t3code-web:dev .` serves the static web bundle via Caddy on port `80` and generates `/config.js` at startup from `RIPARIAN_AUTH_MODE`, `RIPARIAN_AUTH_BASE_URL`, and `RIPARIAN_RELAY_URL`.
-- **CI runner note**: Upstream workflows in `.github/workflows/ci.yml` target `blacksmith-*` self-hosted runners that are not provisioned on `RiparianDev/racode`, so those jobs will remain queued on fork PRs until replaced or supplemented by a fork workflow on `ubuntu-latest`. Verify typecheck and tests locally (or via the `builder` stage of `docker/t3code-web.Dockerfile`) before merging.
+- **CI runner note**: Upstream workflows in `.github/workflows/ci.yml` target `blacksmith-*` self-hosted runners that are not provisioned on `RiparianAi/racode`, so those jobs will remain queued on fork PRs until replaced or supplemented by a fork workflow on `ubuntu-latest`. Verify typecheck and tests locally (or via the `builder` stage of `docker/t3code-web.Dockerfile`) before merging.
