@@ -1493,11 +1493,13 @@ interface PathSetupInput {
   readonly configHome?: string | undefined;
   /** `ZDOTDIR`, where zsh reads `.zshrc` when set. */
   readonly zdotdir?: string | undefined;
+  /** Put `directory` first on PATH, for a `t3` that must run ahead of one already on PATH. */
+  readonly prepend?: boolean | undefined;
 }
 
 /**
  * The startup file (`~/...`, or absolute under `configHome`) and line that put `directory` last on
- * PATH for new zsh, bash, or fish terminals, so it never shadows another `t3`. Undefined on Windows (writing PATH there would flatten the registry's
+ * PATH (first with `prepend`) for new zsh, bash, or fish terminals, so it never shadows another `t3`. Undefined on Windows (writing PATH there would flatten the registry's
  * `%VAR%` entries), for other shells, macOS bash, or unsafe paths.
  */
 export function pathSetup(
@@ -1520,7 +1522,9 @@ export function pathSetup(
     // --path changes $PATH itself; fish_user_paths would go ahead of the system folders.
     return {
       file: `${configHome}/fish/config.fish`,
-      line: `fish_add_path --append --path ${directory}`,
+      line: input.prepend
+        ? `fish_add_path --prepend --move --path ${directory}`
+        : `fish_add_path --append --path ${directory}`,
     };
   }
   // macOS bash reads only the first of .bash_profile, .bash_login, and .profile; no file is safe.
@@ -1531,7 +1535,11 @@ export function pathSetup(
       : shell === "bash" && input.platform !== "darwin"
         ? "~/.bashrc"
         : undefined;
-  return file === undefined ? undefined : { file, line: `export PATH="$PATH:${directory}"` };
+  if (file === undefined) return undefined;
+  return {
+    file,
+    line: input.prepend ? `export PATH="${directory}:$PATH"` : `export PATH="$PATH:${directory}"`,
+  };
 }
 
 /** A command to paste that does what {@link pathSetup} describes. */

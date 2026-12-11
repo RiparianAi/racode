@@ -1,7 +1,25 @@
 import type { DesktopBridge, DesktopCliCommandState } from "@t3tools/contracts";
+import {
+  APP_BRAND_NAME,
+  RIPARIAN_RELEASES_URL,
+  RIPARIAN_SUPPORT_URL,
+} from "@t3tools/shared/riparianBrand";
 import { describe, expect, it } from "vite-plus/test";
 
-import { type BootErrorEnvironment, buildErrorReport, resolveTriageCommand } from "./bootError";
+import {
+  BOOT_BRAND,
+  type BootErrorEnvironment,
+  buildErrorReport,
+  resolveTriageCommand,
+} from "./bootError";
+
+it("keeps the boot page brand in sync with riparianBrand", () => {
+  expect(BOOT_BRAND).toEqual({
+    appName: APP_BRAND_NAME,
+    releasesUrl: RIPARIAN_RELEASES_URL,
+    supportUrl: RIPARIAN_SUPPORT_URL,
+  });
+});
 
 const desktopWith = (getState: () => Promise<DesktopCliCommandState>) =>
   ({ cliCommand: { getState } }) as unknown as DesktopBridge;

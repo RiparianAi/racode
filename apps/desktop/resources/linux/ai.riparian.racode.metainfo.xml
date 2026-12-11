@@ -3,7 +3,7 @@
   <id>ai.riparian.racode</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>RiparianAi Code</name>
+  <name>RA Code</name>
   <summary>RA Code — Desktop GUI for coding agents by RiparianAi</summary>
   <developer id="ai.riparian">
     <name>RiparianAi</name>
@@ -18,15 +18,14 @@
       Connect from desktop, web, or mobile to continue working remotely.
     </p>
   </description>
-  <launchable type="desktop-id">t3code.desktop</launchable>
-  <icon type="stock">t3code</icon>
+  <launchable type="desktop-id">racode.desktop</launchable>
+  <icon type="stock">racode</icon>
   <provides>
-    <binary>t3code</binary>
+    <binary>racode</binary>
   </provides>
   <categories>
     <category>Development</category>
   </categories>
   <url type="homepage">https://riparianai.dev</url>
-  <url type="bugtracker">https://github.com/RiparianDev/racode/issues</url>
-  <url type="vcs-browser">https://github.com/RiparianDev/racode</url>
+  <url type="vcs-browser">https://github.com/RiparianAi/racode</url>
 </component>

@@ -90,6 +90,34 @@ describe("riparianConfig", () => {
     expect(hasCloudPublicConfig()).toBe(false);
   });
 
+  it("falls back to Riparian install scripts and RA Code releases without a configured host", () => {
+    expect(resolveRiparianInstallCommands("t3 connect")).toEqual({
+      unixInstall: "curl -fsSL https://app.riparianai.dev/releases/t3code/install.sh | sh",
+      windowsInstall: "irm https://app.riparianai.dev/releases/t3code/install.ps1 | iex",
+      command: "t3 connect",
+    });
+    expect(resolveRiparianDesktopDownloadUrl()).toBe(
+      "https://github.com/RiparianAi/racode/releases",
+    );
+  });
+
+  it("prefers a customer-hosted install base and download URL over the Riparian defaults", () => {
+    vi.stubGlobal("window", {
+      location: new URL("https://riparian.customer.internal/"),
+      __RIPARIAN_CONFIG__: {
+        installBaseUrl: "https://riparian.customer.internal/",
+        desktopDownloadUrl: "https://downloads.customer.internal/racode",
+      },
+    });
+
+    expect(resolveRiparianInstallCommands("t3 serve")).toEqual({
+      unixInstall: "curl -fsSL https://riparian.customer.internal/releases/t3code/install.sh | sh",
+      windowsInstall: "irm https://riparian.customer.internal/releases/t3code/install.ps1 | iex",
+      command: "t3 serve",
+    });
+    expect(resolveRiparianDesktopDownloadUrl()).toBe("https://downloads.customer.internal/racode");
+  });
+
   it("uses Riparian install URLs and custom relay URL in clerk cloud mode when configured", () => {
     vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.riparianai.dev");
     vi.stubEnv("VITE_RIPARIAN_INSTALL_BASE_URL", "https://app.riparianai.dev/");
