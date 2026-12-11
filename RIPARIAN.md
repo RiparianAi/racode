@@ -27,3 +27,78 @@ This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — Ripar
 - **Companion repo**: `RiparianAi/riparian` (hosts Riparian local auth, `/api/v1/auth/relay-token`, Go On-Prem Relay, `/releases/t3code/install.{sh,ps1}`, and `deploy/onprem/compose.yaml` / `deploy/airgap/compose.yaml`).
 - **Web container**: `docker build -f docker/t3code-web.Dockerfile -t riparian/t3code-web:dev .` serves the static web bundle via Caddy on port `80` and generates `/config.js` at startup from `RIPARIAN_AUTH_MODE`, `RIPARIAN_AUTH_BASE_URL`, and `RIPARIAN_RELAY_URL`.
 - **CI runner note**: Upstream workflows in `.github/workflows/ci.yml` target `blacksmith-*` self-hosted runners that are not provisioned on `RiparianAi/racode`, so those jobs will remain queued on fork PRs until replaced or supplemented by a fork workflow on `ubuntu-latest`. Verify typecheck and tests locally (or via the `builder` stage of `docker/t3code-web.Dockerfile`) before merging.
+
+## Stage Cloud Sign-In & Relay Verification
+
+Use this to check that the RA Code cloud edition signs in on Stage, pairs a machine with `t3 connect`, and loses its session within 30 seconds when the link is revoked. Stage secrets live in the 1Password Environment **Riparian - Stage**. Never paste them into logs, PRs or Linear.
+
+### Stage endpoints and public config
+
+| Setting                   | Stage value                                                                 |
+| ------------------------- | --------------------------------------------------------------------------- |
+| Clerk instance            | `honest-satyr-8735.clerk.accounts.dev` (`vars.STAGE_CLERK_PUBLISHABLE_KEY`) |
+| Clerk JWT template        | `t3-relay`, claims `{"aud":"t3-code-relay"}`                                |
+| Clerk CLI OAuth client    | `Nit5dsbezByDesI0` (`vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID`)                 |
+| Cloud relay               | `https://relay.riparianai.dev` (`vars.STAGE_RELAY_URL`)                     |
+| Hosted web app            | `https://code.riparianai.dev` (`vars.STAGE_HOSTED_APP_URL`)                 |
+| Install and download base | `https://app.riparianai.dev` (`vars.STAGE_INSTALL_BASE_URL`)                |
+
+### 1. Stage Clerk settings
+
+Check these in the Clerk Dashboard for the Stage instance, or with the Backend API using the Stage secret key:
+
+- Native API is on, and the native SSO redirect allowlist has `racode://app/` and `racode-dev://app/`.
+- `allowed_origins` (`PATCH https://api.clerk.com/v1/instance`) includes `racode://app`, `racode-dev://app`, `https://code.riparianai.dev`, `https://app.riparianai.dev` and `riparian://renderer`. Send the full list, because the PATCH replaces it.
+- The `t3-relay` JWT template exists.
+- OAuth application `Nit5dsbezByDesI0` is public, allows `http://127.0.0.1:34338/callback`, has scopes `openid profile email offline_access`, and has **Device authorization grant** on.
+
+### 2. Hosted web app (`code.riparianai.dev`)
+
+The web bundle bakes its public config in at build time. Build it with `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_JWT_TEMPLATE=t3-relay`, `VITE_CLERK_CLI_OAUTH_CLIENT_ID=Nit5dsbezByDesI0`, `VITE_T3CODE_RELAY_URL=https://relay.riparianai.dev`, `VITE_HOSTED_APP_URL=https://code.riparianai.dev`, `VITE_RIPARIAN_INSTALL_BASE_URL=https://app.riparianai.dev` and `VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL=https://app.riparianai.dev/`.
+
+Check: `https://code.riparianai.dev/connect#state=probe&challenge=probe&port=34338` stays on `/connect`. If it redirects to `/`, the bundle was built without the CLI OAuth client ID.
+
+### 3. Stage cloud relay (`relay.riparianai.dev`)
+
+The relay is the Alchemy app in `infra/relay/`, deployed from a workstation, not from CI. Before deploying:
+
+1. Load the **Riparian - Stage** Environment. It holds the Cloudflare, PlanetScale, Axiom and Clerk credentials and the Stage overrides (`RELAY_OWNER_STAGE`, `PLANETSCALE_DATABASE_NAME`, `PLANETSCALE_CLUSTER_SIZE`, `PLANETSCALE_REPLICAS`, `HYPERDRIVE_CONNECTION_LIMIT`, `ACCOUNT_EMAIL_ENABLED`, `APNS_ENABLED`, `RELAY_OBSERVABILITY_MINIMAL`, `RELAY_DOMAIN`, `RELAY_API_ZONE_NAME`, `RELAY_TUNNEL_ZONE_NAME`). A missing override falls back to upstream's production defaults, which can resize or re-create the database.
+2. In the Cloudflare dashboard, confirm the Worker on `relay.riparianai.dev`, and note its current version ID as the rollback target.
+3. From `infra/relay/`, run `vp exec alchemy plan --stage <stage>` and confirm that only the Worker script changes.
+4. Deploy with `vp run --filter t3code-relay deploy -- --stage <stage> --yes --no-input`.
+5. Roll back by promoting the noted version under Workers → Versions, or by redeploying the previous commit.
+
+Then check:
+
+```sh
+curl -fsS https://relay.riparianai.dev/health
+curl -fsS https://relay.riparianai.dev/openapi.json | grep -c '/v1/environments/{environmentId}/link'
+curl -sS -i -H "Authorization: Bearer invalid" https://relay.riparianai.dev/v1/environments/env_probe/link
+```
+
+The last command must return `401` with `cache-control: no-store` and `"reason":"not_authorized"`. A `404` means the relay predates the link-status probe, and hosts then skip revocation checks for 15 minutes.
+
+### 4. Fresh cloud-edition install
+
+1. Leave `~/.t3` and the upstream T3 Code app alone. Move any existing `~/.racode` and `~/Library/Application Support/racode-v2` aside, and restore them afterwards.
+2. Build the desktop app and CLI from the branch with the Stage public config: `T3CODE_CLERK_PUBLISHABLE_KEY`, `T3CODE_CLERK_JWT_TEMPLATE=t3-relay`, `T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=Nit5dsbezByDesI0`, `T3CODE_RELAY_URL=https://relay.riparianai.dev`, `T3CODE_HOSTED_APP_URL=https://code.riparianai.dev`, plus the `VITE_RIPARIAN_*` URLs from step 2. Record the commit SHA and version.
+3. Launch RA Code, click **Sign in to RA Connect**, and sign in with a Stage Clerk test account. The browser hands back through `racode://app/...`. Check that the avatar shows, the console has no CSP errors, and **Manage account → RA Connect** lists environments from the Stage relay.
+
+### 5. Pair a machine with `t3 connect`
+
+1. Use a throwaway home: `STAGE_HOST_DIR="$(mktemp -d /tmp/racode-stage-host.XXXXXX)"`, and pass `--base-dir "$STAGE_HOST_DIR"` to every command. Unset any `T3CODE_*` overrides, so that you test the values baked into the build.
+2. If `~/Library/LaunchAgents/com.t3tools.t3code.service.plist` exists, upstream T3 Code owns that service label. Run `<cli> connect link --base-dir "$STAGE_HOST_DIR"` and then `<cli> serve --base-dir "$STAGE_HOST_DIR" --no-browser`, instead of the bare `<cli> connect`, which installs a service.
+3. Check that the printed sign-in URL starts with `https://code.riparianai.dev/connect#`, not `https://app.t3.codes`. Approve it in a browser that is signed in to Stage.
+4. `<cli> connect status --base-dir "$STAGE_HOST_DIR" --json` reports `linked: true` and the Stage relay URL. RA Code then lists the machine and can open it through the relay.
+5. For SSH or headless hosts, `<cli> connect login --headless` signs in with the Clerk device authorization grant.
+
+### 6. Revocation within 30 seconds
+
+1. Keep RA Code connected to the paired machine.
+2. From a different client (for example `https://code.riparianai.dev` → **Manage account** → **RA Connect**), deregister the machine. Note the time as T0.
+3. Watch `<cli> connect status --base-dir "$STAGE_HOST_DIR" --json` until it reports `revoked: true` (T1). Watch RA Code until the session drops (T2).
+4. Both T1 − T0 and T2 − T0 must be at most 30 seconds. Hosts poll the link status every 15 seconds while a cloud-connect session is active, and the relay checks the credential uncached. A probe with the old credential must return `401`.
+
+### Cleanup
+
+Stop the `serve` process. Run `<cli> connect logout --base-dir "$STAGE_HOST_DIR"`, plus `<cli> service uninstall --base-dir "$STAGE_HOST_DIR"` if a service was installed. Then remove `$STAGE_HOST_DIR`, quit RA Code, and restore the moved `~/.racode` and `racode-v2` folders.
