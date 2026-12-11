@@ -27,6 +27,19 @@ describe("RiparianServerSettingsRow", () => {
     });
   });
 
+  it("re-enables the form when saving the same server", async () => {
+    using bridge = installOnPremDesktopBridge({
+      serverUrl: "https://riparian.corp.internal",
+      relayUrl: "https://riparian.corp.internal",
+    });
+    await using screen = await render(<RiparianServerSettingsRow />);
+    await screen.getByRole("button", { name: "Change" }).click();
+    await screen.getByRole("button", { name: "Save and connect" }).click();
+    expect(bridge.setRiparianServerConfig).toHaveBeenCalledOnce();
+    await expect.element(screen.getByRole("button", { name: "Save and connect" })).toBeEnabled();
+    await expect.element(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
+
   it("changes the server through the form", async () => {
     using bridge = installOnPremDesktopBridge(null);
     await using screen = await render(<RiparianServerSettingsRow />);

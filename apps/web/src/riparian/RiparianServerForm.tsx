@@ -68,13 +68,14 @@ export function RiparianServerForm({
     setSaving(true);
     setError(null);
     try {
+      // A change relaunches the app; saving the same values leaves the form open and usable.
       await save({ serverUrl: normalizedServer, relayUrl: normalizedRelay });
     } catch (cause) {
       setError(
         cause instanceof Error && cause.message ? cause.message : gt`Could not save the server.`,
       );
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   return (
