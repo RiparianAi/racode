@@ -136,6 +136,7 @@ it.effect.each([
           return {
             output,
             setPaused: () => Effect.void,
+            setFrameCap: () => Effect.void,
             input: (message) =>
               Effect.sync(() => {
                 if (inputs.push(message) > mutations.length) delivered.resolve();
@@ -183,7 +184,10 @@ it.effect.each([
     // Input is forked, so a viewer allowed to operate also waits for the last of it.
     if (canOperate) yield* Effect.promise(() => delivered.promise);
     expect(frames).toEqual([frame, frame]);
-    expect(viewports).toEqual([{ type: "viewport", width: 1280, height: 800 }]);
+    expect(viewports).toEqual([
+      { type: "frameCapSupported" },
+      { type: "viewport", width: 1280, height: 800 },
+    ]);
     expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
     expect(attachments).toEqual([
       {
@@ -230,7 +234,12 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
       openDownload: () => Effect.succeedNone,
       answerFileChooser: () => Effect.succeed(false),
       attachViewer: () =>
-        Effect.succeed({ output, setPaused: () => Effect.void, input: () => Effect.void }),
+        Effect.succeed({
+          output,
+          setPaused: () => Effect.void,
+          setFrameCap: () => Effect.void,
+          input: () => Effect.void,
+        }),
     });
     const services = yield* Layer.build(
       HttpRouter.serve(
@@ -263,6 +272,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     socket.binaryType = "arraybuffer";
     socket.addEventListener("message", (event) => {
       if (typeof event.data !== "string" && (event.data as ArrayBuffer).byteLength === 0) return;
+      if (event.data === '{"type":"frameCapSupported"}') return;
       received.push(
         typeof event.data === "string"
           ? JSON.parse(event.data).type
@@ -588,7 +598,12 @@ it.effect.each(["relay-revoke", "cli-out-of-band-disconnect"] as const)(
         openDownload: () => Effect.succeedNone,
         answerFileChooser: () => Effect.succeed(false),
         attachViewer: () =>
-          Effect.succeed({ output, setPaused: () => Effect.void, input: () => Effect.void }),
+          Effect.succeed({
+            output,
+            setPaused: () => Effect.void,
+            setFrameCap: () => Effect.void,
+            input: () => Effect.void,
+          }),
       });
 
       const baseStorage = Layer.mergeAll(
@@ -733,12 +748,13 @@ it.effect.each(["relay-revoke", "cli-out-of-band-disconnect"] as const)(
     }),
 );
 
-it.effect("pauses and resumes frame streaming over the wire for read-only viewers", () =>
+it.effect("pauses, resumes and resizes frame streaming over the wire for read-only viewers", () =>
   Effect.gen(function* () {
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
     const pausedCalls: boolean[] = [];
     const pauseEvents = yield* Queue.unbounded<boolean>();
+    const frameCaps = yield* Queue.unbounded<readonly [number, number]>();
     const ackedFrames = yield* Queue.unbounded<number>();
     const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => ({
       _tag: "frame",
@@ -759,6 +775,7 @@ it.effect("pauses and resumes frame streaming over the wire for read-only viewer
               Effect.sync(() => {
                 pausedCalls.push(paused);
               }).pipe(Effect.andThen(Queue.offer(pauseEvents, paused)), Effect.asVoid),
+            setFrameCap: (maxWidth, maxHeight) => Queue.offer(frameCaps, [maxWidth, maxHeight]),
             input: () => Effect.die("read-only viewer must not forward page input"),
           };
         }),
@@ -792,9 +809,12 @@ it.effect("pauses and resumes frame streaming over the wire for read-only viewer
     socket.binaryType = "arraybuffer";
     const opened = Promise.withResolvers<void>();
     socket.addEventListener("open", () => opened.resolve(), { once: true });
+    const frameCapSupported = Promise.withResolvers<void>();
     socket.addEventListener("message", (event) => {
       if (typeof event.data === "string") {
-        receivedControl.push(JSON.parse(event.data).type);
+        const { type } = JSON.parse(event.data);
+        if (type === "frameCapSupported") return frameCapSupported.resolve();
+        receivedControl.push(type);
         nextMessage.resolve();
         return;
       }
@@ -844,5 +864,12 @@ it.effect("pauses and resumes frame streaming over the wire for read-only viewer
     expect(yield* Queue.take(ackedFrames)).toBe(3);
     expect(receivedFrames).toEqual([2]);
     expect(pausedCalls).toEqual([false, true]);
+
+    // The server says it changes the cap in place, then applies a new one, clamped,
+    // to the attached viewer without attaching another.
+    yield* Effect.promise(() => frameCapSupported.promise);
+    socket.send(JSON.stringify({ type: "frameCap", maxWidth: 1600, maxHeight: 9000 }));
+    expect(yield* Queue.take(frameCaps)).toEqual([1600, 4320]);
+    expect(attachments).toHaveLength(1);
   }),
 );
