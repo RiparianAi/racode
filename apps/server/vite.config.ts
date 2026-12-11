@@ -172,6 +172,15 @@ export default mergeConfig(
         __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: JSON.stringify(
           repoEnv.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() ?? "",
         ),
+        __T3CODE_BUILD_RIPARIAN_AUTH_MODE__: JSON.stringify(
+          repoEnv.RIPARIAN_AUTH_MODE?.trim() ?? "",
+        ),
+        __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__: JSON.stringify(
+          repoEnv.RIPARIAN_AUTH_BASE_URL?.trim() ?? "",
+        ),
+        __T3CODE_BUILD_SELF_HOSTED_RELAY__: JSON.stringify(
+          repoEnv.T3CODE_SELF_HOSTED_RELAY?.trim() ?? "",
+        ),
       },
     },
     test: {

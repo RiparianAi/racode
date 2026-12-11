@@ -48,6 +48,7 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import { relayUrlConfig } from "../cloud/publicConfig.ts";
+import { applyServiceEnvOnPremDefaults } from "../cloud/riparianCliAuth.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -579,6 +580,8 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
+  // A fresh shell reaches the same On-Prem server the background service uses.
+  yield* Effect.sync(() => applyServiceEnvOnPremDefaults(config.baseDir));
   const minimumLogLevel = options?.quietLogs ? "Error" : config.logLevel;
   const layerRuntime = Layer.mergeAll(
     ServerSecretStore.layer,

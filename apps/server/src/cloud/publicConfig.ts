@@ -12,6 +12,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
+import {
+  isOnPremConnect,
+  isRiparianAuthMode,
+  resolveRiparianCliAuthConfig,
+  type RiparianCliAuthConfig,
+} from "./riparianCliAuth.ts";
+
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
@@ -108,7 +115,25 @@ function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
   );
 }
 
-export const relayUrlConfig = makeRelayUrlConfig();
+/** The On-Prem settings, read through Config so tests and service.env layering reach them. */
+export const onPremEnvConfig = Config.all({
+  RIPARIAN_AUTH_MODE: Config.String("RIPARIAN_AUTH_MODE").pipe(Config.option),
+  RIPARIAN_AUTH_BASE_URL: Config.String("RIPARIAN_AUTH_BASE_URL").pipe(Config.option),
+  T3CODE_SELF_HOSTED_RELAY: Config.String("T3CODE_SELF_HOSTED_RELAY").pipe(Config.option),
+}).pipe(
+  Config.map((values) =>
+    Object.fromEntries(
+      Object.entries(values).flatMap(([key, value]) =>
+        value._tag === "Some" && value.value.trim() !== "" ? [[key, value.value.trim()]] : [],
+      ),
+    ),
+  ),
+);
+
+// An On-Prem install never falls back to the build's Cloud relay.
+export const relayUrlConfig = onPremEnvConfig.pipe(
+  Config.flatMap((env) => makeRelayUrlConfig(isOnPremConnect(env) ? "" : buildTimeRelayUrl)),
+);
 
 export const hostedAppUrlConfig = makePublicValueConfig(
   "T3CODE_HOSTED_APP_URL",
@@ -218,6 +243,32 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
+export type CliOAuthConfig =
+  | ({ readonly provider: "clerk" } & CloudCliOAuthConfig)
+  | RiparianCliAuthConfig;
+
+/**
+ * The CLI's sign-in endpoints: Riparian's device sign-in in On-Prem mode,
+ * which fails closed without a valid RIPARIAN_AUTH_BASE_URL, or Clerk.
+ */
+export function makeCliOAuthConfig(clerk = cloudCliOAuthConfig) {
+  return onPremEnvConfig.pipe(
+    Config.flatMap((env): Config.Config<CliOAuthConfig> => {
+      if (!isRiparianAuthMode(env)) {
+        return clerk.pipe(Config.map((config) => ({ provider: "clerk" as const, ...config })));
+      }
+      const resolved = resolveRiparianCliAuthConfig(env);
+      return resolved.ok
+        ? Config.succeed(resolved.config)
+        : Config.fail(
+            new Schema.SchemaError(new SchemaIssue.InvalidValue({ message: resolved.message })),
+          );
+    }),
+  );
+}
+
+export const cliOAuthConfig = makeCliOAuthConfig();
+
 export function isSelfHostedRelayEnabled(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
@@ -259,7 +310,13 @@ export const connectEndpointUrlRawConfig = Config.NonEmptyString(
 export function computeHasCloudPublicConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
-  const relayUrl = normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "") ?? buildTimeRelayUrl;
+  // On-Prem sign-in needs no Clerk keys; a missing relay URL fails when it's read.
+  if (isRiparianAuthMode(env)) {
+    return true;
+  }
+  const relayUrl =
+    normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "") ??
+    (isOnPremConnect(env) ? "" : buildTimeRelayUrl);
   if (!relayUrl) {
     return false;
   }
