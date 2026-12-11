@@ -58,6 +58,7 @@ import {
   type Project,
   resolveEnvironmentMachineKind,
   type ScopedProjectRef,
+  type SourceControlRepositoryInfo,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
@@ -133,6 +134,11 @@ import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import {
+  filterListedRepositories,
+  repositoryPickerItem,
+  submitsRepositoryLookup,
+} from "../riparian/riparianRepoPicker";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
@@ -873,6 +879,20 @@ function OpenCommandPaletteDialog(props: {
           environmentId: browseEnvironmentId,
           input: {},
         }),
+  );
+  const listedRepositoryProvider =
+    addProjectCloneFlow?.step === "repository"
+      ? addProjectRemoteSourceProvider(addProjectCloneFlow.source)
+      : null;
+  const listedRepositories = useEnvironmentQuery(
+    addProjectCloneFlow !== null &&
+      listedRepositoryProvider &&
+      sourceControlClients.find(listedRepositoryProvider)?.supportsRepositoryListing === true
+      ? sourceControlEnvironment.repositories({
+          environmentId: addProjectCloneFlow.environmentId,
+          input: { provider: listedRepositoryProvider },
+        })
+      : null,
   );
   const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(
     browseEnvironment?.serverConfig?.environment.platform.os,
@@ -2560,6 +2580,40 @@ function OpenCommandPaletteDialog(props: {
     );
   }
 
+  function confirmRemoteRepository(
+    flow: Extract<AddProjectCloneFlow, { step: "repository" }>,
+    repositoryInput: string,
+    repository: SourceControlRepositoryInfo,
+  ): void {
+    const remoteUrl = getDefaultCloneUrl(repository);
+    const destinationPath = getDefaultCloneDestination(
+      flow.environmentId,
+      remoteUrl,
+      repository.nameWithOwner,
+    );
+    setAddProjectCloneFlow({
+      step: "confirm",
+      environmentId: flow.environmentId,
+      source: flow.source,
+      repositoryInput,
+      repository,
+      remoteUrl,
+    });
+    setHighlightedItemValue(null);
+    setQuery(destinationPath);
+    setBrowseGeneration((generation) => generation + 1);
+  }
+
+  function selectListedRepository(
+    flow: Extract<AddProjectCloneFlow, { step: "repository" }>,
+    repository: SourceControlRepositoryInfo,
+  ): void {
+    // A lookup still running for typed text must not replace the chosen repository.
+    cloneLookupGeneration.current += 1;
+    setIsRemoteProjectLookingUp(false);
+    confirmRemoteRepository(flow, repository.nameWithOwner, repository);
+  }
+
   async function submitAddProjectCloneFlow(destinationPathInput?: string): Promise<void> {
     if (!addProjectCloneFlow) {
       return;
@@ -2643,24 +2697,7 @@ function OpenCommandPaletteDialog(props: {
         }
         return;
       }
-      const repository = lookupResult.value;
-      const remoteUrl = getDefaultCloneUrl(repository);
-      const destinationPath = getDefaultCloneDestination(
-        addProjectCloneFlow.environmentId,
-        remoteUrl,
-        repository.nameWithOwner,
-      );
-      setAddProjectCloneFlow({
-        step: "confirm",
-        environmentId: addProjectCloneFlow.environmentId,
-        source: addProjectCloneFlow.source,
-        repositoryInput: rawRepository,
-        repository,
-        remoteUrl,
-      });
-      setHighlightedItemValue(null);
-      setQuery(destinationPath);
-      setBrowseGeneration((generation) => generation + 1);
+      confirmRemoteRepository(addProjectCloneFlow, rawRepository, lookupResult.value);
       return;
     }
 
@@ -2971,7 +3008,33 @@ function OpenCommandPaletteDialog(props: {
       ...(newProjectExistingGroup ? [newProjectExistingGroup] : []),
     ];
   } else if (addProjectCloneFlow?.step === "repository") {
-    displayedGroups = [];
+    const flow = addProjectCloneFlow;
+    const listed =
+      listedRepositoryProvider && listedRepositories.data?.provider === listedRepositoryProvider
+        ? filterListedRepositories(listedRepositories.data.repositories, query)
+        : [];
+    displayedGroups =
+      listedRepositoryProvider && listed.length > 0
+        ? [
+            {
+              value: "repository-picker",
+              label: gt`Repositories`,
+              items: listed.map((repository) => ({
+                ...repositoryPickerItem(
+                  repository,
+                  remoteProjectSourceIcon(flow.source, ITEM_ICON_CLASS),
+                ),
+                run: async () =>
+                  selectListedRepository(flow, {
+                    provider: listedRepositoryProvider,
+                    nameWithOwner: repository.nameWithOwner,
+                    url: repository.url,
+                    sshUrl: repository.sshUrl,
+                  }),
+              })),
+            },
+          ]
+        : [];
   } else if (addProjectCloneFlow?.step === "confirm") {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
   } else if (isBrowsing || workspaceFolder !== null) {
@@ -3155,8 +3218,17 @@ function OpenCommandPaletteDialog(props: {
     }
 
     if (addProjectCloneFlow?.step === "repository" && event.key === "Enter") {
-      event.preventDefault();
-      void submitAddProjectCloneFlow();
+      if (
+        submitsRepositoryLookup({
+          key: event.key,
+          isComposing: event.nativeEvent.isComposing,
+          keyCode: event.keyCode,
+          highlightedItemValue,
+        })
+      ) {
+        event.preventDefault();
+        void submitAddProjectCloneFlow();
+      }
       return;
     }
 
@@ -3662,7 +3734,9 @@ function OpenCommandPaletteDialog(props: {
                 emptyStateMessage:
                   addProjectCloneFlow.source === "url"
                     ? gt`Enter a Git clone URL and press Enter to continue.`
-                    : gt`Enter a repository path and press Enter to look it up.`,
+                    : listedRepositories.isPending && listedRepositories.data === null
+                      ? gt`Loading repositories…`
+                      : gt`Enter a repository path and press Enter to look it up.`,
               }
             : addProjectCloneFlow?.step === "confirm"
               ? { emptyStateMessage: gt`Choose a destination path and press Enter to clone.` }

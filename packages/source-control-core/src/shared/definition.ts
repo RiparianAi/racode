@@ -281,6 +281,8 @@ export interface SourceControlDefinition {
   readonly publishHost: (signedInHost: string | null) => string;
   readonly newRepositoryOwner: (account: string | null) => { readonly owner: string | null } | null;
   readonly defaultCloneTransport: "https" | "ssh";
+  /** True when the server can list the signed-in account's repositories for the clone picker. */
+  readonly supportsRepositoryListing?: boolean;
   readonly changeRequestUrl: (input: ChangeRequestUrlInput) => string | null;
   readonly commitUrl?: (input: CommitUrlInput) => string | null;
   /** `known` is set when the caller already knows this host serves the URL's repository. */

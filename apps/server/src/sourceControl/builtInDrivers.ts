@@ -5,6 +5,8 @@ import type {
 } from "@t3tools/source-control-core/server/driver";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { RiparianPolicy } from "@t3tools/source-control-riparian/server/policy";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -13,6 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
+import { riparianEndpointPolicy } from "../riparian/endpointPolicy.ts";
 import * as ServerSourceControlHost from "./ServerSourceControlHost.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
@@ -48,6 +51,7 @@ type DriverImport = () => Promise<{ readonly driver: SourceControlDriver }>;
 // Each driver is a large module graph, and most servers only ever talk to one host.
 const DRIVERS: Readonly<Record<string, DriverImport>> = {
   github: () => import("@t3tools/source-control-github/server/driver"),
+  riparian: () => import("@t3tools/source-control-riparian/server/driver"),
   "cursor-origin": () => import("@t3tools/source-control-cursor-origin/server/driver"),
   gitlab: () => import("@t3tools/source-control-gitlab/server/driver"),
   gitcafe: () => import("@t3tools/source-control-gitcafe/server/driver"),
@@ -65,6 +69,9 @@ const FLAGGED_DRIVERS: Readonly<Record<string, "tanstackSource">> = {
 /** @public */
 export const make = Effect.gen(function* () {
   const flags = yield* FeatureFlags.FeatureFlags;
+  const env = yield* HostProcess.Environment;
+  // On-Prem comes from the build as well as the environment, so a Riparian driver never reaches Cloud.
+  const riparianPolicy = riparianEndpointPolicy(env);
   const serverScope = yield* Effect.scope;
   const loaded = new Map<SourceControlProviderKind, SourceControlDriverInstance>();
 
@@ -76,6 +83,7 @@ export const make = Effect.gen(function* () {
     // A driver's state lives as long as the server, but an abandoned build leaves nothing behind.
     const scope = yield* Scope.fork(serverScope);
     const instance = yield* driver.make.pipe(
+      Effect.provideService(RiparianPolicy, riparianPolicy),
       Scope.provide(scope),
       Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
     );

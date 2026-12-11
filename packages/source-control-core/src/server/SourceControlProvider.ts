@@ -9,6 +9,7 @@ import type {
   SourceControlProviderInfo,
   SourceControlProviderKind,
   SourceControlRepositoryCloneUrls,
+  SourceControlRepositorySummary,
   SourceControlRepositoryVisibility,
 } from "@t3tools/contracts";
 
@@ -243,6 +244,11 @@ export class SourceControlProvider extends Context.Service<
       readonly repository: string;
       readonly visibility: SourceControlRepositoryVisibility;
     }) => Effect.Effect<SourceControlRepositoryCloneUrls, SourceControlProviderError>;
+    /** The repositories the signed-in account can clone. Absent on a host whose definition lacks `supportsRepositoryListing`. */
+    readonly listRepositories?: (input: {
+      readonly cwd: string;
+      readonly limit?: number;
+    }) => Effect.Effect<ReadonlyArray<SourceControlRepositorySummary>, SourceControlProviderError>;
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;

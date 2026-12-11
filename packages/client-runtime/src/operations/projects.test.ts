@@ -8,6 +8,7 @@ import {
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
   getCloneDirectoryPath,
+  isSourceControlProviderOffered,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
 } from "./projects.ts";
@@ -170,6 +171,17 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+});
+
+describe("isSourceControlProviderOffered", () => {
+  it("offers GitHub and Riparian until the user turns them off, and others once turned on", () => {
+    const kind = (value: string) => value as Parameters<typeof isSourceControlProviderOffered>[1];
+    expect(isSourceControlProviderOffered(undefined, kind("github"))).toBe(true);
+    expect(isSourceControlProviderOffered(undefined, kind("riparian"))).toBe(true);
+    expect(isSourceControlProviderOffered(undefined, kind("gitlab"))).toBe(false);
+    expect(isSourceControlProviderOffered({ riparian: false }, kind("riparian"))).toBe(false);
+    expect(isSourceControlProviderOffered({ gitlab: true }, kind("gitlab"))).toBe(true);
   });
 });
 
