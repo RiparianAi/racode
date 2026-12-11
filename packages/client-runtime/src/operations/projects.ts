@@ -200,12 +200,18 @@ export function getDefaultCloneUrl(
 
 export type OfferedSourceControlProviders = ServerSettings["offeredSourceControlProviders"];
 
+/** RA Code offers Riparian next to the default host until the user turns it off. */
+const OFFERED_BY_DEFAULT: ReadonlySet<string> = new Set(["riparian"]);
+
 /** Whether the project pickers offer a host. Only the default host is on until the user turns others on. */
 export function isSourceControlProviderOffered(
   offered: OfferedSourceControlProviders | undefined,
   kind: SourceControlProviderKind,
 ): boolean {
-  return offered?.[kind] ?? kind === sourceControlClients.get(undefined).kind;
+  return (
+    offered?.[kind] ??
+    (kind === sourceControlClients.get(undefined).kind || OFFERED_BY_DEFAULT.has(kind))
+  );
 }
 
 export function sortAddProjectProviderSources(

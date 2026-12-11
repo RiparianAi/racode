@@ -59,6 +59,17 @@ export const SourceControlRepositoryInfo = Schema.Struct({
 });
 export type SourceControlRepositoryInfo = typeof SourceControlRepositoryInfo.Type;
 
+/** One repository the signed-in account can clone, as a host that lists them reports it. */
+export const SourceControlRepositorySummary = Schema.Struct({
+  nameWithOwner: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  sshUrl: TrimmedNonEmptyString,
+  description: Schema.NullOr(Schema.String),
+  defaultBranch: Schema.NullOr(Schema.String),
+});
+export type SourceControlRepositorySummary = typeof SourceControlRepositorySummary.Type;
+
 export const SourceControlRepositoryLookupInput = Schema.Struct({
   provider: SourceControlProviderKind,
   repository: TrimmedNonEmptyString,

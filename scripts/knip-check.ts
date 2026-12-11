@@ -50,6 +50,7 @@ const EXPORT_WORKSPACES = [
   "packages/source-control-gitcafe",
   "packages/source-control-github",
   "packages/source-control-gitlab",
+  "packages/source-control-riparian",
   "packages/source-control-tanstack-source",
   "packages/source-control-testing",
 ];
