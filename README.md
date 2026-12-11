@@ -11,7 +11,7 @@
 <p align="center">
   <a href="./RIPARIAN.md"><strong>Fork Guide</strong></a> ·
   <a href="./docs/README.md">Docs</a> ·
-  <a href="https://github.com/RiparianDev/racode/releases">Releases</a>
+  <a href="https://github.com/RiparianAi/racode/releases">Releases</a>
 </p>
 
 **RA Code** (RiparianAi Code) is RiparianAi's maintained fork of the open-source [T3 Code](https://github.com/pingdotgg/t3code) control plane for coding agents, adapted to integrate tightly with **PCB** and RiparianAi's Cloud, On-Prem, and Air-Gapped deployments.
@@ -20,7 +20,7 @@
 
 ## What this fork adds on top of upstream T3 Code
 
-- **PCB & RiparianAi integration.** Designed to work seamlessly alongside PCB and the companion `RiparianDev/RiparianAi-V2` control plane.
+- **PCB & RiparianAi integration.** Designed to work seamlessly alongside PCB and the companion `RiparianAi/riparian` control plane.
 - **Cloud & On-Prem / Air-Gapped modes.** Supports both RiparianAi Cloud (`authMode: "clerk"`) and self-hosted / air-gapped On-Prem deployments (`authMode: "riparian"`) via runtime `/config.js` (`window.__RIPARIAN_CONFIG__`), RiparianAi local authentication, and private-network Go On-Prem Relay without external Clerk/Cloudflare/PlanetScale dependencies.
 - **Customer-hosted installs & web container.** Ships a multi-arch Caddy web container (`docker/t3code-web.Dockerfile`) and customer-hosted desktop/CLI release artifacts.
 - **Minimal upstream diff.** RiparianAi features and RA Code branding live in isolated adapter seams (`apps/web/src/riparian/`, `packages/shared/src/riparianBrand.ts`, `docker/`) so weekly merges from `pingdotgg/t3code` remain clean and low-conflict.
@@ -36,7 +36,7 @@
 
 Read [RIPARIAN.md](./RIPARIAN.md) alongside [AGENTS.md](./AGENTS.md) before making changes:
 
-- Always push branches and open pull requests against `origin` (`RiparianDev/racode`), never `upstream` (`pingdotgg/t3code`).
+- Always push branches and open pull requests against `origin` (`RiparianAi/racode`), never `upstream` (`pingdotgg/t3code`).
 - Weekly upstream merges from `pingdotgg/t3code` are managed via `.github/workflows/sync-upstream.yml` and AI-assisted merge reviews.
 - Build the web container locally:
 
