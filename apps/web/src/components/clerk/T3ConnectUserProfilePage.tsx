@@ -33,6 +33,7 @@ import {
 import { m, type MessageResolver } from "../../i18n/messages";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useT3ChatLink } from "./useT3ChatLink";
+import { CONNECT_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
 function linkedAtLabel(
   value: string,
@@ -284,7 +285,7 @@ export function T3ConnectUserProfilePage() {
 
   return (
     <ClerkUserProfilePage
-      title="T3 Connect"
+      title={CONNECT_BRAND_NAME}
       description={gt`Environments registered to your account. Connections on this device are managed in Settings.`}
       action={
         <ClerkUserProfileRefreshButton

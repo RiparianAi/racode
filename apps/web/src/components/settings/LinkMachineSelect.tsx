@@ -16,8 +16,9 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { CONNECT_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
-const T3_CONNECT_NAME = "T3 Connect";
+const T3_CONNECT_NAME = CONNECT_BRAND_NAME;
 
 /**
  * Shown wherever a link goes to an address this app does not already have for a
