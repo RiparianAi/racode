@@ -10,7 +10,8 @@ This repository (`RiparianDev/racode`) is **RA Code (RiparianAi Code)** — Ripa
 2. **Keep upstream diffs minimal for weekly syncs.**
    - `.github/workflows/sync-upstream.yml` syncs `pingdotgg/t3code` into this fork via PR.
    - Isolate Riparian logic in dedicated directories (`apps/web/src/riparian/`, `apps/mobile/src/riparian/`, `docker/`) and keep edits to upstream files to tiny adapter seams.
-3. **Never edit `infra/relay/`.**
+3. **Never edit `infra/relay/`, except for minimal additive Riparian Cloud changes.**
+   - The exception covers small, strictly additive changes the Riparian Cloud relay (`relay.riparianai.dev`) needs, such as the link-status probe `GET /v1/environments/:environmentId/link` (RIP-250). Keep them small so weekly upstream syncs stay easy, and keep on-prem relay features in the companion repo.
    - Upstream's Cloudflare/PlanetScale relay is only used if deploying the upstream cloud relay.
    - Riparian's self-hosted / air-gapped relay is implemented in Go + Postgres inside the companion `RiparianDev/RiparianAi-V2` repository (`internal/relay/`, `cmd/riparian/relay.go`).
 4. **Support both Cloud and On-Prem / Air-Gapped modes.**

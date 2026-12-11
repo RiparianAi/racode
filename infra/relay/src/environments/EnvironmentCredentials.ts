@@ -84,8 +84,10 @@ export class EnvironmentCredentials extends Context.Service<
       readonly environmentId: string;
       readonly environmentPublicKey: string;
     }) => Effect.Effect<string, EnvironmentCredentialCreatePersistenceError>;
+    /** `bypassCache` skips the accepted-credential cache so a revocation is seen at once. */
     readonly authenticate: (
       token: string,
+      options?: { readonly bypassCache?: boolean },
     ) => Effect.Effect<
       Option.Option<EnvironmentCredentialPrincipal>,
       EnvironmentCredentialAuthenticatePersistenceError
@@ -117,6 +119,12 @@ function makeIsolateCache<A>(ttlMs: number, limit: number) {
         if (!oldest.done) entries.delete(oldest.value);
       }
       entries.set(key, { value, expiresAt: nowMs + ttlMs });
+    },
+    delete: (key: string) => entries.delete(key),
+    deleteWhere: (predicate: (value: A) => boolean) => {
+      for (const [key, entry] of entries) {
+        if (predicate(entry.value)) entries.delete(key);
+      }
     },
     clear: () => entries.clear(),
   };
@@ -235,84 +243,90 @@ const make = Effect.gen(function* () {
       return credential.token;
     }),
 
-    authenticate: Effect.fn("relay.environment_credentials.authenticate")(function* (token) {
-      const credentialHash = yield* hashToken(token).pipe(
-        Effect.mapError(
-          (cause) =>
-            new EnvironmentCredentialAuthenticatePersistenceError({
-              stage: "hash-token",
-              cause,
-            }),
-        ),
-      );
-      const nowMs = yield* Clock.currentTimeMillis;
-      if (isolateRejectedCredentials.get(credentialHash, nowMs)) {
-        yield* Effect.annotateCurrentSpan({ "relay.auth.rejected_credential_cached": true });
-        return Option.none();
-      }
-      const accepted = isolateAcceptedCredentials.get(credentialHash, nowMs);
-      if (accepted !== undefined) {
-        yield* Effect.annotateCurrentSpan({
-          "relay.auth.accepted_credential_cached": true,
-          "relay.environment_id": accepted.environmentId,
-        });
-        return Option.some(accepted);
-      }
-      const rows = yield* db
-        .select({
-          credentialId: relayEnvironmentCredentials.credentialId,
-          environmentId: relayEnvironmentCredentials.environmentId,
-          environmentPublicKey: relayEnvironmentCredentials.environmentPublicKey,
-        })
-        .from(relayEnvironmentCredentials)
-        .where(
-          and(
-            eq(relayEnvironmentCredentials.credentialHash, credentialHash),
-            isNull(relayEnvironmentCredentials.revokedAt),
-            exists(
-              new QueryBuilder()
-                .select({ userId: relayEnvironmentLinks.userId })
-                .from(relayEnvironmentLinks)
-                .where(
-                  and(
-                    eq(
-                      relayEnvironmentLinks.environmentId,
-                      relayEnvironmentCredentials.environmentId,
-                    ),
-                    eq(
-                      relayEnvironmentLinks.environmentPublicKey,
-                      relayEnvironmentCredentials.environmentPublicKey,
-                    ),
-                    isNull(relayEnvironmentLinks.revokedAt),
-                  ),
-                ),
-            ),
-          ),
-        )
-        .limit(1)
-        .pipe(
+    authenticate: Effect.fn("relay.environment_credentials.authenticate")(
+      function* (token, options) {
+        const credentialHash = yield* hashToken(token).pipe(
           Effect.mapError(
             (cause) =>
               new EnvironmentCredentialAuthenticatePersistenceError({
-                stage: "lookup-credential",
+                stage: "hash-token",
                 cause,
               }),
           ),
         );
-      const row = rows[0];
-      if (!row) {
-        isolateRejectedCredentials.set(credentialHash, true, nowMs);
-        return Option.none();
-      }
-      yield* Effect.annotateCurrentSpan({ "relay.environment_id": row.environmentId });
-      const principal: EnvironmentCredentialPrincipal = {
-        credentialId: row.credentialId,
-        environmentId: row.environmentId,
-        environmentPublicKey: row.environmentPublicKey,
-      };
-      isolateAcceptedCredentials.set(credentialHash, principal, nowMs);
-      return Option.some(principal);
-    }),
+        const nowMs = yield* Clock.currentTimeMillis;
+        if (isolateRejectedCredentials.get(credentialHash, nowMs)) {
+          yield* Effect.annotateCurrentSpan({ "relay.auth.rejected_credential_cached": true });
+          return Option.none();
+        }
+        const accepted =
+          options?.bypassCache === true
+            ? undefined
+            : isolateAcceptedCredentials.get(credentialHash, nowMs);
+        if (accepted !== undefined) {
+          yield* Effect.annotateCurrentSpan({
+            "relay.auth.accepted_credential_cached": true,
+            "relay.environment_id": accepted.environmentId,
+          });
+          return Option.some(accepted);
+        }
+        const rows = yield* db
+          .select({
+            credentialId: relayEnvironmentCredentials.credentialId,
+            environmentId: relayEnvironmentCredentials.environmentId,
+            environmentPublicKey: relayEnvironmentCredentials.environmentPublicKey,
+          })
+          .from(relayEnvironmentCredentials)
+          .where(
+            and(
+              eq(relayEnvironmentCredentials.credentialHash, credentialHash),
+              isNull(relayEnvironmentCredentials.revokedAt),
+              exists(
+                new QueryBuilder()
+                  .select({ userId: relayEnvironmentLinks.userId })
+                  .from(relayEnvironmentLinks)
+                  .where(
+                    and(
+                      eq(
+                        relayEnvironmentLinks.environmentId,
+                        relayEnvironmentCredentials.environmentId,
+                      ),
+                      eq(
+                        relayEnvironmentLinks.environmentPublicKey,
+                        relayEnvironmentCredentials.environmentPublicKey,
+                      ),
+                      isNull(relayEnvironmentLinks.revokedAt),
+                    ),
+                  ),
+              ),
+            ),
+          )
+          .limit(1)
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new EnvironmentCredentialAuthenticatePersistenceError({
+                  stage: "lookup-credential",
+                  cause,
+                }),
+            ),
+          );
+        const row = rows[0];
+        if (!row) {
+          isolateAcceptedCredentials.delete(credentialHash);
+          isolateRejectedCredentials.set(credentialHash, true, nowMs);
+          return Option.none();
+        }
+        yield* Effect.annotateCurrentSpan({ "relay.environment_id": row.environmentId });
+        const principal: EnvironmentCredentialPrincipal = {
+          credentialId: row.credentialId,
+          environmentId: row.environmentId,
+          environmentPublicKey: row.environmentPublicKey,
+        };
+        isolateAcceptedCredentials.set(credentialHash, principal, nowMs);
+        return Option.some(principal);
+      },
+    ),
 
     revokeForEnvironmentPublicKey: Effect.fn(
       "relay.environment_credentials.revoke_for_environment_public_key",
@@ -356,6 +370,11 @@ const make = Effect.gen(function* () {
               }),
           ),
         );
+      isolateAcceptedCredentials.deleteWhere(
+        (principal) =>
+          principal.environmentId === input.environmentId &&
+          principal.environmentPublicKey === input.environmentPublicKey,
+      );
       return rows.length > 0;
     }),
 

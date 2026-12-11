@@ -369,6 +369,119 @@ describe("relay environment authentication", () => {
   });
 });
 
+describe("relay environment link status", () => {
+  const principal = {
+    credentialId: "credential-1",
+    environmentId: "environment-1",
+    environmentPublicKey: "public-key",
+  };
+
+  const linkStatus = (input: {
+    readonly authenticate: EnvironmentCredentials.EnvironmentCredentials["Service"]["authenticate"];
+    readonly environmentId?: string;
+    readonly authorization?: string;
+  }) =>
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        HttpRouter.toWebHandler(
+          HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.serverLinkStatus)).pipe(
+            Layer.provide(RelayHttpApi.layerServerLinkStatusApi),
+            Layer.provide(
+              RelayHttpApi.layerEnvironmentUncachedAuth.pipe(
+                Layer.provide(
+                  Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {
+                    authenticate: input.authenticate,
+                  }),
+                ),
+              ),
+            ),
+            Layer.provide(HttpServer.layerServices),
+          ),
+          { disableLogger: true },
+        ),
+      ),
+      (app) => Effect.promise(() => app.dispose()),
+    ).pipe(
+      Effect.flatMap((app) =>
+        Effect.promise(async () => {
+          const response = await app.handler(
+            new Request(
+              `https://relay.example.test/v1/environments/${input.environmentId ?? "environment-1"}/link`,
+              { headers: { authorization: input.authorization ?? "Bearer t3env_live" } },
+            ),
+          );
+          return {
+            status: response.status,
+            cacheControl: response.headers.get("cache-control"),
+            pragma: response.headers.get("pragma"),
+            body: (await response.json()) as Record<string, unknown>,
+          };
+        }),
+      ),
+      Effect.scoped,
+    );
+
+  it.effect("confirms an active link without the accepted-credential cache", () =>
+    Effect.gen(function* () {
+      const calls: Array<unknown> = [];
+      const response = yield* linkStatus({
+        authenticate: (token, options) => {
+          calls.push({ token, options });
+          return Effect.succeedSome(principal);
+        },
+      });
+
+      expect(response).toEqual({
+        status: 200,
+        cacheControl: "no-store",
+        pragma: "no-cache",
+        body: { ok: true },
+      });
+      expect(calls).toEqual([{ token: "t3env_live", options: { bypassCache: true } }]);
+    }),
+  );
+
+  it.effect("rejects revoked credentials and other environments as not authorized", () =>
+    Effect.gen(function* () {
+      for (const response of [
+        yield* linkStatus({ authenticate: () => Effect.succeedNone }),
+        yield* linkStatus({
+          authenticate: () => Effect.succeedSome(principal),
+          environmentId: "environment-2",
+        }),
+      ]) {
+        expect(response).toMatchObject({
+          status: 401,
+          cacheControl: "no-store",
+          pragma: "no-cache",
+          body: { code: "auth_invalid", reason: "not_authorized" },
+        });
+      }
+    }),
+  );
+
+  it.effect("reports credential lookup failures as persistence errors", () =>
+    Effect.gen(function* () {
+      const response = yield* linkStatus({
+        authenticate: () =>
+          Effect.fail(
+            new EnvironmentCredentials.EnvironmentCredentialAuthenticatePersistenceError({
+              stage: "lookup-credential",
+              cause: "database unavailable",
+            }),
+          ),
+      });
+
+      expect(response).toMatchObject({
+        status: 500,
+        cacheControl: "no-store",
+        pragma: "no-cache",
+        body: { code: "internal_error", reason: "persistence_failed" },
+      });
+    }),
+  );
+});
+
 function layerRelayUnlinkTest(input?: {
   readonly withTransaction?: RelayDb.RelayTransactions["Service"]["withTransaction"];
   readonly getForUser?: EnvironmentLinks.EnvironmentLinks["Service"]["getForUser"];
