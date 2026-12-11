@@ -2,6 +2,7 @@ import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
 import type { DesktopBridge } from "@t3tools/contracts";
+import { resolveBuildRiparianEdition } from "@t3tools/shared/riparianEdition";
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
@@ -32,6 +33,7 @@ const connectConfig: DesktopBridge["connectConfig"] =
 const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
+  __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(resolveBuildRiparianEdition(repoEnv)),
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;

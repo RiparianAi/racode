@@ -4,12 +4,12 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { isRiparianOnPremEdition } from "@t3tools/shared/riparianEdition";
 
 import { SERVICE_ENV_FILE } from "./serviceProtocol.ts";
 
-declare const __T3CODE_BUILD_RIPARIAN_AUTH_MODE__: string | undefined;
+declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
 declare const __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__: string | undefined;
-declare const __T3CODE_BUILD_SELF_HOSTED_RELAY__: string | undefined;
 
 /** The client ID Riparian's device sign-in records for `t3 connect`. */
 const RIPARIAN_CLI_CLIENT_ID = "t3-connect";
@@ -20,6 +20,7 @@ type Environment = Readonly<Record<string, string | undefined>>;
 
 /** The non-secret On-Prem settings `t3 connect` persists to service.env for the daemon and later shells. */
 const ON_PREM_CONNECT_ENV_KEYS = [
+  "RIPARIAN_EDITION",
   "T3CODE_RELAY_URL",
   "T3CODE_SELF_HOSTED_RELAY",
   "RIPARIAN_AUTH_MODE",
@@ -27,72 +28,33 @@ const ON_PREM_CONNECT_ENV_KEYS = [
   "T3CODE_CONNECT_ENDPOINT_URL",
 ] as const;
 
-const readDefine = (value: string | undefined): string =>
-  typeof value === "string" ? value.trim() : "";
+const buildEdition =
+  typeof __T3CODE_BUILD_RIPARIAN_EDITION__ === "undefined" ? "" : __T3CODE_BUILD_RIPARIAN_EDITION__;
+const buildAuthBaseUrl =
+  typeof __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__ === "undefined"
+    ? ""
+    : __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__.trim();
 
 /** The On-Prem edition's build-time defaults; empty in Cloud builds. */
-const buildTimeOnPremDefaults: Readonly<Record<string, string>> = Object.fromEntries(
-  (
-    [
-      [
-        "RIPARIAN_AUTH_MODE",
-        readDefine(
-          typeof __T3CODE_BUILD_RIPARIAN_AUTH_MODE__ === "undefined"
-            ? undefined
-            : __T3CODE_BUILD_RIPARIAN_AUTH_MODE__,
-        ),
-      ],
-      [
-        "RIPARIAN_AUTH_BASE_URL",
-        readDefine(
-          typeof __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__ === "undefined"
-            ? undefined
-            : __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__,
-        ),
-      ],
-      [
-        "T3CODE_SELF_HOSTED_RELAY",
-        readDefine(
-          typeof __T3CODE_BUILD_SELF_HOSTED_RELAY__ === "undefined"
-            ? undefined
-            : __T3CODE_BUILD_SELF_HOSTED_RELAY__,
-        ),
-      ],
-    ] as const
-  ).filter(([, value]) => value !== ""),
-);
-
-const truthy = (value: string | undefined) => {
-  const raw = value?.trim().toLowerCase();
-  return raw === "1" || raw === "true";
-};
+const buildTimeOnPremDefaults: Readonly<Record<string, string>> =
+  buildEdition === "onprem"
+    ? {
+        RIPARIAN_AUTH_MODE: "riparian",
+        T3CODE_SELF_HOSTED_RELAY: "1",
+        ...(buildAuthBaseUrl ? { RIPARIAN_AUTH_BASE_URL: buildAuthBaseUrl } : {}),
+      }
+    : {};
 
 /**
- * Whether `t3 connect` signs in with Riparian's device flow instead of Clerk:
- * RIPARIAN_AUTH_MODE=riparian, or a self-hosted relay with a Riparian auth URL,
- * from the environment or the On-Prem build.
+ * Whether `t3 connect` signs in with Riparian's device flow and pairs with a
+ * self-hosted relay, never Clerk or a Cloudflare tunnel: whenever the
+ * environment or the build is the On-Prem edition.
  */
 export function isRiparianAuthMode(
   env: Environment = process.env,
   defaults: Readonly<Record<string, string>> = buildTimeOnPremDefaults,
 ): boolean {
-  const mode = (env.RIPARIAN_AUTH_MODE ?? defaults.RIPARIAN_AUTH_MODE)?.trim().toLowerCase();
-  if (mode === "riparian") return true;
-  if (mode !== undefined && mode !== "") return false;
-  const selfHosted = truthy(env.T3CODE_SELF_HOSTED_RELAY ?? defaults.T3CODE_SELF_HOSTED_RELAY);
-  const baseUrl = (env.RIPARIAN_AUTH_BASE_URL ?? defaults.RIPARIAN_AUTH_BASE_URL)?.trim();
-  return selfHosted && Boolean(baseUrl);
-}
-
-/** Whether `t3 connect` pairs with a self-hosted relay, with no managed Cloudflare tunnel. */
-export function isOnPremConnect(
-  env: Environment = process.env,
-  defaults: Readonly<Record<string, string>> = buildTimeOnPremDefaults,
-): boolean {
-  return (
-    isRiparianAuthMode(env, defaults) ||
-    truthy(env.T3CODE_SELF_HOSTED_RELAY ?? defaults.T3CODE_SELF_HOSTED_RELAY)
-  );
+  return isRiparianOnPremEdition(env) || isRiparianOnPremEdition(defaults);
 }
 
 /** A Riparian server origin: HTTPS, or HTTP on a private or loopback host, with no path. */

@@ -78,6 +78,19 @@ describe("loadRepoEnv for the On-Prem edition", () => {
     }
   });
 
+  it("treats RIPARIAN_EDITION=onprem as the On-Prem edition", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env"),
+      "T3CODE_CLERK_PUBLISHABLE_KEY=pk_root\nT3CODE_RELAY_URL=https://stage-relay.example.test\n",
+    );
+    const env = loadRepoEnv({ baseEnv: { RIPARIAN_EDITION: "onprem" }, repoRoot });
+    expect(env.RIPARIAN_AUTH_MODE).toBe("riparian");
+    expect(env.T3CODE_SELF_HOSTED_RELAY).toBe("1");
+    expect(env.T3CODE_CLERK_PUBLISHABLE_KEY).toBeUndefined();
+    expect(env.T3CODE_RELAY_URL).toBeUndefined();
+  });
+
   it("keeps a configured Riparian server URL", () => {
     const env = loadRepoEnv({
       baseEnv: {

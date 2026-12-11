@@ -8,10 +8,10 @@ import {
   makeCloudCliOAuthConfig,
   relayUrlConfig,
   resolveConnectEndpointUrl,
+  resolveRelayClientTracingConfig,
 } from "./publicConfig.ts";
 import {
   effectiveOnPremEnv,
-  isOnPremConnect,
   isRiparianAuthMode,
   isVerificationUriOnOrigin,
   normalizeRiparianAuthBaseUrl,
@@ -112,6 +112,8 @@ it.effect("fails closed in On-Prem mode without a valid Riparian server URL", ()
   Effect.gen(function* () {
     for (const env of [
       { RIPARIAN_AUTH_MODE: "riparian" },
+      { RIPARIAN_EDITION: "onprem" },
+      { T3CODE_SELF_HOSTED_RELAY: "1" },
       { RIPARIAN_AUTH_MODE: "riparian", RIPARIAN_AUTH_BASE_URL: "not a url" },
       { RIPARIAN_AUTH_MODE: "riparian", RIPARIAN_AUTH_BASE_URL: "http://public.example.com" },
       { RIPARIAN_AUTH_MODE: "riparian", RIPARIAN_AUTH_BASE_URL: "https://riparian.acme.test/app" },
@@ -147,8 +149,20 @@ it("treats RIPARIAN_AUTH_MODE as On-Prem even without a relay URL yet", () => {
     true,
   );
   assert.equal(isRiparianAuthMode({}, { RIPARIAN_AUTH_MODE: "riparian" }), true);
-  assert.equal(isOnPremConnect({ T3CODE_SELF_HOSTED_RELAY: "true" }, {}), true);
-  assert.equal(isOnPremConnect({}, {}), false);
+  assert.equal(isRiparianAuthMode({ T3CODE_SELF_HOSTED_RELAY: "true" }, {}), true);
+  assert.equal(isRiparianAuthMode({}, {}), false);
+});
+
+it("signs in with Riparian, never Clerk, whenever the edition is On-Prem", () => {
+  assert.equal(isRiparianAuthMode({ RIPARIAN_EDITION: "onprem" }, {}), true);
+  assert.equal(
+    isRiparianAuthMode(
+      { RIPARIAN_AUTH_MODE: "clerk" },
+      { RIPARIAN_AUTH_MODE: "riparian", T3CODE_SELF_HOSTED_RELAY: "1" },
+    ),
+    true,
+  );
+  assert.equal(computeHasCloudPublicConfig({ RIPARIAN_EDITION: "onprem" }), true);
 });
 
 it("normalizes Riparian server URLs and checks verification URIs against them", () => {
@@ -183,4 +197,23 @@ it("layers the shell over service.env over the build", () => {
       RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080",
     },
   );
+});
+
+it("never exports relay traces from an On-Prem server", () => {
+  const tracing = {
+    tracesUrl: "https://traces.example.com",
+    tracesDataset: "relay",
+    tracesToken: "token",
+  };
+  assert.deepEqual(resolveRelayClientTracingConfig({}, tracing), {
+    ...tracing,
+    tracesUrl: "https://traces.example.com/",
+  });
+  for (const env of [
+    { RIPARIAN_EDITION: "onprem" },
+    { RIPARIAN_AUTH_MODE: "riparian" },
+    { T3CODE_SELF_HOSTED_RELAY: "1" },
+  ]) {
+    assert.isNull(resolveRelayClientTracingConfig(env, tracing));
+  }
 });

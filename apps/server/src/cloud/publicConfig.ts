@@ -12,8 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
+import { isOnPremServer } from "../riparian/endpoints.ts";
 import {
-  isOnPremConnect,
   isRiparianAuthMode,
   resolveRiparianCliAuthConfig,
   type RiparianCliAuthConfig,
@@ -94,7 +94,7 @@ export function resolveRelayClientTracingConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
   fallback = buildTimeRelayClientTracing,
 ) {
-  if (!isRelayTracingEnabled(env)) {
+  if (!isRelayTracingEnabled(env) || isOnPremServer(env)) {
     return null;
   }
 
@@ -117,6 +117,7 @@ function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
 
 /** The On-Prem settings, read through Config so tests and service.env layering reach them. */
 export const onPremEnvConfig = Config.all({
+  RIPARIAN_EDITION: Config.String("RIPARIAN_EDITION").pipe(Config.option),
   RIPARIAN_AUTH_MODE: Config.String("RIPARIAN_AUTH_MODE").pipe(Config.option),
   RIPARIAN_AUTH_BASE_URL: Config.String("RIPARIAN_AUTH_BASE_URL").pipe(Config.option),
   T3CODE_SELF_HOSTED_RELAY: Config.String("T3CODE_SELF_HOSTED_RELAY").pipe(Config.option),
@@ -132,6 +133,7 @@ export const onPremEnvConfig = Config.all({
 
 /** The On-Prem settings `t3 connect` persists to service.env, as this process sees them. */
 export const onPremServiceEnvConfig = Config.all({
+  RIPARIAN_EDITION: Config.String("RIPARIAN_EDITION").pipe(Config.option),
   T3CODE_RELAY_URL: Config.String("T3CODE_RELAY_URL").pipe(Config.option),
   T3CODE_SELF_HOSTED_RELAY: Config.String("T3CODE_SELF_HOSTED_RELAY").pipe(Config.option),
   RIPARIAN_AUTH_MODE: Config.String("RIPARIAN_AUTH_MODE").pipe(Config.option),
@@ -149,13 +151,13 @@ export const onPremServiceEnvConfig = Config.all({
 
 /** Whether T3 Connect pairs with a self-hosted relay over a direct endpoint, never a managed tunnel. */
 export const onPremConnectEnabled = onPremEnvConfig.pipe(
-  Effect.map(isOnPremConnect),
+  Effect.map(isRiparianAuthMode),
   Effect.orElseSucceed(() => false),
 );
 
 // An On-Prem install never falls back to the build's Cloud relay.
 export const relayUrlConfig = onPremEnvConfig.pipe(
-  Config.flatMap((env) => makeRelayUrlConfig(isOnPremConnect(env) ? "" : buildTimeRelayUrl)),
+  Config.flatMap((env) => makeRelayUrlConfig(isRiparianAuthMode(env) ? "" : buildTimeRelayUrl)),
 );
 
 export const hostedAppUrlConfig = makePublicValueConfig(
@@ -292,13 +294,6 @@ export function makeCliOAuthConfig(clerk = cloudCliOAuthConfig) {
 
 export const cliOAuthConfig = makeCliOAuthConfig();
 
-export function isSelfHostedRelayEnabled(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  const raw = env.T3CODE_SELF_HOSTED_RELAY?.trim().toLowerCase();
-  return raw === "1" || raw === "true";
-}
-
 export function resolveConnectEndpointUrl(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string | null {
@@ -333,18 +328,14 @@ export const connectEndpointUrlRawConfig = Config.NonEmptyString(
 export function computeHasCloudPublicConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
+  const envRelayUrl = normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "");
   // On-Prem sign-in needs no Clerk keys; a missing relay URL fails when it's read.
   if (isRiparianAuthMode(env)) {
-    return true;
+    return envRelayUrl !== null || !env.T3CODE_RELAY_URL?.trim();
   }
-  const relayUrl =
-    normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "") ??
-    (isOnPremConnect(env) ? "" : buildTimeRelayUrl);
+  const relayUrl = envRelayUrl ?? buildTimeRelayUrl;
   if (!relayUrl) {
     return false;
-  }
-  if (isSelfHostedRelayEnabled(env)) {
-    return true;
   }
   return Boolean(
     (env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
