@@ -471,7 +471,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.include(metainfo, '<launchable type="desktop-id">racode.desktop</launchable>');
       assert.include(metainfo, '<icon type="stock">racode</icon>');
       assert.include(metainfo, "<binary>racode</binary>");
-      assert.include(metainfo, "https://github.com/RiparianAi/racode/issues");
+      assert.notInclude(metainfo, 'type="bugtracker"');
       assert.include(metainfo, "https://github.com/RiparianAi/racode<");
       assert.notMatch(metainfo, /t3code|RiparianDev/u);
 
