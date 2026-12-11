@@ -13,6 +13,7 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -54,7 +55,7 @@ import {
   relayUrlConfig,
 } from "../cloud/publicConfig.ts";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
-import { applyServiceEnvOnPremDefaults } from "../cloud/riparianCliAuth.ts";
+import { readServiceEnvOnPremEntries } from "../cloud/riparianCliAuth.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -681,8 +682,13 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
-  // A fresh shell reaches the same On-Prem server the background service uses.
-  yield* Effect.sync(() => applyServiceEnvOnPremDefaults(config.baseDir));
+  // A fresh shell reaches the same On-Prem server the background service uses:
+  // service.env's settings sit under the shell's.
+  const serviceEnvOnPrem = ConfigProvider.layerAdd(
+    ConfigProvider.fromEnv({
+      env: yield* Effect.sync(() => readServiceEnvOnPremEntries(config.baseDir)),
+    }),
+  );
   const minimumLogLevel = options?.quietLogs ? "Error" : config.logLevel;
   const layerRuntime = Layer.mergeAll(
     ServerSecretStore.layer,
@@ -699,7 +705,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     Layer.provideMerge(ServerConfig.layer(config)),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
-  return yield* run.pipe(Effect.provide(layerRuntime));
+  return yield* run.pipe(Effect.provide(layerRuntime), Effect.provide(serviceEnvOnPrem));
 });
 
 /** Status, unlink, and logout stay available so a machine can leave Connect the policy turned off. */

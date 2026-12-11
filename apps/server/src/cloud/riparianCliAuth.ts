@@ -194,17 +194,16 @@ export function readServiceEnvSync(baseDir: string): Record<string, string | und
 }
 
 /**
- * Fills the On-Prem settings this shell leaves unset from service.env, so
- * `t3 connect status`, `unlink`, `logout` and a reconnect in a fresh shell
- * reach the same server the background service uses.
+ * The On-Prem settings service.env holds under baseDir. `t3 connect` reads them
+ * under the shell's own, so `status`, `unlink`, `logout` and a reconnect in a
+ * fresh shell reach the same server the background service uses.
  */
-export function applyServiceEnvOnPremDefaults(
-  baseDir: string,
-  env: Record<string, string | undefined> = process.env,
-): void {
+export function readServiceEnvOnPremEntries(baseDir: string): Record<string, string> {
   const serviceEnv = readServiceEnvSync(baseDir);
+  const out: Record<string, string> = {};
   for (const key of ON_PREM_CONNECT_ENV_KEYS) {
     const value = serviceEnv[key]?.trim();
-    if (env[key] === undefined && value) env[key] = value;
+    if (value) out[key] = value;
   }
+  return out;
 }

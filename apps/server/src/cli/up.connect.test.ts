@@ -9,7 +9,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
-import { afterEach, vi } from "vite-plus/test";
+import { vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -482,19 +482,6 @@ const ON_PREM_SERVICE_ENV = [
   "",
 ].join("\n");
 
-const ON_PREM_KEYS = [
-  "T3CODE_RELAY_URL",
-  "T3CODE_SELF_HOSTED_RELAY",
-  "RIPARIAN_AUTH_MODE",
-  "RIPARIAN_AUTH_BASE_URL",
-  "T3CODE_CONNECT_ENDPOINT_URL",
-] as const;
-
-// runCloudCommand fills unset On-Prem settings from service.env into this process.
-afterEach(() => {
-  for (const key of ON_PREM_KEYS) delete process.env[key];
-});
-
 it("treats a new server, relay or endpoint as a change that needs a new pairing", () => {
   const before = {
     T3CODE_RELAY_URL: "http://10.0.0.5:8091",
@@ -519,10 +506,10 @@ it("treats a new server, relay or endpoint as a change that needs a new pairing"
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 connect On-Prem",
   (it) => {
-    const runOnPrem = (env: Record<string, string>, restartFails: boolean) =>
+    const runOnPrem = (env: Record<string, string>, restartFails: boolean, connectOn = true) =>
       Effect.gen(function* () {
         events.length = 0;
-        link.desired = true;
+        link.desired = connectOn;
         link.mode = "managed";
         link.replaceRevoked = false;
         const fs = yield* FileSystem.FileSystem;
@@ -605,6 +592,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           false,
         );
         expect(events).not.toContain("link");
+        expect(serviceEnv).toBe(ON_PREM_SERVICE_ENV);
+      }),
+    );
+
+    it.effect("reads the On-Prem settings from service.env in a fresh shell", () =>
+      Effect.gen(function* () {
+        // No On-Prem settings in this shell: service.env's are in effect, so setup
+        // checks the On-Prem pairing, not a Cloudflare tunnel, and keeps them.
+        const serviceEnv = yield* runOnPrem({}, false, false);
+        expect(events).toEqual(["link", "restart", "pair"]);
         expect(serviceEnv).toBe(ON_PREM_SERVICE_ENV);
       }),
     );
