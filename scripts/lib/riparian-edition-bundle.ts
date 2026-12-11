@@ -1,7 +1,28 @@
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
 import { parseRiparianEdition, type RiparianEdition } from "@t3tools/shared/riparianEdition";
 
 /** Each bundle a build writes names the edition it was built as. */
 export const RIPARIAN_EDITION_STAMP = "riparian-edition.json";
+
+export function formatRiparianEditionStamp(edition: RiparianEdition): string {
+  return `${JSON.stringify({ edition })}\n`;
+}
+
+/** Stamps a build output that can't carry the stamp as a bundle asset, such as the `t3` executable. */
+export const writeRiparianEditionStamp = Effect.fn("writeRiparianEditionStamp")(function* (
+  dir: string,
+  edition: RiparianEdition,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.writeFileString(
+    path.join(dir, RIPARIAN_EDITION_STAMP),
+    formatRiparianEditionStamp(edition),
+  );
+});
 
 /**
  * Reads a bundle's edition stamp. A bundle without one predates editions and is Cloud; anything

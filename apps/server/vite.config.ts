@@ -6,6 +6,10 @@ import { defineConfig, mergeConfig } from "vite-plus";
 import baseConfig from "../../vite.config.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
+import {
+  formatRiparianEditionStamp,
+  RIPARIAN_EDITION_STAMP,
+} from "../../scripts/lib/riparian-edition-bundle.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
@@ -98,15 +102,15 @@ export default mergeConfig(
     pack: {
       plugins: [
         {
-          // Packaging checks this stamp so a bundle or `t3` executable is never shipped as the
-          // other edition. The embedded CLI bundle needs none: its executable's stamp covers it.
+          // Packaging checks this stamp so a bundle is never shipped as the other edition.
+          // SEA builds take a single chunk, so build-exe stamps the `t3` executable afterwards.
           name: "riparian:edition",
           generateBundle() {
-            if (packExecutable && !packBootstrap) return;
+            if (packExecutable) return;
             this.emitFile({
               type: "asset",
-              fileName: "riparian-edition.json",
-              source: `${JSON.stringify({ edition: resolveBuildRiparianEdition(repoEnv) })}\n`,
+              fileName: RIPARIAN_EDITION_STAMP,
+              source: formatRiparianEditionStamp(resolveBuildRiparianEdition(repoEnv)),
             });
           },
         },

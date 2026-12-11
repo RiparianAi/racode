@@ -55,7 +55,9 @@ import {
   ReleasePackageManifestError,
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
+import { writeRiparianEditionStamp } from "./lib/riparian-edition-bundle.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 // Keeps pnpm from auto-installing TypeScript, a types-only peer, into the app.
@@ -1360,16 +1362,15 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-edition-" });
         const makeArchive = (
           name: string,
-          edition: string | undefined,
-          executableEdition: string | null | undefined = edition,
+          edition: RiparianEdition | undefined,
+          executableEdition: RiparianEdition | null | undefined = edition,
         ) =>
           Effect.gen(function* () {
             const content = path.join(root, `${name}-content`);
-            yield* writeStamp(path.join(content, "t3-1.2.3-linux-x64/client"), edition);
-            yield* writeStamp(
-              path.join(content, "t3-1.2.3-linux-x64"),
-              executableEdition ?? undefined,
-            );
+            const archiveRoot = path.join(content, "t3-1.2.3-linux-x64");
+            yield* writeStamp(path.join(archiveRoot, "client"), edition);
+            // The stamp build-exe writes beside `t3`, which build-cli-archive copies to the root.
+            if (executableEdition) yield* writeRiparianEditionStamp(archiveRoot, executableEdition);
             yield* fs.writeFileString(
               path.join(content, "t3-1.2.3-linux-x64/client/index.html"),
               "<html></html>",
@@ -1394,7 +1395,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(mismatch.artifact, "wsl-runtime");
         assert.equal(mismatch.found, "cloud");
         yield* Effect.flip(assertWslRuntimeArchiveEdition(legacyArchive, "onprem"));
-        for (const executableEdition of ["cloud", null]) {
+        for (const executableEdition of ["cloud", null] as const) {
           const mixed = editionMismatch(
             yield* Effect.flip(
               assertWslRuntimeArchiveEdition(
