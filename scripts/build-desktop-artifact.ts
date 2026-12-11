@@ -2886,6 +2886,14 @@ export function resolveDesktopProductName(
   return resolveDesktopUpdateChannel(version) === "nightly" ? `${baseName} (Nightly)` : baseName;
 }
 
+/** The primary executable electron-builder names after `productName` on Windows. */
+export function resolveWindowsAppExecutableName(
+  version: string,
+  edition: RiparianEdition = "cloud",
+): string {
+  return `${resolveDesktopProductName(version, edition)}.exe`;
+}
+
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
   target: string,
@@ -4492,7 +4500,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "win") {
     yield* validateWindowsPackagedPayload({
       stageDistDir,
-      appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
+      appExecutableName: resolveWindowsAppExecutableName(appVersion, options.edition),
       targetArch: options.arch,
       appVersion,
       expectWslRuntime: bundlesWslRuntime({

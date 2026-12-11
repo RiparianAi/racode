@@ -38,6 +38,7 @@ import {
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
+  resolveWindowsAppExecutableName,
   verifyPackagedBundleIsSelfContained,
   WindowsPackagedPayloadValidationError,
   stageCursorSdkPlatformPackages,
@@ -1190,6 +1191,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isNotNull(cloud.publish);
         for (const key of ["appId", "productName", "artifactName"] as const) {
           assert.notEqual(onPrem[key], cloud[key]);
+        }
+        if (platform === "win") {
+          assert.equal(resolveWindowsAppExecutableName("0.0.37", "onprem"), "RA Code On-Prem.exe");
+          assert.equal(resolveWindowsAppExecutableName("0.0.37", "cloud"), "RA Code.exe");
+          assert.equal(
+            resolveWindowsAppExecutableName("0.0.37", "onprem"),
+            `${String(onPrem.productName)}.exe`,
+          );
+          assert.equal(
+            resolveWindowsAppExecutableName("0.0.37", "cloud"),
+            `${String(cloud.productName)}.exe`,
+          );
         }
         if (platform === "mac") {
           const mac = onPrem.mac as {
