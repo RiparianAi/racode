@@ -15,8 +15,6 @@ import * as SchemaIssue from "effect/SchemaIssue";
 
 import { isOnPremServer } from "../riparian/endpoints.ts";
 
-export { isSelfHostedRelayEnabled };
-
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;

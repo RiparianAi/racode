@@ -13,7 +13,7 @@ export interface RiparianEndpointOptions {
   readonly buildModelManifestUrl?: string;
 }
 
-export const RIPARIAN_MODEL_MANIFEST_PATH = "/releases/t3code/models.json";
+const RIPARIAN_MODEL_MANIFEST_PATH = "/releases/t3code/models.json";
 export const DEFAULT_CLOUD_MODEL_MANIFEST_URL = `https://app.riparian.ai${RIPARIAN_MODEL_MANIFEST_PATH}`;
 
 const DISABLED_VALUES = new Set(["off", "none", "disabled"]);
