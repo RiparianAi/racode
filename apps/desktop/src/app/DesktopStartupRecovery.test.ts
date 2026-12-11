@@ -231,3 +231,78 @@ it.effect("installs the build the update action downloaded, not the one it offer
     }),
   ).pipe(Effect.provide(DesktopState.layer)),
 );
+
+it.effect("names RA Code in the recovery page and the copied details", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const shown = yield* Deferred.make<void>();
+      const copied = yield* Deferred.make<string>();
+      const loaded: string[] = [];
+      let navigate: ((event: { preventDefault: () => void }, url: string) => void) | undefined;
+      const recovery = {
+        isDestroyed: () => false,
+        loadURL: (url: string) => {
+          loaded.push(url);
+          Deferred.doneUnsafe(shown, Effect.void);
+          return Promise.resolve();
+        },
+        once: () => {},
+        webContents: {
+          setWindowOpenHandler: () => {},
+          on: (_event: string, listener: typeof navigate) => {
+            navigate = listener;
+          },
+        },
+      } as unknown as Electron.BrowserWindow;
+      const state = yield* DesktopState.DesktopState;
+      yield* listen.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            FileSystem.layerNoop({ readFileString: () => Effect.succeed("0.1.2") }),
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              appVersion: "0.1.3",
+              platform: "darwin",
+              processArch: "arm64",
+              stateDir: "/task/state",
+              logDir: "/task/logs",
+              path: { join: (...parts: string[]) => parts.join("/") },
+            } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+            Layer.succeed(ElectronApp.ElectronApp, {
+              on: () => Effect.void,
+            } as unknown as ElectronApp.ElectronApp["Service"]),
+            Layer.succeed(ElectronShell.ElectronShell, {
+              copyText: (text: string) => Deferred.succeed(copied, text).pipe(Effect.asVoid),
+            } as unknown as ElectronShell.ElectronShell["Service"]),
+            Layer.succeed(ElectronTheme.ElectronTheme, {
+              shouldUseDarkColors: Effect.succeed(false),
+            } as ElectronTheme.ElectronTheme["Service"]),
+            Layer.succeed(ElectronWindow.ElectronWindow, {
+              main: Effect.succeedNone,
+              create: () => Effect.succeed(recovery),
+            } as unknown as ElectronWindow.ElectronWindow["Service"]),
+            Layer.succeed(DesktopUpdates.DesktopUpdates, {
+              subscribe: Effect.succeed({
+                latest: updateState({ status: "up-to-date" }),
+                changes: Stream.empty,
+              }),
+              check: () => Effect.void,
+            } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
+          ),
+        ),
+      );
+      yield* SubscriptionRef.set(state.primaryBackendStartup, {
+        _tag: "Failing",
+        reason: "Server failed before readiness",
+        managedPolicy: false,
+        output: "Failure details",
+      });
+      yield* Deferred.await(shown);
+      const html = decodeURIComponent(loaded.at(-1)!);
+      expect(html).toContain("RA Code could not start");
+      expect(html).not.toContain("T3 Code");
+      navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/copy");
+      const details = yield* Deferred.await(copied);
+      expect(details).toMatch(/^RA Code 0\.1\.3 \(darwin arm64\) could not start\./);
+    }),
+  ).pipe(Effect.provide(DesktopState.layer)),
+);

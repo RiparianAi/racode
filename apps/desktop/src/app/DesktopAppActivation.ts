@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { rebrandCustomerText } from "@t3tools/shared/riparianBrand";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -58,7 +59,7 @@ function invalidResponse(requestId: string, message: string): DesktopAppActivati
     requestId,
     ok: false,
     code: "invalid-request",
-    message,
+    message: rebrandCustomerText(message),
   };
 }
 
