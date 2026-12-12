@@ -136,8 +136,8 @@ The last command must return `401` with `cache-control: no-store` and `"reason":
 
 1. Use a throwaway home: `STAGE_HOST_DIR="$(mktemp -d /tmp/racode-stage-host.XXXXXX)"`, and pass `--base-dir "$STAGE_HOST_DIR"` to every command. Unset any `T3CODE_*` overrides, so that you test the values baked into the build.
 2. If `~/Library/LaunchAgents/com.t3tools.t3code.service.plist` exists, upstream T3 Code owns that service label. Run `<cli> connect link --base-dir "$STAGE_HOST_DIR"` and then `<cli> serve --base-dir "$STAGE_HOST_DIR" --no-browser`, instead of the bare `<cli> connect`, which installs a service.
-3. Check that the printed sign-in URL starts with `https://code.riparianai.dev/connect#`, not `https://app.t3.codes`. Approve it in a browser that is signed in to Stage.
-4. `<cli> connect status --base-dir "$STAGE_HOST_DIR" --json` reports `linked: true` and the Stage relay URL. RA Code then lists the machine and can open it through the relay.
+3. Check that the printed sign-in URL starts with `https://code.riparianai.dev/connect#`, not `https://app.t3.codes`. Approve it in a browser that is signed in to Stage. Run `connect link` in a terminal the first time, because it asks before installing the relay client.
+4. `<cli> connect status --base-dir "$STAGE_HOST_DIR" --json` reports `linked: true` and the Stage relay URL. RA Code then lists the machine and can open it through the relay. Wait until `status` reports the machine reachable before you open it: a Mac that looks up the new `stage-*.racoderelay.io` host too early caches the miss for up to 40 minutes (RIP-280).
 5. For SSH or headless hosts, `<cli> connect login --headless` signs in with the Clerk device authorization grant.
 
 ### 6. Revocation within 30 seconds
@@ -146,6 +146,8 @@ The last command must return `401` with `cache-control: no-store` and `"reason":
 2. From a different client (for example `https://code.riparianai.dev` → **Manage account** → **RA Connect**), deregister the machine. Note the time as T0.
 3. Watch `<cli> connect status --base-dir "$STAGE_HOST_DIR" --json` until it reports `revoked: true` (T1). Watch RA Code until the session drops (T2).
 4. Both T1 − T0 and T2 − T0 must be at most 30 seconds. Hosts poll the link status every 15 seconds while a cloud-connect session is active, and the relay checks the credential uncached. A probe with the old credential must return `401`.
+
+Deregistering a machine that is still online currently shows "Could not deregister environment" (`upstream_unavailable`), because Cloudflare won't delete a tunnel with live connectors. The link is still revoked, so time T0 from the click (RIP-279).
 
 ### Cleanup
 
