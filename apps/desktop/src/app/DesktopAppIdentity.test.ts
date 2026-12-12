@@ -35,6 +35,7 @@ interface ElectronAppCalls {
   readonly setAboutPanelOptions: Array<Electron.AboutPanelOptionsOptions>;
   readonly setDockIcon: string[];
   readonly setName: string[];
+  readonly protocolClients?: string[];
 }
 
 const layerElectronApp = (calls: ElectronAppCalls) =>
@@ -59,7 +60,11 @@ const layerElectronApp = (calls: ElectronAppCalls) =>
       }),
     setAppUserModelId: () => Effect.void,
     getAppMetrics: Effect.succeed([]),
-    setAsDefaultProtocolClient: () => Effect.succeed(true),
+    setAsDefaultProtocolClient: (protocol) =>
+      Effect.sync(() => {
+        calls.protocolClients?.push(protocol);
+        return true;
+      }),
     setDesktopName: () => Effect.void,
     setDockIcon: (iconPath) =>
       Effect.sync(() => {
@@ -181,6 +186,47 @@ describe("DesktopAppIdentity", () => {
           assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "RA Code");
         }),
         { calls, environment },
+      );
+    },
+  );
+
+  it.effect("gives On-Prem its own profile and never adopts a Cloud or V1 profile", () =>
+    withIdentity(
+      Effect.gen(function* () {
+        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        assert.equal(
+          yield* identity.resolveUserDataPath,
+          "/Users/alice/Library/Application Support/racode-onprem-v2",
+        );
+        assert.equal(environment.baseDir, "/Users/alice/.racode-onprem");
+        assert.equal(environment.appUserModelId, "ai.riparian.racode.onprem");
+        assert.equal(environment.displayName, "RA Code On-Prem");
+      }),
+      { legacyPathExists: true, environment: { riparianEdition: "onprem" } },
+    ),
+  );
+
+  it.effect.each([
+    { platform: "win32", edition: "onprem", expected: ["racode-onprem"] },
+    { platform: "darwin", edition: "onprem", expected: ["racode-onprem"] },
+    { platform: "linux", edition: "onprem", expected: [] },
+    { platform: "win32", edition: "cloud", expected: [] },
+  ] as const)(
+    "registers the $edition scheme on $platform without Clerk",
+    ({ platform, edition, expected }) => {
+      const calls: ElectronAppCalls = {
+        setAboutPanelOptions: [],
+        setDockIcon: [],
+        setName: [],
+        protocolClients: [],
+      };
+      return withIdentity(
+        Effect.gen(function* () {
+          yield* (yield* DesktopAppIdentity.DesktopAppIdentity).configure;
+          assert.deepEqual(calls.protocolClients, [...expected]);
+        }),
+        { calls, environment: { platform, riparianEdition: edition } },
       );
     },
   );

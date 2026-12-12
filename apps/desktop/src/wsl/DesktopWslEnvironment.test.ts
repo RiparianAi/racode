@@ -21,6 +21,7 @@ import {
   parseResolvedPath,
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
+  wslT3HomeLine,
 } from "./DesktopWslEnvironment.ts";
 
 // The install script only fails the way this file cares about when a real shell
@@ -312,6 +313,47 @@ const isAvailable = (
     ),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, registrySpawner(serviceKeys)),
   );
+
+describe("WSL home per edition", () => {
+  it("keeps Cloud on the server default and gives On-Prem its own home in the same distro", () => {
+    expect(wslT3HomeLine("cloud")).toBe(`printf 't3Home:%s\\n' "\${T3CODE_HOME:-}"`);
+    expect(wslT3HomeLine("onprem")).toBe(
+      `printf 't3Home:%s\\n' "\${T3CODE_HOME:-$HOME/.racode-onprem}"`,
+    );
+    const cloudPrune = buildWslRuntimePruneScript("sha256-current", null, "cloud");
+    const onPremPrune = buildWslRuntimePruneScript("sha256-current", null, "onprem");
+    const cloudInstall = buildWslRuntimeInstallScript(null, "sha256-current", "a", null, "cloud");
+    const onPremInstall = buildWslRuntimeInstallScript(null, "sha256-current", "a", null, "onprem");
+    for (const script of [cloudPrune, cloudInstall]) {
+      expect(script).toContain('runtime_parent="$HOME/.t3/wsl-runtime"');
+    }
+    for (const script of [onPremPrune, onPremInstall]) {
+      expect(script).toContain('runtime_parent="$HOME/.racode-onprem/wsl-runtime"');
+      expect(script).not.toContain("$HOME/.t3/");
+    }
+  });
+});
+
+describe("WSL probe fallback", () => {
+  const shAvailable = NodeChildProcess.spawnSync("sh", ["-c", "exit 0"]).status === 0;
+
+  it.runIf(shAvailable)("keeps the edition's home when the login shell fails", () => {
+    const probe = (edition: "cloud" | "onprem") =>
+      NodeChildProcess.spawnSync("sh", ["-s"], {
+        input: [
+          "unset T3CODE_HOME",
+          "bash() { return 1; }",
+          buildWslRuntimeProbeScript(edition),
+        ].join("\n"),
+        encoding: "utf8",
+        env: { HOME: "/home/riparian", PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      }).stdout;
+    const onPrem = probe("onprem");
+    expect(parseResolvedPath(onPrem)).not.toBeNull();
+    expect(onPrem).toContain("t3Home:/home/riparian/.racode-onprem\n");
+    expect(probe("cloud")).toContain("t3Home:\n");
+  });
+});
 
 describe("makeIsAvailable", () => {
   it.effect("needs a registered WSL service, not just the System32 install stub", () =>

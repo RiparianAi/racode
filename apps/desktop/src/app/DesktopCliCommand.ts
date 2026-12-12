@@ -88,6 +88,7 @@ export const make = Effect.gen(function* () {
   const path = environment.path;
   const windows = environment.platform === "win32";
   const launcher = DesktopCliShim.launcherPath(environment);
+  const command = DesktopCliShim.commandName(environment);
   const binDirectory = path.dirname(launcher);
   const ownedPathMarker = path.join(environment.stateDir, "cli-command-path-entry");
   // Written before PATH changes, so a retry can claim an entry whose record failed.
@@ -173,7 +174,7 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  // A Linux package links its own `racode` app binary onto PATH; that is not another CLI.
+  // A Linux package links its own app binary onto PATH under the command's name; that is not another CLI.
   const isAppExecutable = (candidate: string) =>
     Effect.all([fs.realPath(candidate), fs.realPath(appExecutable)]).pipe(
       Effect.map(([resolved, app]) => resolved === app),
@@ -182,7 +183,7 @@ export const make = Effect.gen(function* () {
 
   const firstOnPathWhere = Effect.fn("DesktopCliCommand.firstOnPath")(function* (skipApp: boolean) {
     for (const directory of pathEntries(env.PATH, ":")) {
-      const candidate = path.join(directory, "racode");
+      const candidate = path.join(directory, command);
       if (!(yield* isExecutableFile(candidate))) continue;
       if (skipApp && (yield* isAppExecutable(candidate))) continue;
       return Option.some(candidate);
@@ -197,7 +198,7 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(first) || (yield* runsOurLauncher(first.value))) return Option.none<string>();
     return first;
   });
-  // The app's own racode ahead of the CLI's folder runs instead, so the folder must go in front.
+  // The app's own binary ahead of the CLI's folder runs instead, so the folder must go in front.
   const appRunsFirst = Effect.gen(function* () {
     if (windows) return false;
     const first = yield* firstOnPath;
@@ -220,7 +221,7 @@ export const make = Effect.gen(function* () {
         : Option.none<string>();
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-      const link = path.join(directory, "racode");
+      const link = path.join(directory, command);
       if (yield* isOurLink(link)) return Option.some(link);
     }
     return Option.none<string>();
@@ -379,7 +380,7 @@ export const make = Effect.gen(function* () {
       ...candidates.filter((candidate) => onPath.includes(candidate)),
       ...candidates.filter((candidate) => !onPath.includes(candidate)),
     ])) {
-      const link = path.join(directory, "racode");
+      const link = path.join(directory, command);
       const created = (yield* exists(directory))
         ? yield* writableDirectory(directory)
         : yield* fs.makeDirectory(directory, { recursive: true }).pipe(
@@ -430,7 +431,7 @@ export const make = Effect.gen(function* () {
       return yield* state;
     }
     for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
-      const link = path.join(directory, "racode");
+      const link = path.join(directory, command);
       if (yield* isOurLink(link)) {
         yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
       }
@@ -486,7 +487,7 @@ export const make = Effect.gen(function* () {
       // A t3 that is not ours in these folders, even off PATH, means the user has one already. On
       // Windows the app never writes there, so any t3 there is someone else's.
       for (const directory of userCandidates(environment.homeDirectory)) {
-        for (const name of windows ? ["racode.cmd", "racode.exe"] : ["racode"]) {
+        for (const name of windows ? [`${command}.cmd`, `${command}.exe`] : [command]) {
           const other = path.join(directory, name);
           const present =
             (yield* exists(other)) || Option.isSome(yield* fs.readLink(other).pipe(Effect.option));

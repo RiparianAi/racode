@@ -81,7 +81,62 @@ describe("loadRepoEnv", () => {
     expect(env).not.toHaveProperty("T3CODE_HOSTED_APP_URL");
     expect(env).not.toHaveProperty("VITE_HOSTED_APP_URL");
   });
+
+  it("names the Cloud edition and keeps Cloud values by default", () => {
+    const repoRoot = makeTemporaryDirectory();
+    const env = loadRepoEnv({ baseEnv: CLOUD_BASE_ENV, repoRoot });
+    expect(env).toMatchObject({
+      RIPARIAN_EDITION: "cloud",
+      VITE_CLERK_PUBLISHABLE_KEY: "pk_ci",
+      VITE_HOSTED_APP_URL: "https://app.example.test",
+      VITE_RELAY_OTLP_TRACES_URL: "https://traces.example.test",
+    });
+    expect(loadRepoEnv({ baseEnv: CLOUD_BASE_ENV, repoRoot, edition: "cloud" })).toEqual(env);
+  });
+
+  it("drops every Clerk and Cloud value from an On-Prem build", () => {
+    const repoRoot = makeTemporaryDirectory();
+    NodeFS.writeFileSync(
+      NodePath.join(repoRoot, ".env.local"),
+      "VITE_CLERK_PUBLISHABLE_KEY=pk_local\nRIPARIAN_AUTH_BASE_URL=https://riparian.example.test\n",
+    );
+    for (const env of [
+      loadRepoEnv({ baseEnv: CLOUD_BASE_ENV, repoRoot, edition: "onprem" }),
+      loadRepoEnv({ baseEnv: { ...CLOUD_BASE_ENV, RIPARIAN_EDITION: "onprem" }, repoRoot }),
+    ]) {
+      expect(env).toMatchObject({
+        RIPARIAN_EDITION: "onprem",
+        RIPARIAN_AUTH_MODE: "riparian",
+        VITE_RIPARIAN_AUTH_MODE: "riparian",
+        RIPARIAN_AUTH_BASE_URL: "https://riparian.example.test",
+        T3CODE_SELF_HOSTED_RELAY: "1",
+      });
+      const leaked = Object.keys(env).filter((name) =>
+        /CLERK|HOSTED_APP_URL|RELAY_URL|RELAY_OTLP|RELAY_CLIENT_OTLP/u.test(name),
+      );
+      expect(leaked).toEqual([]);
+    }
+  });
+
+  it("refuses an unknown edition", () => {
+    expect(() =>
+      loadRepoEnv({
+        baseEnv: { RIPARIAN_EDITION: "enterprise" },
+        repoRoot: makeTemporaryDirectory(),
+      }),
+    ).toThrow(/Unknown RA Code edition/u);
+  });
 });
+
+const CLOUD_BASE_ENV = {
+  T3CODE_CLERK_PUBLISHABLE_KEY: "pk_ci",
+  T3CODE_CLERK_JWT_TEMPLATE: "template_ci",
+  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_ci",
+  T3CODE_RELAY_URL: "https://relay.example.test",
+  VITE_HOSTED_APP_URL: "https://app.example.test",
+  T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: "https://traces.example.test",
+  T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: "trace-token",
+};
 
 describe("loadRepoEnv for the On-Prem edition", () => {
   it("drops Clerk and the Cloud relay so the build can't fall back to them", () => {

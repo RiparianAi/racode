@@ -99,6 +99,8 @@
         "src/preview-pip-preload.ts!",
         "src/mac-permission-preload.ts!",
         "src/preview/Annotation.css!",
+        // On-Prem builds alias the Clerk bridges to these stubs in vite.config.ts.
+        "src/riparian/*.onprem.ts!",
       ],
       // The injected runtime resolves Playwright by string; release tooling runs
       // electron-builder from this workspace, outside its package scripts.
@@ -107,7 +109,15 @@
     "apps/web": {
       // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
       // fixtures run under node.
-      "entry": ["src/epubPreviewMain.tsx!", "scripts/warm-dep-cache.ts", "test/fixtures/**/*.mjs"],
+      // vite.config.ts aliases @clerk/react and @clerk/electron/* to these per RA Code edition.
+      "entry": [
+        "src/epubPreviewMain.tsx!",
+        "scripts/warm-dep-cache.ts",
+        "test/fixtures/**/*.mjs",
+        "src/riparian/clerkCompat.tsx!",
+        "src/riparian/clerkCompat.onprem.tsx!",
+        "src/riparian/clerkElectronStub.ts!",
+      ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
       // reports an entire component module when nothing imports it.

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   DEFAULT_CLOUD_MODEL_MANIFEST_URL,
+  pairingAppLinkScheme,
   resolveBuildModelManifestUrl,
   resolveModelManifestUrl,
   resolveRiparianServerBaseUrl,
@@ -226,5 +227,12 @@ describe("resolveTelemetryIngestHost", () => {
         buildEdition: "onprem",
       }),
     ).toBe("https://riparian.corp.internal/ingest");
+  });
+});
+
+describe("pairingAppLinkScheme", () => {
+  it("opens On-Prem pairing links in RA Code On-Prem and leaves Cloud on upstream's scheme", () => {
+    expect(pairingAppLinkScheme(onPrem)).toBe("racode-onprem");
+    expect(pairingAppLinkScheme(cloud)).toBeUndefined();
   });
 });

@@ -5,6 +5,8 @@ import {
   resolveHostedAppChannelLabel,
   resolveWebAppStageLabel,
 } from "./branding.logic";
+import { getRiparianEditionIdentity } from "@t3tools/shared/riparianEdition";
+import { BUILD_RIPARIAN_EDITION } from "./riparian/edition";
 import { resolveRiparianDesktopDownloadUrl } from "./riparian/riparianConfig";
 
 function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
@@ -21,7 +23,9 @@ const hostedAppChannel = import.meta.env.VITE_HOSTED_APP_CHANNEL?.trim().toLower
 export const HOSTED_APP_CHANNEL =
   hostedAppChannel === "latest" || hostedAppChannel === "nightly" ? hostedAppChannel : null;
 export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_CHANNEL);
-export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? "RA Code";
+export const APP_BASE_NAME =
+  injectedDesktopAppBranding?.baseName ??
+  getRiparianEditionIdentity(BUILD_RIPARIAN_EDITION).baseName;
 export const APP_STAGE_LABEL =
   injectedDesktopAppBranding?.stageLabel ??
   resolveWebAppStageLabel({

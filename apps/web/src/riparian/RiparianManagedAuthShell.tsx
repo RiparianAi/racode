@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import { ManagedRelayAuthProvider } from "../cloud/managedAuth";
-import { RiparianAuthProvider } from "./clerkCompat";
+import { RiparianAuthProvider } from "./riparianAuthCore";
 
 /** Lazy-loaded auth shell for Riparian on-prem deployments (never loads @clerk/clerk-js). */
 export default function RiparianManagedAuthShell({

@@ -13,11 +13,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { buildRemoteNodeEnvScript } from "@t3tools/ssh/tunnel";
+import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
 import { satisfiesSemverRange } from "@t3tools/shared/semver";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import { parseWslDistroList, type WslDistro } from "./wslPathParsing.ts";
+import { BUILD_RIPARIAN_EDITION, desktopEditionIdentity } from "../riparian/edition.ts";
 
 const PROCESS_TERMINATE_GRACE = Duration.seconds(1);
 const LIST_TIMEOUT = Duration.seconds(8);
@@ -271,9 +273,13 @@ const WSL_RUNTIME_SELECTION_GRACE_MINUTES = 5;
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
-const runtimeParentAssignment = (t3Home: string | null): string =>
+/** Linux-side home when the distro sets no T3CODE_HOME: the server's `~/.t3` for Cloud, its own for On-Prem. */
+const wslDefaultHomeDirName = (edition: RiparianEdition) =>
+  desktopEditionIdentity(edition).wslHomeDirName ?? ".t3";
+
+const runtimeParentAssignment = (t3Home: string | null, edition: RiparianEdition): string =>
   t3Home === null
-    ? 'runtime_parent="$HOME/.t3/wsl-runtime"'
+    ? `runtime_parent="$HOME/${wslDefaultHomeDirName(edition)}/wsl-runtime"`
     : `runtime_parent=${shellQuote(`${t3Home}/wsl-runtime`)}`;
 
 // A null archive path asks for a staging directory to copy the archive into, unless the cache is ready.
@@ -282,11 +288,12 @@ export const buildWslRuntimeInstallScript = (
   runtimeId: string,
   archiveSha256: string,
   t3Home: string | null,
+  edition: RiparianEdition = BUILD_RIPARIAN_EDITION,
 ): string => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
   const readyCheck = [
     "set -eu",
-    runtimeParentAssignment(t3Home),
+    runtimeParentAssignment(t3Home, edition),
     `runtime_root="$runtime_parent/${safeRuntimeId}"`,
     `ready_marker="$runtime_root/${WSL_RUNTIME_READY_MARKER}"`,
     "runtime_entry_runs() {",
@@ -382,11 +389,15 @@ export const buildWslRuntimeInstallScript = (
 // Two hours exceeds cold-install time while bounding orphan retention.
 const ORPHANED_RUNTIME_SCRATCH_MAX_AGE_MINUTES = 120;
 
-export const buildWslRuntimePruneScript = (runtimeId: string, t3Home: string | null): string => {
+export const buildWslRuntimePruneScript = (
+  runtimeId: string,
+  t3Home: string | null,
+  edition: RiparianEdition = BUILD_RIPARIAN_EDITION,
+): string => {
   const safeRuntimeId = sanitizeWslRuntimeId(runtimeId);
   return [
     "set -eu",
-    runtimeParentAssignment(t3Home),
+    runtimeParentAssignment(t3Home, edition),
     `current_runtime="$runtime_parent/${safeRuntimeId}"`,
     '[ -d "$runtime_parent" ] || exit 0',
     // Serialize pruning so backends cannot select and delete different previous caches.
@@ -453,7 +464,13 @@ const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
 // Capture login-shell PATH because the server launches provider CLIs by name.
 const RESOLVED_PATH_LINE = `printf 'resolvedPath:%s\\n' "$PATH"`;
 // wsl.exe --exec skips the profile, so the server only sees a profile-exported T3CODE_HOME if passed on.
-const T3_HOME_LINE = `printf 't3Home:%s\\n' "\${T3CODE_HOME:-}"`;
+// On-Prem defaults to its own home so it never shares Cloud's `~/.t3` database or runtime cache.
+export const wslT3HomeLine = (edition: RiparianEdition = BUILD_RIPARIAN_EDITION) => {
+  const homeDirName = desktopEditionIdentity(edition).wslHomeDirName;
+  const fallback = homeDirName === null ? "" : `$HOME/${homeDirName}`;
+  return `printf 't3Home:%s\\n' "\${T3CODE_HOME:-${fallback}}"`;
+};
+const T3_HOME_LINE = wslT3HomeLine();
 
 const NODE_PTY_PROBE_SCRIPT = (
   linuxServerDir: string,
@@ -488,8 +505,11 @@ NODE`;
 
 // Resolve version-managed Node for providers without making runtime readiness depend on it.
 // The install script already ran the staged t3, so running it again here only adds a second startup.
-export const buildWslRuntimeProbeScript = () =>
-  `bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${T3_HOME_LINE}`)} 2>/dev/null || ${RESOLVED_PATH_LINE}`;
+// The fallback still names the edition's home, so On-Prem never falls back to Cloud's `~/.t3`.
+export const buildWslRuntimeProbeScript = (edition: RiparianEdition = BUILD_RIPARIAN_EDITION) => {
+  const t3HomeLine = wslT3HomeLine(edition);
+  return `bash -lc ${shellQuote(`${buildWslNodeEnvPreamble()}${RESOLVED_PATH_LINE}\n${t3HomeLine}`)} 2>/dev/null || { ${RESOLVED_PATH_LINE}; ${t3HomeLine}; }`;
+};
 
 const TOOLCHAIN_CHECK_SCRIPT = [
   "for tool in node make g++ python3; do",

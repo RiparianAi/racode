@@ -1,3 +1,4 @@
+import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -14,6 +15,7 @@ import {
   resolveDesktopStateDir,
   type JoinPath,
 } from "./DesktopStatePaths.ts";
+import { desktopEditionIdentity } from "../riparian/edition.ts";
 
 interface EarlyDesktopSettingsInput {
   readonly env: NodeJS.ProcessEnv;
@@ -30,8 +32,13 @@ export interface EarlyLinuxElectronOptions {
   readonly passwordStore: LinuxPasswordStoreSwitch | null;
 }
 
-export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
-  isDevelopment ? "ai.riparian.RACode.Development.desktop" : "ai.riparian.RACode.desktop";
+export const resolveLinuxDesktopEntryName = (
+  isDevelopment: boolean,
+  edition?: RiparianEdition,
+): string => {
+  const identity = desktopEditionIdentity(edition);
+  return isDevelopment ? identity.devLinuxDesktopEntryName : identity.linuxDesktopEntryName;
+};
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();

@@ -3,6 +3,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
+import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
+
+import { desktopEditionIdentity } from "../riparian/edition.ts";
 
 export class DesktopUserDataInitializationError extends Schema.TaggedError<DesktopUserDataInitializationError>()(
   "DesktopUserDataInitializationError",
@@ -36,13 +39,17 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     readonly appDataDirectory: string;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
+    readonly riparianEdition?: RiparianEdition;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const identity = desktopEditionIdentity(input.riparianEdition);
     const names = input.isDevelopment
-      ? { current: "racode-dev", legacy: "RA Code (Dev)" }
-      : { current: "racode-v2", legacy: "RA Code (Alpha)" };
+      ? { current: identity.devUserDataDirName, legacy: identity.legacyDevUserDataDirName }
+      : { current: identity.userDataDirName, legacy: identity.legacyUserDataDirName };
     const destinationPath = path.join(input.appDataDirectory, names.current);
+    // On-Prem never imports a Cloud profile.
+    if (names.legacy === null) return destinationPath;
     const legacyPath = path.join(input.appDataDirectory, names.legacy);
     const inspect = (resourcePath: string) =>
       fs
@@ -62,7 +69,7 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     const legacyState = path.join(legacyPath, "Local State");
     const sourceState = (yield* inspect(legacyState))
       ? legacyState
-      : path.join(input.appDataDirectory, "racode", "Local State");
+      : path.join(input.appDataDirectory, identity.packageName, "Local State");
     if (!(yield* inspect(sourceState))) return destinationPath;
     // Windows safeStorage keys live here. Copy only these preferences, never locked databases.
     const state = yield* fs

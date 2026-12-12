@@ -11,6 +11,11 @@ export interface MainWindowRequestHeaderPolicy {
   readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
+  /**
+   * RA Code On-Prem's configured Riparian server and relay origins. Their CORS echoes the desktop
+   * origin only when the request carries it.
+   */
+  readonly preservedOrigins?: ReadonlyArray<string> | undefined;
 }
 
 export interface MainWindowRequestHeaderDetails {
@@ -77,6 +82,7 @@ function shouldPreserveOriginHeader(policy: MainWindowRequestHeaderPolicy, url: 
   ) {
     return true;
   }
+  if (policy.preservedOrigins?.includes(toHttpOrigin(url))) return true;
   if (!policy.isDevelopment) return false;
   if (policy.devServerOrigin !== undefined && toHttpOrigin(url) === policy.devServerOrigin) {
     return true;

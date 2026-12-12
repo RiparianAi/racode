@@ -12,7 +12,10 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts";
 import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
+import { loadRepoEnv } from "../../../scripts/lib/public-config.ts";
+import { writeRiparianEditionStamp } from "../../../scripts/lib/riparian-edition-bundle.ts";
 import rootPackageJson from "../../../package.json" with { type: "json" };
+import { resolveBuildRiparianEdition } from "@t3tools/shared/riparianEdition";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import {
   ServerCliBootstrapTooLargeError,
@@ -159,6 +162,11 @@ const buildExeCmd = Command.make(
           bytes: Number(bootstrapBytes),
         });
       }
+      // A SEA build takes one chunk, so the executable's edition stamp is written beside it here.
+      yield* writeRiparianEditionStamp(
+        path.join(serverDir, "dist-exe"),
+        resolveBuildRiparianEdition(loadRepoEnv()),
+      );
       yield* Effect.log(
         "[cli] Built dist-exe/t3 (expects client/, resource-monitor/, and the runtime-external node_modules beside it; scripts/build-cli-archive.ts assembles that tree)",
       );

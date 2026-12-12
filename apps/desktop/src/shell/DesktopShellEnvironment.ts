@@ -29,6 +29,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { RIPARIAN_ONPREM_OWNED_ENV_NAMES } from "../riparian/DesktopRiparianConfig.ts";
 
 type EnvironmentPatch = Record<string, string>;
 
@@ -144,6 +145,8 @@ const WINDOWS_PROFILE_ENV_NAMES = [
   "DO_NOT_TRACK",
   ...RIPARIAN_BACKEND_ENV_NAMES,
 ] as const;
+const isOnPremOwnedEnvName = (name: string) =>
+  (RIPARIAN_ONPREM_OWNED_ENV_NAMES as ReadonlyArray<string>).includes(name);
 const LOCALE_ENV_NAMES = ["LANG", "LC_ALL", "LC_CTYPE"] as const;
 const ANDROID_SDK_ENV_NAMES = ["ANDROID_HOME", "ANDROID_SDK_ROOT"] as const;
 const FALLBACK_LC_CTYPE = "en_US.UTF-8";
@@ -789,10 +792,18 @@ export const make = Effect.gen(function* () {
     Option.Option<{ readonly patch: ShellEnvironmentPatch; readonly pathTrusted: boolean }>
   >(Option.none());
   const publish = Effect.fn("desktop.shellEnvironment.publish")(function* (
-    patch: ShellEnvironmentPatch,
+    shellPatch: ShellEnvironmentPatch,
     discovered = false,
   ) {
-    applyShellEnvironment(env, patch, environment.platform);
+    applyShellEnvironment(env, shellPatch, environment.platform);
+    // On-Prem backends get these from the desktop's server config at launch, so a shell snapshot
+    // never sets or clears them on a running backend.
+    const patch: ShellEnvironmentPatch =
+      environment.riparianEdition === "onprem"
+        ? Object.fromEntries(
+            Object.entries(shellPatch).filter(([name]) => !isOnPremOwnedEnvName(name)),
+          )
+        : shellPatch;
     const message: DesktopShellEnvironmentSnapshot = {
       version: 1,
       type: "shellEnvironment",

@@ -44,6 +44,17 @@ describe("Codex desktop handoff", () => {
       returnUrl: input.returnUrl,
     });
   });
+  it("hands RA Code On-Prem sign-ins to its own scheme", () => {
+    const onPrem = { ...input, returnUrl: "racode-onprem://app/welcome#agents:remote-environment" };
+    const link = codexAuthHandoffUrl(onPrem, false, "onprem");
+    expect(new URL(link).protocol).toBe("racode-onprem:");
+    expect(readCodexAuthHandoff(link, false)).toEqual(onPrem);
+    expect(readCodexAuthHandoff(link, true)).toBeUndefined();
+    const devLink = codexAuthHandoffUrl(onPrem, true, "onprem");
+    expect(new URL(devLink).protocol).toBe("racode-onprem-dev:");
+    expect(readCodexAuthHandoff(devLink, true)).toEqual(onPrem);
+    expect(new URL(codexAuthHandoffUrl(input)).protocol).toBe("t3code:");
+  });
   it("rejects other handlers, schemes, arbitrary return sites, and non-OpenAI authorization", () => {
     const link = codexAuthHandoffUrl(input);
     expect(readCodexAuthHandoff(link, true)).toBeUndefined();
