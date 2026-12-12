@@ -50,6 +50,13 @@ on:
           fails while apps/*/keys/prod.pub hold no key) or stage (a prerelease never pinned for production).
         required: false
         default: ""
+      draft_only:
+        description: >-
+          onprem-release only. Upload the release as a draft and leave it unpublished, so it creates
+          no tag and stays visible only to maintainers; its build artifacts expire after a day.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -121,6 +128,7 @@ jobs:
       ref: ${{ steps.plan.outputs.ref }}
       tag: ${{ steps.plan.outputs.tag }}
       key_set: ${{ steps.plan.outputs.key_set }}
+      draft_only: ${{ steps.plan.outputs.draft_only }}
       nightly_version: ${{ steps.promotion.outputs.nightly_version }}
       sha256sums_sha256: ${{ steps.promotion.outputs.sha256sums_sha256 }}
       pinned: ${{ steps.promotion.outputs.pinned }}
@@ -157,6 +165,7 @@ jobs:
           INPUT_NIGHTLY_VERSION: ${{ inputs.nightly_version }}
           INPUT_COMMIT: ${{ inputs.commit }}
           INPUT_KEY_SET: ${{ inputs.key_set }}
+          INPUT_DRAFT_ONLY: ${{ inputs.draft_only }}
           STABLE_VERSION: ${{ steps.promotion.outputs.stable_version }}
           PROMOTED_COMMIT: ${{ steps.promotion.outputs.commit }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -164,6 +173,13 @@ jobs:
           set -euo pipefail
           out() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
           stable_re='^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$'
+          draft_only="${INPUT_DRAFT_ONLY:-false}"
+          [[ "$draft_only" == true || "$draft_only" == false ]] || { echo "::error::draft_only must be true or false."; exit 1; }
+          if [[ "$draft_only" == true && "$MODE" != onprem-release ]]; then
+            echo "::error::draft_only is only for onprem-release."
+            exit 1
+          fi
+          out draft_only "$draft_only"
           if [[ "$EVENT" == push ]]; then
             git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*' 'refs/tags/riparian-stage-v*' \
               | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/tags"
@@ -558,7 +574,7 @@ jobs:
           name: release-unsigned
           path: release/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ needs.plan.outputs.draft_only == 'true' && 1 || 7 }}
           compression-level: 0
 
   sign_desktop_manifests:
@@ -866,6 +882,7 @@ jobs:
 
       # Creates the release as a draft, uploads every asset, then publishes it, so a failed run
       # leaves a draft to retry. A published release, or a tag on another commit, is never changed.
+      # With draft_only it stops at the draft: GitHub creates the tag only when a release is published.
       - name: Publish GitHub Release
         shell: bash
         env:
@@ -873,6 +890,7 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           TARGET: ${{ needs.plan.outputs.ref }}
           KEY_SET: ${{ needs.plan.outputs.key_set }}
+          DRAFT_ONLY: ${{ needs.plan.outputs.draft_only }}
           NOTES: >-
             On-Prem edition of RA Code (RiparianAi Code): desktop installers and self-contained
             `t3` CLI archives that sign in to your Riparian server and pair with its relay
@@ -881,6 +899,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$KEY_SET" == prod || "$KEY_SET" == stage ]] || { echo "::error::Unknown key set '$KEY_SET'."; exit 1; }
+          [[ "$DRAFT_ONLY" == true || "$DRAFT_ONLY" == false ]] || { echo "::error::Unknown draft_only '$DRAFT_ONLY'."; exit 1; }
           title="RiparianAi Code (RA Code) On-Prem ${TAG}"
           notes="$NOTES"
           flags=(--latest=false)
@@ -908,5 +927,9 @@ jobs:
               --draft \
               --title "$title" \
               --notes "$notes"
+          fi
+          if [[ "$DRAFT_ONLY" == true ]]; then
+            echo "::notice::Left $TAG as an unpublished draft (draft_only). Publishing it creates the tag: gh release edit $TAG --draft=false ${flags[*]}"
+            exit 0
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --target "$TARGET" --draft=false --title "$title" --notes "$notes" "${flags[@]}"

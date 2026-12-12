@@ -432,6 +432,7 @@ NodeTest.test("plan defaults On-Prem to the prod keys and refuses them while the
     tag = "v0.1.16-onprem.1",
     update = empty,
     release = empty,
+    draftOnly = "false",
   }) => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "riparian-plan-"));
     try {
@@ -461,6 +462,7 @@ NodeTest.test("plan defaults On-Prem to the prod keys and refuses them while the
           INPUT_VERSION: version,
           INPUT_TAG: tag,
           INPUT_KEY_SET: keySet,
+          INPUT_DRAFT_ONLY: draftOnly,
           INPUT_NIGHTLY_VERSION: "",
           INPUT_COMMIT: "",
           STABLE_VERSION: "0.1.16",
@@ -496,7 +498,36 @@ NodeTest.test("plan defaults On-Prem to the prod keys and refuses them while the
   fails({ keySet: "stage", tag: "v0.1.160" }, "a tag that only starts with the version");
   fails({ mode: "promote-stable", keySet: "stage", tag: "" }, "key_set on promote-stable");
   NodeAssert.equal(keySetOf({ mode: "promote-stable", tag: "" }), "stage");
+
+  NodeAssert.equal(run({ keySet: "stage" }).outputs.draft_only, "false");
+  NodeAssert.equal(run({ keySet: "stage", draftOnly: "" }).outputs.draft_only, "false");
+  NodeAssert.equal(run({ keySet: "stage", draftOnly: "true" }).outputs.draft_only, "true");
+  fails({ keySet: "stage", draftOnly: "yes" }, "draft_only that isn't a boolean");
+  fails({ mode: "promote-stable", tag: "", draftOnly: "true" }, "draft_only on promote-stable");
 });
+
+NodeTest.test(
+  "draft_only is an onprem-release input that keeps the release a short-lived draft",
+  () => {
+    NodeAssert.match(
+      header,
+      /^ {6}draft_only:\n {8}description: >-\n(?: {10}.*\n)+ {8}required: false\n {8}type: boolean\n {8}default: false\n/m,
+    );
+    NodeAssert.match(jobs.plan, /^ {6}draft_only: \$\{\{ steps\.plan\.outputs\.draft_only \}\}$/m);
+    NodeAssert.equal(
+      stepEnvOf(stepNamed(jobs.plan, "Plan")).INPUT_DRAFT_ONLY,
+      "${{ inputs.draft_only }}",
+    );
+    NodeAssert.equal(
+      stepEnvOf(stepNamed(jobs.publish_onprem_release, "Publish GitHub Release")).DRAFT_ONLY,
+      "${{ needs.plan.outputs.draft_only }}",
+    );
+    NodeAssert.match(
+      jobs.assemble_and_verify,
+      /name: release-unsigned\n(?: {10}.*\n)*? {10}retention-days: \$\{\{ needs\.plan\.outputs\.draft_only == 'true' && 1 \|\| 7 \}\}\n/,
+    );
+  },
+);
 
 NodeTest.test(
   "publish_onprem_release never changes a published release and labels non-prod builds",
@@ -509,6 +540,7 @@ NodeTest.test(
       release = "none",
       tagSha = "",
       tagLookupError = "Not Found (HTTP 404)",
+      draftOnly = "false",
     }) => {
       const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onprem-publish-"));
       try {
@@ -539,6 +571,7 @@ esac
             TAG: tag,
             TARGET: "a".repeat(40),
             KEY_SET: keySet,
+            DRAFT_ONLY: draftOnly,
             NOTES: "On-Prem edition of RA Code.",
             FAKE_RELEASE: release,
             FAKE_TAG_SHA: tagSha,
@@ -601,6 +634,30 @@ esac
       ["release upload", "release edit"],
     );
     NodeAssert.match(writes(r.calls)[0], /--clobber/);
+
+    r = run({ keySet: "stage", draftOnly: "true" });
+    NodeAssert.equal(r.status, 0, r.stdout);
+    NodeAssert.deepEqual(
+      writes(r.calls).map((c) => c.split(" ").slice(0, 2).join(" ")),
+      ["release create"],
+    );
+    NodeAssert.match(writes(r.calls)[0], /--draft /);
+    NodeAssert.match(r.stdout, /unpublished draft.*--draft=false --latest=false --prerelease$/m);
+
+    r = run({ keySet: "stage", draftOnly: "true", release: "draft" });
+    NodeAssert.equal(r.status, 0, r.stdout);
+    NodeAssert.deepEqual(
+      writes(r.calls).map((c) => c.split(" ").slice(0, 2).join(" ")),
+      ["release upload"],
+    );
+
+    r = run({ keySet: "stage", draftOnly: "true", release: "published" });
+    NodeAssert.equal(r.status, 1);
+    NodeAssert.deepEqual(writes(r.calls), []);
+
+    r = run({ keySet: "stage", draftOnly: "" });
+    NodeAssert.equal(r.status, 1);
+    NodeAssert.deepEqual(writes(r.calls), []);
   },
 );
 
