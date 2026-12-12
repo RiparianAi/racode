@@ -49,7 +49,7 @@ const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../.
 
 /** Cloud-only build inputs (Clerk, the hosted app, the Cloud relay and its tracing) On-Prem drops. */
 const CLOUD_ONLY_ENV_NAME =
-  /^(?:(?:T3CODE|VITE|EXPO_PUBLIC)_CLERK_|VITE_HOSTED_APP_URL$|(?:T3CODE|VITE)_(?:T3CODE_)?RELAY_URL$|VITE_RELAY_OTLP_TRACES_|T3CODE_RELAY_CLIENT_OTLP_TRACES_)/u;
+  /^(?:(?:T3CODE|VITE|EXPO_PUBLIC)_CLERK_|(?:T3CODE|VITE)_HOSTED_APP_URL$|(?:T3CODE|VITE)_(?:T3CODE_)?RELAY_URL$|VITE_RELAY_OTLP_TRACES_|T3CODE_RELAY_CLIENT_OTLP_TRACES_)/u;
 
 /**
  * Root env files and the process environment for a build. The result always names the edition in
