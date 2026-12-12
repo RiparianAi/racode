@@ -12,6 +12,8 @@ const TEST_EXCLUDE = [
   "**/dist/**",
   "**/dist-electron/**",
   "**/.{idea,git,cache,output,temp}/**",
+  // RA Code's release tooling tests run under `node --test`, with no install.
+  "**/scripts/riparian/*.test.mjs",
 ];
 
 // Directories whose tests belong to a package's own test config. desktop also

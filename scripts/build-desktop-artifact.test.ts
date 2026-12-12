@@ -365,7 +365,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.isNull(previewChannel.publish);
       // A GitHub repository in the environment never turns a feed into upstream's releases.
       assert.deepStrictEqual(release.publish, [
-        { provider: "generic", url: "https://app.riparianai.dev/releases/t3code/stable" },
+        {
+          provider: "generic",
+          channel: "latest",
+          url: "https://app.riparianai.dev/releases/t3code/stable",
+        },
       ]);
     }).pipe(
       Effect.provide(
@@ -392,13 +396,21 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           edition,
         ).pipe(Effect.map((config) => config.publish));
       assert.deepStrictEqual(yield* publish("0.0.38-nightly.20261026.3740", "cloud"), [
-        { provider: "generic", url: "https://app.riparian.ai/releases/t3code/nightly" },
+        {
+          provider: "generic",
+          channel: "latest",
+          url: "https://app.riparian.ai/releases/t3code/nightly",
+        },
       ]);
       assert.deepStrictEqual(yield* publish("0.0.37", "cloud"), [
-        { provider: "generic", url: "https://app.riparian.ai/releases/t3code/stable" },
+        {
+          provider: "generic",
+          channel: "latest",
+          url: "https://app.riparian.ai/releases/t3code/stable",
+        },
       ]);
       assert.deepStrictEqual(yield* publish("0.0.37", "onprem"), [
-        { provider: "generic", url: ONPREM_PLACEHOLDER_UPDATE_FEED_URL },
+        { provider: "generic", channel: "latest", url: ONPREM_PLACEHOLDER_UPDATE_FEED_URL },
       ]);
       assert.match(ONPREM_PLACEHOLDER_UPDATE_FEED_URL, /^https:\/\/[^/]+\.invalid\//);
     }).pipe(
@@ -1274,7 +1286,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(onPrem.productName, "RA Code On-Prem");
         assert.equal(onPrem.artifactName, "RA-Code-On-Prem-${version}-${arch}.${ext}");
         assert.deepStrictEqual(onPrem.publish, [
-          { provider: "generic", url: ONPREM_PLACEHOLDER_UPDATE_FEED_URL },
+          { provider: "generic", channel: "latest", url: ONPREM_PLACEHOLDER_UPDATE_FEED_URL },
         ]);
         assert.notDeepEqual(cloud.publish, onPrem.publish);
         for (const key of ["appId", "productName", "artifactName"] as const) {
@@ -1283,6 +1295,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         if (platform === "win") {
           assert.equal(resolveWindowsAppExecutableName("0.0.37", "onprem"), "RA Code On-Prem.exe");
           assert.equal(resolveWindowsAppExecutableName("0.0.37", "cloud"), "RA Code.exe");
+          assert.equal(
+            resolveWindowsAppExecutableName("0.0.38-nightly.20261026.3740", "cloud"),
+            "RA Code (Nightly).exe",
+          );
           assert.equal(
             resolveWindowsAppExecutableName("0.0.37", "onprem"),
             `${String(onPrem.productName)}.exe`,
