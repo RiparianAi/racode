@@ -696,9 +696,21 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          tip="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)"
+          repo="https://github.com/${GITHUB_REPOSITORY}.git"
+          tip="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
           if [[ "$tip" != "$GITHUB_SHA" ]]; then
             echo "::notice::$GITHUB_SHA is no longer main's tip ($tip); the newer push publishes the nightly."
+            exit 0
+          fi
+          # A stable tagged since plan at or above this X.Y.Z would sort above the nightly.
+          IFS=. read -r major minor patch <<<"${VERSION%%-*}"
+          printf '{"version":"%s.%s.%s"}\n' "$major" "$minor" "$((patch - 1))" > "$RUNNER_TEMP/floor.json"
+          git ls-remote --tags --refs "$repo" 'refs/tags/v*' 'refs/tags/riparian-stage-v*' \
+            | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/tags"
+          latest="$(bash scripts/riparian/nightly-version.sh --package-json "$RUNNER_TEMP/floor.json" \
+            --tags-file "$RUNNER_TEMP/tags" --date 20000101 --run-number 1)"
+          if [[ "${latest%%-*}" != "${VERSION%%-*}" ]]; then
+            echo "::notice::A stable at or above ${VERSION%%-*} was tagged after plan; the next push publishes a nightly above it."
             exit 0
           fi
           mkdir -p pointer

@@ -1,7 +1,9 @@
-// Static checks for riparian-t3code-release.yml, the public repository's only workflow that
+// Checks for riparian-t3code-release.yml, the public repository's only workflow that
 // holds Stage signing keys and R2 credentials. Run with `node --test`; needs no install.
 const NodeAssert = require("node:assert/strict");
+const NodeChildProcess = require("node:child_process");
 const NodeFS = require("node:fs");
+const NodeOS = require("node:os");
 const NodePath = require("node:path");
 const NodeTest = require("node:test");
 
@@ -364,4 +366,49 @@ NodeTest.test("the nightly pointer and On-Prem release keep their contracts", ()
   NodeAssert.match(jobs.record_stable_tag, /riparian-stage-v\$VERSION/);
   NodeAssert.match(jobs.plan, /'refs\/tags\/riparian-stage-v\*'/);
   NodeAssert.doesNotMatch(jobs.publish_onprem_release, /RELEASE_SIGNING|STAGE_RELEASES/);
+});
+
+NodeTest.test("a nightly isn't published below a stable tagged after it was planned", () => {
+  const [publish] = runBlocks(jobs.publish_nightly_r2);
+  const root = NodePath.join(__dirname, "..", "..");
+  const run = (tags, tip = "a".repeat(40)) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nightly-publish-"));
+    try {
+      NodeFS.mkdirSync(NodePath.join(dir, "bin"));
+      NodeFS.mkdirSync(NodePath.join(dir, "scripts/riparian"), { recursive: true });
+      NodeFS.copyFileSync(
+        NodePath.join(root, "scripts/riparian/nightly-version.sh"),
+        NodePath.join(dir, "scripts/riparian/nightly-version.sh"),
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "scripts/riparian/publish-stage-r2.sh"),
+        'echo "$@" > published\n',
+      );
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "bin/git"),
+        `#!/usr/bin/env bash\nif [[ "$2" == --tags ]]; then printf 'x\\trefs/tags/%s\\n' ${tags.join(" ")}; else printf '${tip}\\trefs/heads/main\\n'; fi\n`,
+        { mode: 0o755 },
+      );
+      const result = NodeChildProcess.spawnSync("bash", ["-c", publish], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${NodePath.join(dir, "bin")}:${process.env.PATH}`,
+          GITHUB_REPOSITORY: "RiparianAi/racode",
+          GITHUB_SHA: "a".repeat(40),
+          RUNNER_TEMP: dir,
+          VERSION: "0.1.16-nightly.20261211.5",
+        },
+      });
+      NodeAssert.equal(result.status, 0, result.stderr);
+      return NodeFS.existsSync(NodePath.join(dir, "published"));
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  NodeAssert.equal(run(["v0.1.15", "riparian-stage-v0.1.15", "v0.1.16-nightly.1"]), true);
+  NodeAssert.equal(run(["v0.1.15", "riparian-stage-v0.1.16"]), false);
+  NodeAssert.equal(run(["v0.2.0"]), false);
+  NodeAssert.equal(run(["v0.1.15"], "b".repeat(40)), false);
 });
