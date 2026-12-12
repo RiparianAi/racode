@@ -15,9 +15,9 @@ import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as Schema from "effect/Schema";
 
-import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
-
 import * as ProcessRunner from "../processRunner.ts";
+import { resolveRuntimeReleaseSource, RiparianServerUpdateBuild } from "../riparian/updateFeed.ts";
+import { readServiceEnvOnPremEntries } from "./riparianCliAuth.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
@@ -721,7 +721,7 @@ export class BootServiceDowngradeRefusedError extends Schema.TaggedError<BootSer
   },
 ) {
   override get message(): string {
-    return `Refusing to replace t3@${this.installedVersion} with older t3@${this.targetVersion}. Run the command again with --allow-downgrade to continue.`;
+    return `Refusing to replace t3@${this.installedVersion} with older t3@${this.targetVersion}. RA Code never installs an older release; run \`t3 update\` to move this CLI forward instead.`;
   }
 }
 
@@ -784,8 +784,8 @@ export interface BootServiceStatus {
 export class BootService extends Context.Service<
   BootService,
   {
+    /** Never installs an older t3 over a newer installed service. */
     readonly install: (options?: {
-      readonly allowDowngrade?: boolean;
       readonly start?: boolean;
     }) => Effect.Effect<BootServicePlan, BootServiceError>;
     /**
@@ -823,9 +823,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const arch = yield* HostProcess.Architecture;
   const uid = yield* HostProcess.UserId;
   const httpClient = yield* HttpClient.HttpClient;
-  const releaseBaseUrl = Option.getOrUndefined(
-    yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option),
-  );
+  const releaseSource = yield* resolveRuntimeReleaseSource({
+    env: yield* HostProcess.Environment,
+    serviceEnv: yield* Effect.try(() => readServiceEnvOnPremEntries(input.baseDir)).pipe(
+      Effect.orElseSucceed(() => ({})),
+    ),
+    version: input.cliVersion,
+    build: yield* RiparianServerUpdateBuild,
+  });
   const homeDir = yield* Config.String(platform === "win32" ? "USERPROFILE" : "HOME").pipe(
     Config.withDefault(""),
   );
@@ -1317,7 +1322,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     runSteps(handoff.prepare).pipe(Effect.andThen(stopForRestart(handoff.restart, true)));
 
   const install = Effect.fn("cloud.boot_service.install")(function* (options?: {
-    readonly allowDowngrade?: boolean;
     readonly start?: boolean;
   }) {
     let manager = yield* requireManager;
@@ -1364,7 +1368,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       httpClient,
       platform,
       arch,
-      releaseBaseUrl,
+      ...releaseSource,
       validate: (runtime) =>
         runner
           .run({
@@ -1430,7 +1434,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         "--base-dir",
         // systemd expands $VAR in arguments (not in the executable path).
         input.baseDir.replaceAll("$", () => "$$"),
-        ...(options?.allowDowngrade === true ? ["--allow-downgrade"] : []),
       ]);
       const unit = yield* readUnit().pipe(
         Effect.mapError((cause) => new BootServiceInstallError({ cause })),
@@ -1479,7 +1482,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
             if (
               currentlyInstalled &&
               installedVersion !== undefined &&
-              options?.allowDowngrade !== true &&
               compareExactServiceVersions(input.cliVersion, installedVersion) < 0
             ) {
               return yield* new BootServiceDowngradeRefusedError({
