@@ -5,12 +5,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { fromYaml } from "@t3tools/shared/schemaYaml";
 
 import {
   awaitCliNotarization,
@@ -234,26 +232,6 @@ const RIPARIAN_CLI_ARCHIVES = [
   { platform: "win", arch: "x64", alias: "t3-cli-win32-x64.zip" },
 ] as const;
 
-const decodeReleaseWorkflow = Schema.decodeEffect(
-  fromYaml(
-    Schema.Struct({
-      jobs: Schema.Record(
-        Schema.String,
-        Schema.Struct({
-          steps: Schema.optional(
-            Schema.Array(
-              Schema.Struct({
-                name: Schema.optional(Schema.String),
-                run: Schema.optional(Schema.String),
-              }),
-            ),
-          ),
-        }),
-      ),
-    }),
-  ),
-);
-
 it.layer(NodeServices.layer)("build-cli-archive release names", (it) => {
   it("names every CLI archive Riparian's installers alias", () => {
     assert.deepStrictEqual(
@@ -270,51 +248,31 @@ it.layer(NodeServices.layer)("build-cli-archive release names", (it) => {
   });
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-    "publishes t3-cli-<platform> aliases and checksums beside the RA Code installers",
+    "lists every installer, latest*.yml, signature, blockmap and t3-cli-<platform> alias in SHA256SUMS",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const workflow = yield* decodeReleaseWorkflow(
-          yield* fs.readFileString(
-            path.join(import.meta.dirname, "../.github/workflows/riparian-t3code-release.yml"),
-          ),
-        );
-        const collect = Object.values(workflow.jobs)
-          .flatMap((job) => job.steps ?? [])
-          .find((step) => step.name === "Collect release assets")?.run;
-        assert.isDefined(collect);
-
+        const fixtures = path.join(import.meta.dirname, "riparian/test-fixtures.mjs");
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-release-assets-" });
-        const seed = Effect.fn("seed")(function* (directory: string, name: string) {
-          yield* fs.makeDirectory(path.join(root, "downloaded", directory), { recursive: true });
-          yield* fs.writeFileString(path.join(root, "downloaded", directory, name), name);
-        });
-        for (const { platform, arch } of RIPARIAN_CLI_ARCHIVES) {
-          yield* seed(`cli-${platform}-${arch}`, cliArchiveFileName("1.2.3", platform, arch));
+        const assets = path.join(root, "release");
+        // riparian-t3code-release.yml's assemble, sign and checksum steps, on throwaway keys.
+        const keys = path.join(root, "keys");
+        for (const args of [
+          ["keys", "--out", keys],
+          ["release", "--out", assets, "--version", "1.2.3", "--channel", "stable", "--keys", keys],
+        ]) {
+          const node = yield* spawner.spawn(
+            ChildProcess.make("node", [fixtures, ...args], {
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "pipe",
+            }),
+          );
+          assert.equal(Number(yield* node.exitCode), 0);
         }
-        const installers = [
-          "RA-Code-1.2.3-arm64.dmg",
-          "RA-Code-1.2.3-x64.exe",
-          "RA-Code-1.2.3-x86_64.AppImage",
-          "RA-Code-1.2.3-amd64.deb",
-        ];
-        for (const installer of installers) yield* seed("desktop-release", installer);
-        yield* seed("desktop-release", "latest-mac.yml");
-        yield* seed("desktop-release", "RA-Code-1.2.3-x64.exe.blockmap");
 
-        const bash = yield* spawner.spawn(
-          ChildProcess.make("bash", ["-c", collect!], {
-            cwd: root,
-            stdin: "ignore",
-            stdout: "ignore",
-            stderr: "pipe",
-          }),
-        );
-        assert.equal(Number(yield* bash.exitCode), 0);
-
-        const assets = path.join(root, "release-assets");
         const sums = new Map(
           (yield* fs.readFileString(path.join(assets, "SHA256SUMS")))
             .trim()
@@ -324,9 +282,20 @@ it.layer(NodeServices.layer)("build-cli-archive release names", (it) => {
               return [name, hash] as const;
             }),
         );
-        for (const installer of installers) assert.isTrue(sums.has(installer), installer);
-        assert.isFalse(sums.has("latest-mac.yml"));
-        assert.isFalse(sums.has("RA-Code-1.2.3-x64.exe.blockmap"));
+        for (const name of [
+          "RA-Code-1.2.3-arm64.dmg",
+          "RA-Code-1.2.3-x64.exe",
+          "RA-Code-x86_64.AppImage",
+          "RA-Code-1.2.3-amd64.deb",
+          "RA-Code-1.2.3-x64.exe.blockmap",
+          "RA-Code-1.2.3-arm64.dmg.blockmap",
+          ...["latest.yml", "latest-mac.yml", "latest-linux.yml", "latest-linux-arm64.yml"].flatMap(
+            (manifest) => [manifest, `${manifest}.sig`],
+          ),
+        ]) {
+          assert.match(sums.get(name) ?? "", /^[0-9a-f]{64}$/u, name);
+        }
+        assert.isFalse(sums.has("SHA256SUMS.sig"));
         for (const { platform, arch, alias } of RIPARIAN_CLI_ARCHIVES) {
           const versioned = cliArchiveFileName("1.2.3", platform, arch);
           assert.equal(

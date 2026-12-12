@@ -45,6 +45,9 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
+        // riparian-t3code-release.yml runs the RA Code release tooling and its
+        // `node --test` suites by path.
+        "riparian/*.mjs",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
       ],
