@@ -1,11 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 
 import {
   computeHasCloudPublicConfig,
+  makeAgentApprovalAppUrlConfig,
   makeCliOAuthConfig,
   makeCloudCliOAuthConfig,
+  makeHostedAppUrlConfig,
   relayUrlConfig,
   resolveConnectEndpointUrl,
   resolveRelayClientTracingConfig,
@@ -75,6 +78,54 @@ it("resolves T3CODE_CONNECT_ENDPOINT_URL direct LAN/VPN origin", () => {
     null,
   );
 });
+
+it.effect("hosted app URLs prefer runtime env, then the build-time origin, then upstream", () =>
+  Effect.gen(function* () {
+    const buildTimeFallback = "https://code.example.test";
+
+    assert.equal(
+      yield* makeHostedAppUrlConfig(buildTimeFallback).pipe(provideEnv({})),
+      "https://code.example.test",
+    );
+    assert.equal(
+      yield* makeHostedAppUrlConfig(buildTimeFallback).pipe(
+        provideEnv({ T3CODE_HOSTED_APP_URL: "https://runtime.example.test/" }),
+      ),
+      "https://runtime.example.test",
+    );
+    assert.equal(yield* makeHostedAppUrlConfig("").pipe(provideEnv({})), "https://app.t3.codes");
+
+    assert.equal(
+      yield* makeAgentApprovalAppUrlConfig({ buildTimeFallback, nightly: true }).pipe(
+        provideEnv({}),
+      ),
+      "https://code.example.test",
+    );
+    assert.equal(
+      yield* makeAgentApprovalAppUrlConfig({ buildTimeFallback: "", nightly: true }).pipe(
+        provideEnv({}),
+      ),
+      "https://nightly.app.t3.codes",
+    );
+    assert.equal(
+      yield* makeAgentApprovalAppUrlConfig({ buildTimeFallback: "", nightly: false }).pipe(
+        provideEnv({}),
+      ),
+      "https://app.t3.codes",
+    );
+  }),
+);
+
+it.effect("rejects hosted app URLs that are not HTTPS origins", () =>
+  Effect.gen(function* () {
+    for (const value of ["http://code.example.test", "https://code.example.test/connect"]) {
+      const exit = yield* Effect.exit(
+        makeHostedAppUrlConfig("").pipe(provideEnv({ T3CODE_HOSTED_APP_URL: value })),
+      );
+      assert.isTrue(Exit.isFailure(exit), value);
+    }
+  }),
+);
 
 const clerkFallback = makeCloudCliOAuthConfig({
   clerkPublishableKeyFallback: "pk_test_Y2xlcmsuZXhhbXBsZS50ZXN0JA==",

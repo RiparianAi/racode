@@ -20,6 +20,7 @@ import {
 } from "./riparianCliAuth.ts";
 
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
+declare const __T3CODE_BUILD_HOSTED_APP_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 declare const __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
@@ -62,6 +63,10 @@ const buildTimeRelayUrl =
   typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
     ? ""
     : (normalizeSecureRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
+const buildTimeHostedAppUrl =
+  typeof __T3CODE_BUILD_HOSTED_APP_URL__ === "undefined"
+    ? ""
+    : (normalizeHostedAppOrigin(__T3CODE_BUILD_HOSTED_APP_URL__) ?? "");
 const buildTimeClerkPublishableKey = readBuildTimeValue(
   typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
     ? undefined
@@ -160,27 +165,40 @@ export const relayUrlConfig = onPremEnvConfig.pipe(
   Config.flatMap((env) => makeRelayUrlConfig(isRiparianAuthMode(env) ? "" : buildTimeRelayUrl)),
 );
 
-export const hostedAppUrlConfig = makePublicValueConfig(
-  "T3CODE_HOSTED_APP_URL",
-  DEFAULT_HOSTED_APP_URL,
-).pipe(Config.mapEffect(validateHostedAppUrl));
-
 const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
+
+export function makeHostedAppUrlConfig(buildTimeFallback = buildTimeHostedAppUrl) {
+  return makePublicValueConfig(
+    "T3CODE_HOSTED_APP_URL",
+    buildTimeFallback || DEFAULT_HOSTED_APP_URL,
+  ).pipe(Config.mapEffect(validateHostedAppUrl));
+}
+
+export const hostedAppUrlConfig = makeHostedAppUrlConfig();
 
 /**
  * Where agent sign-ins on the T3 Connect address are approved. A nightly build defaults to the
  * nightly hosted app, which ships the same approval page; app.t3.codes serves stable.
  */
-export const agentApprovalAppUrlConfig = makePublicValueConfig(
-  "T3CODE_HOSTED_APP_URL",
-  typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" && __T3CODE_BUILD_CHANNEL__ === "nightly"
-    ? NIGHTLY_HOSTED_APP_URL
-    : DEFAULT_HOSTED_APP_URL,
-).pipe(Config.mapEffect(validateHostedAppUrl));
+export function makeAgentApprovalAppUrlConfig({
+  buildTimeFallback = buildTimeHostedAppUrl,
+  nightly = typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" &&
+    __T3CODE_BUILD_CHANNEL__ === "nightly",
+}: {
+  readonly buildTimeFallback?: string;
+  readonly nightly?: boolean;
+} = {}) {
+  return makePublicValueConfig(
+    "T3CODE_HOSTED_APP_URL",
+    buildTimeFallback || (nightly ? NIGHTLY_HOSTED_APP_URL : DEFAULT_HOSTED_APP_URL),
+  ).pipe(Config.mapEffect(validateHostedAppUrl));
+}
 
-function validateHostedAppUrl(value: string) {
+export const agentApprovalAppUrlConfig = makeAgentApprovalAppUrlConfig();
+
+function normalizeHostedAppOrigin(value: string): string | null {
   try {
-    const url = new URL(value);
+    const url = new URL(value.trim());
     const isLoopbackHttp =
       url.protocol === "http:" &&
       (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
@@ -190,20 +208,27 @@ function validateHostedAppUrl(value: string) {
       url.search !== "" ||
       url.hash !== ""
     ) {
-      throw new Error("invalid hosted app origin");
+      return null;
     }
-    return Effect.succeed(url.origin);
+    return url.origin;
   } catch {
-    return Effect.fail(
-      new Config.ConfigError(
-        new Schema.SchemaError(
-          new SchemaIssue.InvalidValue({
-            message: "Hosted app URL must be an absolute HTTPS origin (or HTTP loopback origin).",
-          }),
-        ),
-      ),
-    );
+    return null;
   }
+}
+
+function validateHostedAppUrl(value: string) {
+  const origin = normalizeHostedAppOrigin(value);
+  return origin === null
+    ? Effect.fail(
+        new Config.ConfigError(
+          new Schema.SchemaError(
+            new SchemaIssue.InvalidValue({
+              message: "Hosted app URL must be an absolute HTTPS origin (or HTTP loopback origin).",
+            }),
+          ),
+        ),
+      )
+    : Effect.succeed(origin);
 }
 
 function makePublicValueConfig(name: string, fallback: string) {

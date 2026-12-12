@@ -43,6 +43,7 @@ jobs:
       T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
       T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
       T3CODE_RELAY_URL: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      T3CODE_HOSTED_APP_URL: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       RIPARIAN_AUTH_MODE: ${{ inputs.edition == 'onprem' && 'riparian' || '' }}
       T3CODE_SELF_HOSTED_RELAY: ${{ inputs.edition == 'onprem' && '1' || '' }}
       VITE_HOSTED_APP_URL: ${{ vars.STAGE_HOSTED_APP_URL }}
@@ -108,6 +109,7 @@ jobs:
       clerk_jwt_template: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
       clerk_cli_oauth_client_id: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
       relay_url: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      hosted_app_url: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       label: macOS arm64
       runner: macos-latest
       platform: mac
@@ -131,6 +133,7 @@ jobs:
       clerk_jwt_template: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
       clerk_cli_oauth_client_id: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
       relay_url: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      hosted_app_url: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       label: Linux x64
       runner: ubuntu-24.04
       platform: linux
@@ -154,6 +157,7 @@ jobs:
       clerk_jwt_template: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
       clerk_cli_oauth_client_id: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
       relay_url: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      hosted_app_url: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       label: Linux arm64
       runner: ubuntu-24.04-arm
       platform: linux
@@ -177,6 +181,7 @@ jobs:
       clerk_jwt_template: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
       clerk_cli_oauth_client_id: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
       relay_url: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      hosted_app_url: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       label: Windows x64
       runner: ubuntu-24.04
       verify_runner: windows-latest

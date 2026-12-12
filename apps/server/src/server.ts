@@ -281,7 +281,7 @@ const HTTP_ROUTER_CONFIG = {
 
 // Skip Effect's default 20 s grace; WebSocket scope finalizers already close connections gracefully.
 const HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS = 0;
-const CLOUD_LINK_STATUS_POLL_INTERVAL = Duration.seconds(30);
+const CLOUD_LINK_STATUS_POLL_INTERVAL = Duration.seconds(15);
 const layerResourceAttribution = ResourceAttribution.layer;
 const layerApplicationObservability = EventLoopMonitor.layer.pipe(
   Layer.provideMerge(Observability.layer),

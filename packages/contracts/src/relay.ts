@@ -755,6 +755,15 @@ export class RelayEnvironmentAuth extends HttpApiMiddleware.Service<
   security: { environmentBearer: RelayEnvironmentBearerAuthorization },
 }) {}
 
+/** Same credential as RelayEnvironmentAuth, checked against the database on every request. */
+export class RelayEnvironmentUncachedAuth extends HttpApiMiddleware.Service<
+  RelayEnvironmentUncachedAuth,
+  { provides: RelayEnvironmentPrincipal }
+>()("RelayEnvironmentUncachedAuth", {
+  error: [RelayAuthInvalidError, RelayInternalError],
+  security: { environmentBearer: RelayEnvironmentBearerAuthorization },
+}) {}
+
 const RelayDpopAuthorization = HttpApiSecurity.http({ scheme: "DPoP" }).pipe(
   HttpApiSecurity.annotate(
     OpenApi.Description,
@@ -1366,6 +1375,18 @@ const RelayServerGroup = HttpApiGroup.make("server")
   .annotate(OpenApi.Description, "Environment-authenticated activity publication.")
   .middleware(RelayEnvironmentAuth);
 
+// Hosts poll this to end cloud-connect sessions soon after the link is revoked.
+const RelayServerLinkStatusGroup = HttpApiGroup.make("serverLinkStatus")
+  .add(
+    HttpApiEndpoint.get("getLinkStatus", "/v1/environments/:environmentId/link", {
+      params: Schema.Struct({ environmentId: EnvironmentId }),
+      success: RelayOkResponse,
+      error: RelayAuthAndInternalErrors,
+    }).annotate(OpenApi.Summary, "Check that an environment's link is still active"),
+  )
+  .annotate(OpenApi.Description, "Uncached environment link status for revocation checks.")
+  .middleware(RelayEnvironmentUncachedAuth);
+
 /** Capabilities come from the approved request, so the host cannot widen them here. */
 export const RelayHostRequestLinkRequest = Schema.Struct({ proof: RelayEnvironmentLinkProof });
 export type RelayHostRequestLinkRequest = typeof RelayHostRequestLinkRequest.Type;
@@ -1450,6 +1471,7 @@ export const RelayApi = HttpApi.make("RelayApi")
     RelayTokenGroup,
     RelayDpopClientGroup,
     RelayServerGroup,
+    RelayServerLinkStatusGroup,
     RelayHostEnrollmentGroup,
     RelayHooksGroup,
     RelayMobileTelemetryGroup,
