@@ -128,6 +128,28 @@ on:
         required: false
         default: false
         type: boolean
+      # Riparian build settings, which a called workflow can't read from the
+      # caller's env. Empty leaves each unset, as upstream's release.yml does.
+      riparian_edition:
+        required: false
+        default: ""
+        type: string
+      riparian_key_set:
+        required: false
+        default: ""
+        type: string
+      riparian_install_base_url:
+        required: false
+        default: ""
+        type: string
+      riparian_auth_mode:
+        required: false
+        default: ""
+        type: string
+      self_hosted_relay:
+        required: false
+        default: ""
+        type: string
 
 # electron-builder leaves the default arch (x64) out of the unpacked app's
 # directory name.
@@ -153,6 +175,11 @@ jobs:
       T3CODE_RELAY_URL: ${{ inputs.relay_url }}
       T3CODE_HOSTED_APP_URL: ${{ inputs.hosted_app_url }}
       RIPARIAN_RELEASE: ${{ inputs.riparian_release && '1' || '' }}
+      RIPARIAN_EDITION: ${{ inputs.riparian_edition }}
+      RIPARIAN_KEY_SET: ${{ inputs.riparian_key_set }}
+      VITE_RIPARIAN_INSTALL_BASE_URL: ${{ inputs.riparian_install_base_url }}
+      RIPARIAN_AUTH_MODE: ${{ inputs.riparian_auth_mode }}
+      T3CODE_SELF_HOSTED_RELAY: ${{ inputs.self_hosted_relay }}
     steps:
       # The launch check and the CLI archive smoke test both run the bundle.
       - name: Reject running an untrusted bundle
@@ -905,12 +932,15 @@ jobs:
 
       - name: Verify packaged natives
         shell: bash
+        env:
+          EDITION: ${{ inputs.riparian_edition || 'cloud' }}
         run: |
           set -euo pipefail
           tar -C verify -xf verify/unpacked.tar
           node verify/verify-windows-desktop-artifact.mjs \
             --app-dir "$(cygpath -w "$PWD/verify/$UNPACKED_DIR")" \
-            --arch "${{ inputs.arch }}" --build-version "${{ inputs.version }}" --verbose
+            --arch "${{ inputs.arch }}" --build-version "${{ inputs.version }}" \
+            --edition "$EDITION" --verbose
 
       - name: Smoke-test CLI archive
         if: inputs.cli_archive

@@ -11,7 +11,7 @@ import * as Logger from "effect/Logger";
 import { Command, Flag } from "effect/cli";
 
 import {
-  resolveDesktopProductName,
+  resolveWindowsAppExecutableName,
   verifyWindowsPackagedRuntime,
 } from "./build-desktop-artifact.ts";
 
@@ -23,14 +23,18 @@ const verifyWindowsDesktopArtifactCli = Command.make("verify-windows-desktop-art
   buildVersion: Flag.String("build-version").pipe(
     Flag.withDescription("The artifact's build version."),
   ),
+  edition: Flag.Literals("edition", ["cloud", "onprem"] as const).pipe(
+    Flag.withDescription("The RA Code edition the artifact was built as."),
+    Flag.withDefault("cloud" as const),
+  ),
   verbose: Flag.Boolean("verbose").pipe(Flag.withDefault(false)),
 }).pipe(
   Command.withDescription("Verify a Windows desktop artifact's packaged natives load."),
-  Command.withHandler(({ appDir, arch, buildVersion, verbose }) =>
+  Command.withHandler(({ appDir, arch, buildVersion, edition, verbose }) =>
     Effect.gen(function* () {
       yield* verifyWindowsPackagedRuntime({
         packagedAppDir: appDir,
-        appExecutableName: `${resolveDesktopProductName(buildVersion)}.exe`,
+        appExecutableName: resolveWindowsAppExecutableName(buildVersion, edition),
         targetArch: arch,
         verbose,
       });
