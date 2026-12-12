@@ -102,6 +102,12 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 }
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
+const CLOUD_STAMP = '{"edition":"cloud"}\n';
+const stampRuntime = (dir: string, stamp = CLOUD_STAMP, clientStamp = stamp) => {
+  NodeFS.mkdirSync(NodePath.join(dir, "client"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(dir, "riparian-edition.json"), stamp);
+  NodeFS.writeFileSync(NodePath.join(dir, "client", "riparian-edition.json"), clientStamp);
+};
 
 // The launch's POSIX bootstrap without the account login shell around it, so the
 // test machine's login profile cannot move HOME.
@@ -148,7 +154,9 @@ describe("ssh tunnel scripts", () => {
         runner,
         SshTunnel.buildRemoteT3RunnerScript({
           ...ARCHIVE,
-          releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
+          releaseFeedUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
+          // The download fails before any key is used.
+          releasePublicKeys: ["-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"],
         }),
       );
       const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
@@ -185,6 +193,7 @@ describe("ssh tunnel scripts", () => {
           `#!/bin/sh\ncase "$1" in --version) echo "t3 v${installed}"; exit ${status} ;; *) echo "host t3 $*" ;; esac\n`,
           { mode: 0o755 },
         );
+        stampRuntime(bin);
         const runner = NodePath.join(root, "run-t3.sh");
         NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
         const result = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
@@ -1357,6 +1366,7 @@ const canBind = (port) =>
         );
         yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
         yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);
+        stampRuntime(runtimeDir);
       }
       const readManagedPid = fs
         .readFileString(`${stateDir}/pid`)
