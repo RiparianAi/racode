@@ -44,7 +44,7 @@ This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — Ripar
 
 ## Stage Cloud Sign-In & Relay Verification
 
-Use this to check that the RA Code cloud edition signs in on Stage, pairs a machine with `t3 connect`, and loses its session within 30 seconds when the link is revoked. Stage secrets live in the 1Password Environment **Riparian - Stage**. Never paste them into logs, PRs or Linear.
+Use this to check that the RA Code cloud edition signs in on Stage, pairs a machine with `t3 connect`, and loses its session within 30 seconds when the link is revoked. Stage secrets live in the 1Password vault **Riparian - Stage** (items `Riparian Stage - Cloudflare`, `- PlanetScale`, `- Axiom` and `- Clerk Product`). Read them with `op read` into the environment of the command that needs them. Never paste them into logs, PRs or Linear.
 
 ### Stage endpoints and public config
 
@@ -70,17 +70,51 @@ Check these in the Clerk Dashboard for the Stage instance, or with the Backend A
 
 The web bundle bakes its public config in at build time. Build it with `VITE_CLERK_PUBLISHABLE_KEY`, `VITE_CLERK_JWT_TEMPLATE=t3-relay`, `VITE_CLERK_CLI_OAUTH_CLIENT_ID=Nit5dsbezByDesI0`, `VITE_T3CODE_RELAY_URL=https://relay.riparianai.dev`, `VITE_HOSTED_APP_URL=https://code.riparianai.dev`, `VITE_RIPARIAN_INSTALL_BASE_URL=https://app.riparianai.dev` and `VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL=https://app.riparianai.dev/`.
 
+Build with `vp run --filter @t3tools/web build`. `code.riparianai.dev` is the assets-only Worker `riparian-code-stage`, which has no config in this repository. Upload `apps/web/dist` with Wrangler and a throwaway config that keeps the live settings:
+
+```jsonc
+{
+  "name": "riparian-code-stage",
+  "compatibility_date": "2026-05-01",
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "code.riparianai.dev", "custom_domain": true }],
+}
+```
+
+Note the current version under Workers → `riparian-code-stage` → Deployments before you deploy, and roll back to it if the site breaks.
+
 Check: `https://code.riparianai.dev/connect#state=probe&challenge=probe&port=34338` stays on `/connect`. If it redirects to `/`, the bundle was built without the CLI OAuth client ID.
 
 ### 3. Stage cloud relay (`relay.riparianai.dev`)
 
 The relay is the Alchemy app in `infra/relay/`, deployed from a workstation, not from CI. Before deploying:
 
-1. Load the **Riparian - Stage** Environment. It holds the Cloudflare, PlanetScale, Axiom and Clerk credentials and the Stage overrides (`RELAY_OWNER_STAGE`, `PLANETSCALE_DATABASE_NAME`, `PLANETSCALE_CLUSTER_SIZE`, `PLANETSCALE_REPLICAS`, `HYPERDRIVE_CONNECTION_LIMIT`, `ACCOUNT_EMAIL_ENABLED`, `APNS_ENABLED`, `RELAY_OBSERVABILITY_MINIMAL`, `RELAY_DOMAIN`, `RELAY_API_ZONE_NAME`, `RELAY_TUNNEL_ZONE_NAME`). A missing override falls back to upstream's production defaults, which can resize or re-create the database.
-2. In the Cloudflare dashboard, confirm the Worker on `relay.riparianai.dev`, and note its current version ID as the rollback target.
-3. From `infra/relay/`, run `vp exec alchemy plan --stage <stage>` and confirm that only the Worker script changes.
-4. Deploy with `vp run --filter t3code-relay deploy --stage <stage> --yes --no-input` (no `--` before the flags, or Alchemy reads them as the config path).
-5. Roll back by promoting the noted version under Workers → Versions, or by redeploying the previous commit.
+1. Export the credentials from the **Riparian - Stage** vault: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, `PLANETSCALE_API_TOKEN_ID`, `PLANETSCALE_API_TOKEN` and `PLANETSCALE_ORGANIZATION`, `AXIOM_TOKEN` and `AXIOM_ORG_ID`, and `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` from Clerk Product.
+2. Export the Stage overrides. They are not secret, but the Worker stores them as secret bindings, so you can't read them back from Cloudflare. A missing one falls back to upstream's production defaults, which can resize or re-create the database:
+
+   ```sh
+   CLERK_JWT_AUDIENCE=t3-code-relay
+   RELAY_OWNER_STAGE=stage
+   PLANETSCALE_DATABASE_NAME=t3coderelay-stage
+   PLANETSCALE_CLUSTER_SIZE=PS_5
+   PLANETSCALE_REPLICAS=0
+   HYPERDRIVE_CONNECTION_LIMIT=20
+   ACCOUNT_EMAIL_ENABLED=false
+   APNS_ENABLED=false
+   RELAY_OBSERVABILITY_MINIMAL=true
+   RELAY_DOMAIN=relay.riparianai.dev
+   RELAY_API_ZONE_NAME=riparianai.dev
+   RELAY_TUNNEL_ZONE_NAME=racoderelay.io
+   ```
+
+   Set `T3CODE_RELAY_CLIENT_CONFIG_ENV` to a file outside the repository, so the deploy doesn't write relay tracing tokens into the root `.env`.
+
+3. Note the live version of the Worker `t3coderelay-api-stage-ojrvtwmihtgmcw65` (Workers → Deployments) as the rollback target.
+4. From `infra/relay/`, run `alchemy plan --stage stage --no-input`, and add `--detailed --include <resource>` for anything other than the `Api` Worker that shows a change. Upstream syncs bring new migrations, bindings and tokens, so expect additive changes. Stop if a resource would be replaced or the database settings differ.
+5. Deploy with `vp run --filter t3code-relay deploy --stage stage --yes --no-input` (no `--` before the flags, or Alchemy reads them as the config path).
+6. Roll back by promoting the noted version under Workers → Versions, or by redeploying the previous commit. Migrations only add, so an older Worker still runs against the newer schema.
 
 Then check:
 
