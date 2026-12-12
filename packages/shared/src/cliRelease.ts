@@ -7,9 +7,7 @@ import { compareSemverVersions } from "./semver.ts";
 
 const CLI_RELEASE_REPOSITORY = RIPARIAN_RELEASE_REPOSITORY;
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
-export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_CHECKSUMS_SIG_FILE = "SHA256SUMS.sig";
-export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
 // Keep archive keys aligned with the Linux matrix, Windows ARM64 build, and cli_archive rows in release.yml,
 // and with the SSH runner's host check in packages/ssh/src/tunnel.ts.
@@ -110,21 +108,6 @@ export function crossesReleaseTrack(fromVersion: string, toVersion: string): boo
 /** The desktop update track a build belongs to. Preview builds have no feed and read as Stable. */
 export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
-}
-
-/**
- * The update feed file a desktop app on this platform reads, which an update mirror publishes at
- * its root beside the release's CLI archives.
- */
-export function updateFeedFileName(
-  channel: "latest" | "nightly",
-  platform: NodeJS.Platform,
-  arch: string,
-): string {
-  if (platform === "darwin") return `${channel}-mac.yml`;
-  if (platform === "linux")
-    return arch === "arm64" ? `${channel}-linux-arm64.yml` : `${channel}-linux.yml`;
-  return `${channel}.yml`;
 }
 
 /** Whether a track switch may install `found` after its database check cleared `checked`: any build

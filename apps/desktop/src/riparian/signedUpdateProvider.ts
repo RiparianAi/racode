@@ -14,7 +14,7 @@ import type { AppUpdater, UpdateInfo } from "electron-updater";
 import { GenericProvider } from "electron-updater/out/providers/GenericProvider.js";
 import type { ProviderRuntimeOptions } from "electron-updater/out/providers/Provider.js";
 
-export const DEFAULT_FETCH_TIMEOUT_MS = 60_000;
+const DEFAULT_FETCH_TIMEOUT_MS = 60_000;
 
 type UpdaterCancellationToken = Parameters<GenericProvider["httpRequest"]>[2];
 type GenericConfiguration = ConstructorParameters<typeof GenericProvider>[0];
@@ -49,7 +49,7 @@ const statusOf = (error: unknown) =>
     : undefined;
 
 /** The manifest name, the last path segment, refusing encoded separators and line breaks. */
-export function channelFileNameFromUrl(url: URL): string {
+function channelFileNameFromUrl(url: URL): string {
   const segment = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
   let decoded: string;
   try {
@@ -69,7 +69,7 @@ export function channelFileNameFromUrl(url: URL): string {
   return decoded;
 }
 
-export const signatureUrlFor = (manifestUrl: URL) => {
+const signatureUrlFor = (manifestUrl: URL) => {
   const url = new URL(manifestUrl.href);
   url.pathname = `${url.pathname}.sig`;
   return url;

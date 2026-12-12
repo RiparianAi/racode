@@ -151,7 +151,7 @@ export type ElectronUpdaterFeedUrl = Parameters<AutoUpdater["setFeedURL"]>[0];
  * Copies electron-updater keeps beside the pending folder its helper clears: on macOS the last
  * downloaded update (the base of a differential download) and the last download's blockmap.
  */
-export const UPDATER_CACHE_COPIES = ["update.zip", "current.blockmap"] as const;
+const UPDATER_CACHE_COPIES = ["update.zip", "current.blockmap"] as const;
 
 interface DownloadHelper {
   readonly cacheDir?: string;

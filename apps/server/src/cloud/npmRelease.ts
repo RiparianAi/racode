@@ -21,7 +21,7 @@ export class NpmRelease extends Context.Service<
  * versions and migration heads come only from the signed Riparian update feed, so a client that
  * still asks gets a refusal and no request leaves the server.
  */
-export const make = NpmRelease.of({
+const make = NpmRelease.of({
   get: Effect.fn("NpmRelease.get")(() =>
     Effect.fail(
       new ServerNpmReleaseError({

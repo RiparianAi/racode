@@ -122,7 +122,7 @@ export const effectiveServerEdition = (
     : "cloud";
 
 /** The configured On-Prem Riparian server: the shell's, then service.env's, then the build's. */
-export const effectiveRiparianServerUrl = (env: Environment, serviceEnv: Environment) => {
+const effectiveRiparianServerUrl = (env: Environment, serviceEnv: Environment) => {
   const raw =
     env.RIPARIAN_SERVER_URL?.trim() ||
     serviceEnv.RIPARIAN_SERVER_URL?.trim() ||

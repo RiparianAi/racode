@@ -19,8 +19,8 @@ import {
 import { getRiparianEditionIdentity, type RiparianEdition } from "./riparianEdition.ts";
 import { compareSemverVersions } from "./semver.ts";
 
-export const UPDATE_SIGNATURE_DOMAIN = "riparian-racode-update-v1\n";
-export const UPDATE_SIGNATURE_VERSION = "v1";
+const UPDATE_SIGNATURE_DOMAIN = "riparian-racode-update-v1\n";
+const UPDATE_SIGNATURE_VERSION = "v1";
 export const MAX_SIGNATURE_BYTES = 4096;
 export const MAX_MANIFEST_BYTES = 1024 * 1024;
 export const MAX_CHECKSUMS_BYTES = 1024 * 1024;
@@ -66,10 +66,7 @@ export function ed25519KeyId(raw: Uint8Array): string {
   return NodeCrypto.createHash("sha256").update(raw).digest().subarray(0, 12).toString("base64url");
 }
 
-export function parseUpdatePublicKey(
-  encoded: string,
-  label = "update public key",
-): UpdatePublicKey {
+function parseUpdatePublicKey(encoded: string, label = "update public key"): UpdatePublicKey {
   const base64 = encoded.trim();
   if (!CANONICAL_PUBKEY_B64.test(base64)) fail(`${label} is not a base64 Ed25519 public key.`);
   const raw = Buffer.from(base64, "base64");
@@ -132,7 +129,7 @@ export function buildManifestSignaturePayload(
 }
 
 /** Parses a detached `v1 <kid> <base64-sig>` line. */
-export function parseManifestSignature(rawSignature: Uint8Array): {
+function parseManifestSignature(rawSignature: Uint8Array): {
   readonly kid: string;
   readonly signature: Buffer;
 } {
@@ -161,7 +158,7 @@ export function parseManifestSignature(rawSignature: Uint8Array): {
 }
 
 /** Verifies a manifest's detached signature over its raw bytes, before they are decoded. */
-export function verifyUpdateManifestSignature(input: {
+function verifyUpdateManifestSignature(input: {
   readonly edition: RiparianEdition;
   readonly channelFile: string;
   readonly rawManifest: Uint8Array;
@@ -207,7 +204,7 @@ export interface SignedUpdateInfo {
   readonly [key: string]: unknown;
 }
 
-export function isCanonicalSha512Base64(value: unknown): value is string {
+function isCanonicalSha512Base64(value: unknown): value is string {
   if (typeof value !== "string" || !CANONICAL_SIG_B64.test(value)) return false;
   const decoded = Buffer.from(value, "base64");
   return decoded.length === SHA512_BYTES && decoded.toString("base64") === value;
@@ -230,7 +227,7 @@ function assertEditionFileName(name: unknown, edition: RiparianEdition, label: s
 }
 
 /** Validates a verified manifest's parsed content against the running app and requested track. */
-export function validateSignedUpdateInfo(
+function validateSignedUpdateInfo(
   info: unknown,
   edition: RiparianEdition,
   expectedChannel: "latest" | "nightly",
@@ -274,7 +271,7 @@ export function validateSignedUpdateInfo(
 }
 
 /** Parses verified manifest bytes as plain YAML: core schema, no merge keys and no aliases. */
-export function parseVerifiedUpdateManifest(rawManifest: Uint8Array, channelFile: string): unknown {
+function parseVerifiedUpdateManifest(rawManifest: Uint8Array, channelFile: string): unknown {
   if (rawManifest.byteLength > MAX_MANIFEST_BYTES) {
     fail(`${channelFile} exceeds ${MAX_MANIFEST_BYTES} bytes.`);
   }
@@ -318,7 +315,7 @@ export interface ReleasePublicKey {
 
 const PEM_BLOCK = /-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/gu;
 
-export function parseReleasePublicKey(pem: string, label = "release public key"): ReleasePublicKey {
+function parseReleasePublicKey(pem: string, label = "release public key"): ReleasePublicKey {
   const trimmed = pem.trim();
   if (/PRIVATE KEY/u.test(trimmed))
     fail(`${label} is a private key. Only public keys belong here.`);

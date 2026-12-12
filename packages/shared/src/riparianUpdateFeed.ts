@@ -25,7 +25,7 @@ const UPSTREAM_GITHUB_PATH_PREFIXES: ReadonlyArray<readonly [string, string]> = 
 ];
 
 /** Whether a URL points at upstream T3 Code's hosts, its GitHub repo, or the npm registry. */
-export function isUpstreamUpdateUrl(url: URL): boolean {
+function isUpstreamUpdateUrl(url: URL): boolean {
   const host = url.hostname.toLowerCase().replace(/\.+$/u, "");
   if (UPSTREAM_HOSTS.some((upstream) => host === upstream || host.endsWith(`.${upstream}`))) {
     return true;
