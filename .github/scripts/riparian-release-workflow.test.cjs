@@ -635,21 +635,35 @@ esac
     );
     NodeAssert.match(writes(r.calls)[0], /--clobber/);
 
+    const draftEdit = (edit, keySet) => {
+      NodeAssert.match(edit, new RegExp(`--target ${"a".repeat(40)} `));
+      NodeAssert.match(edit, /--title RiparianAi Code \(RA Code\) On-Prem v0\.1\.16-onprem\.1/);
+      NodeAssert.match(edit, /--notes /);
+      if (keySet === "stage") NodeAssert.match(edit, /\(stage keys, not for production\)/);
+      else NodeAssert.doesNotMatch(edit, /not for production/);
+      NodeAssert.doesNotMatch(edit, /--draft|--latest|--prerelease/);
+    };
+
     r = run({ keySet: "stage", draftOnly: "true" });
     NodeAssert.equal(r.status, 0, r.stdout);
     NodeAssert.deepEqual(
       writes(r.calls).map((c) => c.split(" ").slice(0, 2).join(" ")),
-      ["release create"],
+      ["release create", "release edit"],
     );
     NodeAssert.match(writes(r.calls)[0], /--draft /);
+    draftEdit(writes(r.calls)[1], "stage");
     NodeAssert.match(r.stdout, /unpublished draft.*--draft=false --latest=false --prerelease$/m);
 
-    r = run({ keySet: "stage", draftOnly: "true", release: "draft" });
-    NodeAssert.equal(r.status, 0, r.stdout);
-    NodeAssert.deepEqual(
-      writes(r.calls).map((c) => c.split(" ").slice(0, 2).join(" ")),
-      ["release upload"],
-    );
+    // A re-run onto an existing draft retargets it and refreshes its title and notes.
+    for (const keySet of ["stage", "prod"]) {
+      r = run({ keySet, draftOnly: "true", release: "draft" });
+      NodeAssert.equal(r.status, 0, r.stdout);
+      NodeAssert.deepEqual(
+        writes(r.calls).map((c) => c.split(" ").slice(0, 2).join(" ")),
+        ["release upload", "release edit"],
+      );
+      draftEdit(writes(r.calls)[1], keySet);
+    }
 
     r = run({ keySet: "stage", draftOnly: "true", release: "published" });
     NodeAssert.equal(r.status, 1);

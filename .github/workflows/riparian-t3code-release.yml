@@ -53,7 +53,7 @@ on:
       draft_only:
         description: >-
           onprem-release only. Upload the release as a draft and leave it unpublished, so it creates
-          no tag and stays visible only to maintainers; its build artifacts expire after a day.
+          no tag and stays visible only to maintainers; its release-unsigned artifact expires after a day.
         required: false
         type: boolean
         default: false
@@ -929,6 +929,7 @@ jobs:
               --notes "$notes"
           fi
           if [[ "$DRAFT_ONLY" == true ]]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --target "$TARGET" --title "$title" --notes "$notes"
             echo "::notice::Left $TAG as an unpublished draft (draft_only). Publishing it creates the tag: gh release edit $TAG --draft=false ${flags[*]}"
             exit 0
           fi
