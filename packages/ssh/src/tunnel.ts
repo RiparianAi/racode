@@ -513,11 +513,17 @@ t3_edition_matches() {
     [ "$(cat "$1/client/riparian-edition.json" 2>/dev/null)" = "$T3_EDITION_STAMP" ]
 }
 T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
-if [ -n "$T3_SYSTEM_EXECUTABLE" ] && t3_edition_matches "$(dirname "$T3_SYSTEM_EXECUTABLE")" && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
-  # A matching host-provided runtime supports platforms such as musl Linux,
-  # where the portable release archive cannot run.
-  exec "$T3_SYSTEM_EXECUTABLE" "$@"
-fi
+T3_SYSTEM_DIR=""
+[ -z "$T3_SYSTEM_EXECUTABLE" ] || T3_SYSTEM_DIR="$(dirname "$T3_SYSTEM_EXECUTABLE")"
+# Riparian's install script puts the runtime and its stamps here and only a launcher on PATH.
+# The t3 that runs is always the one beside the stamps that matched.
+for T3_HOST_DIR in "$T3_SYSTEM_DIR" "$HOME/.riparian/t3code/runtime"; do
+  if [ -n "$T3_HOST_DIR" ] && [ -x "$T3_HOST_DIR/t3" ] && t3_edition_matches "$T3_HOST_DIR" && T3_SYSTEM_VERSION="$("$T3_HOST_DIR/t3" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
+    # A matching host-provided runtime supports platforms such as musl Linux,
+    # where the portable release archive cannot run.
+    exec "$T3_HOST_DIR/t3" "$@"
+  fi
+done
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@

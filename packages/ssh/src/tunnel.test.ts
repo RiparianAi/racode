@@ -213,6 +213,62 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
+  it.each([
+    { edition: "cloud", launcherOnPath: true, reuses: true },
+    { edition: "cloud", launcherOnPath: false, reuses: true },
+    { edition: "onprem", launcherOnPath: true, reuses: false },
+  ])(
+    "reuses the runtime Riparian's install script left only for this edition: $edition, launcher on PATH $launcherOnPath",
+    ({ edition, launcherOnPath, reuses }) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+      try {
+        const bin = NodePath.join(root, "bin");
+        const home = NodePath.join(root, "home");
+        // The layout of install.sh from Riparian's /releases/t3code/install.sh.
+        const runtime = NodePath.join(home, ".riparian", "t3code", "runtime");
+        NodeFS.mkdirSync(bin);
+        NodeFS.mkdirSync(runtime, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "uname"),
+          `#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; esac\n`,
+          { mode: 0o755 },
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(runtime, "t3"),
+          `#!/bin/sh\ncase "$1" in --version) echo "t3 v${ARCHIVE.archiveVersion}" ;; *) echo "host t3 $*" ;; esac\n`,
+          { mode: 0o755 },
+        );
+        stampRuntime(runtime, `{"edition":"${edition}"}\n`);
+        if (launcherOnPath) {
+          NodeFS.mkdirSync(NodePath.join(home, ".local", "bin"), { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(home, ".local", "bin", "t3"),
+            `#!/bin/sh\nexec '${runtime}/t3' "$@"\n`,
+            { mode: 0o755 },
+          );
+        }
+        const runner = NodePath.join(root, "run-t3.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+        const result = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
+          encoding: "utf8",
+          env: {
+            HOME: home,
+            PATH: `${NodePath.join(home, ".local", "bin")}:${bin}:${process.env.PATH ?? ""}`,
+          },
+        });
+        if (reuses) {
+          assert.equal(result.status, 0);
+          assert.equal(result.stdout, "host t3 serve\n");
+        } else {
+          assert.notEqual(result.status, 0);
+          assert.include(result.stderr, "has no t3 release archive.");
+        }
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
       alias: "devbox",
