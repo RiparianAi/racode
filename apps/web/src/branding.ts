@@ -1,4 +1,5 @@
 import type { DesktopAppBranding } from "@t3tools/contracts";
+import { RIPARIAN_MOBILE_APP_URL } from "@t3tools/shared/riparianBrand";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,
@@ -32,5 +33,4 @@ export const APP_DISPLAY_NAME =
   formatAppDisplayName({ baseName: APP_BASE_NAME, stageLabel: APP_STAGE_LABEL });
 export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
 export const DESKTOP_DOWNLOAD_URL = resolveRiparianDesktopDownloadUrl();
-// Redirects to the App Store or Google Play to match the phone that opens it.
-export const MOBILE_APP_URL = "https://t3.codes/mobile";
+export const MOBILE_APP_URL = RIPARIAN_MOBILE_APP_URL;

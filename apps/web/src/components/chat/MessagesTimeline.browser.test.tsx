@@ -760,7 +760,7 @@ describe("MessagesTimeline work rows", () => {
         optimisticMessages: [],
       }),
     );
-    const toggle = screen.getByRole("button", { name: /Feedback for the T3 team/ });
+    const toggle = screen.getByRole("button", { name: /Feedback for the Riparian team/ });
     toggle.element().focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
@@ -814,6 +814,19 @@ describe("MessagesTimeline messages", () => {
       expect(props.listRef.current!.getState().sizeAtIndex(0)).toBeGreaterThan(0);
     });
     expect(maxNestedCommits).toBeLessThan(20);
+  });
+
+  it("names RA Code as the author of agent messages", async () => {
+    setup();
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={[message("Done.", { role: "assistant" }, "agent-reply")]}
+      />,
+    );
+    expect([...screen.container.querySelectorAll("h3")].map((h) => h.textContent)).toEqual([
+      "RA Code",
+    ]);
   });
 
   it("keeps rows in item order after a reload or thread switch, before any timer runs", async () => {

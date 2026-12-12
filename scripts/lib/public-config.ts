@@ -4,6 +4,8 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import { resolveBuildRiparianEdition } from "@t3tools/shared/riparianEdition";
+
 export interface T3CodePublicConfig {
   readonly clerkPublishableKey: string | undefined;
   readonly clerkJwtTemplate: string | undefined;
@@ -16,7 +18,26 @@ export interface T3CodePublicConfig {
   readonly relayClientOtlpTracesUrl: string | undefined;
   readonly relayClientOtlpTracesDataset: string | undefined;
   readonly relayClientOtlpTracesToken: string | undefined;
+  readonly riparianAuthBaseUrl: string | undefined;
+  readonly selfHostedRelay: string | undefined;
 }
+
+/**
+ * Cloud-only build values an On-Prem edition build must
+ * never embed, so it can't fall back to Clerk or the Stage relay.
+ */
+export const CLOUD_ONLY_BUILD_KEYS = [
+  "T3CODE_CLERK_PUBLISHABLE_KEY",
+  "VITE_CLERK_PUBLISHABLE_KEY",
+  "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
+  "T3CODE_CLERK_JWT_TEMPLATE",
+  "VITE_CLERK_JWT_TEMPLATE",
+  "EXPO_PUBLIC_CLERK_JWT_TEMPLATE",
+  "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
+  "VITE_CLERK_CLI_OAUTH_CLIENT_ID",
+  "T3CODE_RELAY_URL",
+  "VITE_T3CODE_RELAY_URL",
+] as const;
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -32,7 +53,29 @@ export function loadRepoEnv({
   const rootEnv = readEnvFile(NodePath.join(repoRoot, ".env"));
   const localEnv = readEnvFile(NodePath.join(repoRoot, ".env.local"));
   const config = resolvePublicConfig(baseEnv, localEnv, rootEnv);
+  const merged = mergePublicConfig(rootEnv, localEnv, baseEnv, config);
+  const sources = [baseEnv, localEnv, rootEnv];
+  const edition = resolveBuildRiparianEdition({
+    RIPARIAN_EDITION: firstNonEmpty(sources, "RIPARIAN_EDITION"),
+    RIPARIAN_AUTH_MODE: firstNonEmpty(sources, "RIPARIAN_AUTH_MODE"),
+    VITE_RIPARIAN_AUTH_MODE: firstNonEmpty(sources, "VITE_RIPARIAN_AUTH_MODE"),
+  });
+  if (edition !== "onprem") return merged;
+  for (const key of CLOUD_ONLY_BUILD_KEYS) delete merged[key];
+  return {
+    ...merged,
+    RIPARIAN_AUTH_MODE: "riparian",
+    T3CODE_SELF_HOSTED_RELAY: config.selfHostedRelay ?? "1",
+    ...(config.riparianAuthBaseUrl ? { RIPARIAN_AUTH_BASE_URL: config.riparianAuthBaseUrl } : {}),
+  };
+}
 
+function mergePublicConfig(
+  rootEnv: Environment,
+  localEnv: Environment,
+  baseEnv: Environment,
+  config: T3CodePublicConfig,
+): Record<string, string | undefined> {
   return {
     ...rootEnv,
     ...localEnv,
@@ -159,6 +202,8 @@ function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicCo
       "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN",
       "VITE_RELAY_OTLP_TRACES_TOKEN",
     ),
+    riparianAuthBaseUrl: firstNonEmpty(sources, "RIPARIAN_AUTH_BASE_URL"),
+    selfHostedRelay: firstNonEmpty(sources, "T3CODE_SELF_HOSTED_RELAY"),
   };
 }
 

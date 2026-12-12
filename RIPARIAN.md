@@ -17,6 +17,20 @@ This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — Ripar
 4. **Support both Cloud and On-Prem / Air-Gapped modes.**
    - **Cloud mode (`authMode: "clerk"`)**: upstream Clerk + relay flow must continue working unchanged.
    - **On-Prem mode (`authMode: "riparian"`)**: runtime `window.__RIPARIAN_CONFIG__` (injected by `docker/t3code-web-entrypoint.sh` into `/config.js`) switches web/mobile/server to Riparian local auth (`GET /api/v1/auth/relay-token`), private-network Go On-Prem Relay URLs, and customer-hosted `/releases/t3code/install.{sh,ps1}` + `/releases/` download links with zero Clerk/Cloudflare/PlanetScale calls.
+   - **On-Prem `t3 connect` (any On-Prem edition signal in `packages/shared/src/riparianEdition.ts`, such as `RIPARIAN_AUTH_MODE=riparian`)**: the CLI signs in with Riparian's device flow (`POST /api/v1/auth/device/{start,token}`, approved at `<server>/auth/device`), keeps a relay-only `rip_drt_` refresh token bound to that server and relay, and pairs with the Go relay over a LAN/VPN endpoint instead of a Cloudflare tunnel. Riparian logic lives in `apps/server/src/cloud/riparianCliAuth.ts`, with small seams in `publicConfig.ts`, `CliTokenManager.ts`, `CloudLink.ts`, `cli/connect.ts` and `cli/up.ts`:
+
+     ```sh
+     RIPARIAN_AUTH_MODE=riparian \
+     RIPARIAN_AUTH_BASE_URL=https://riparian.example.com \
+     T3CODE_RELAY_URL=https://riparian.example.com:8091 \
+     T3CODE_SELF_HOSTED_RELAY=1 \
+     T3CODE_CONNECT_ENDPOINT_URL=http://<this-machine-ip>:3773 \
+     t3 up --connect --lan
+     ```
+
+     These settings are saved to `service.env`, so later `t3 connect status`, `unlink` and `logout` in a fresh shell, and the background service, use the same server. `RIPARIAN_AUTH_BASE_URL` and `T3CODE_RELAY_URL` must be HTTPS, or HTTP on a private or loopback address.
+
+   - **On-Prem edition builds**: run `.github/workflows/riparian-t3code-release.yml` with `edition: onprem`, or build locally with `RIPARIAN_AUTH_MODE=riparian T3CODE_SELF_HOSTED_RELAY=1 vp run --filter t3 build`. `scripts/lib/public-config.ts` strips Clerk keys and the Stage relay URL from On-Prem builds, so they can't fall back to them.
 5. **Trademarks & Branding.**
    - Follow [TRADEMARK.md](TRADEMARK.md): upstream's MIT license covers source code only, not T3 Code trademarks or branding. Do not ship T3 Code marks in customer-facing RiparianAi releases.
    - Customer-facing branding ("RA Code" / "RiparianAi Code" / "RA Connect") is isolated via `packages/shared/src/riparianBrand.ts`, `apps/web/src/riparian/gtCompat.tsx`, the desktop/mobile `i18n/messages.ts` seams, and the RA Code icons in `assets/prod/` + `apps/web/public/` so weekly upstream merges stay low-conflict.

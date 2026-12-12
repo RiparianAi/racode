@@ -9,6 +9,8 @@ import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-vers
 import rootPackageJson from "../../package.json" with { type: "json" };
 import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
+import { resolveBuildRiparianEdition } from "@t3tools/shared/riparianEdition";
+import { resolveBuildModelManifestUrl } from "./src/riparian/endpoints.ts";
 
 // NSIS install time tracks file count, not bytes.
 import { cliAssets } from "../../scripts/lib/cli-assets.ts";
@@ -175,6 +177,11 @@ export default mergeConfig(
         __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: JSON.stringify(
           repoEnv.T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() ?? "",
         ),
+        __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__: JSON.stringify(
+          repoEnv.RIPARIAN_AUTH_BASE_URL?.trim() ?? "",
+        ),
+        __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(resolveBuildRiparianEdition(repoEnv)),
+        __T3CODE_BUILD_MODEL_MANIFEST_URL__: JSON.stringify(resolveBuildModelManifestUrl(repoEnv)),
       },
     },
     test: {

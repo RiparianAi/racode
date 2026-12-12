@@ -617,6 +617,36 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
+  it.effect("hydrates the Riparian edition and server from the login shell", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = {
+        SHELL: "/bin/zsh",
+        PATH: "/usr/bin",
+        RIPARIAN_AUTH_MODE: "riparian",
+      };
+
+      yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        handler: () =>
+          envOutput({
+            PATH: "/opt/bin:/usr/bin",
+            RIPARIAN_EDITION: "onprem",
+            RIPARIAN_AUTH_MODE: "clerk",
+            RIPARIAN_SERVER_URL: "https://riparian.corp.internal",
+            T3CODE_SELF_HOSTED_RELAY: "1",
+            T3CODE_MODEL_MANIFEST_URL: "off",
+          }),
+      });
+
+      assert.equal(env.RIPARIAN_EDITION, "onprem");
+      assert.equal(env.RIPARIAN_AUTH_MODE, "riparian");
+      assert.equal(env.RIPARIAN_SERVER_URL, "https://riparian.corp.internal");
+      assert.equal(env.T3CODE_SELF_HOSTED_RELAY, "1");
+      assert.equal(env.T3CODE_MODEL_MANIFEST_URL, "off");
+    }),
+  );
+
   it.effect("retries the user's shell when only the fallback shell answered", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
@@ -936,6 +966,29 @@ describe("DesktopShellEnvironment", () => {
 
       assert.equal(env.T3CODE_TELEMETRY_ENABLED, "false");
       assert.equal(env.DO_NOT_TRACK, "1");
+    }),
+  );
+
+  it.effect("applies the Riparian server from the Windows user profile", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows\\System32" };
+
+      yield* runShellEnvironment({
+        env,
+        platform: "win32",
+        handler: (command) =>
+          command._tag === "StandardCommand" &&
+          String(command.args.at(-1)).includes("RIPARIAN_SERVER_URL")
+            ? envOutput({
+                PATH: "C:\\Windows\\System32",
+                RIPARIAN_EDITION: "onprem",
+                RIPARIAN_SERVER_URL: "https://riparian.corp.internal",
+              })
+            : envOutput({ PATH: "C:\\Windows\\System32" }),
+      });
+
+      assert.equal(env.RIPARIAN_EDITION, "onprem");
+      assert.equal(env.RIPARIAN_SERVER_URL, "https://riparian.corp.internal");
     }),
   );
 

@@ -4,6 +4,8 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -88,5 +90,19 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("desktop update release links", () => {
+  it("defaults to RA Code releases and keeps a valid configured repository", () => {
+    expect(getDesktopUpdateReleaseHistoryUrl(undefined)).toBe(
+      "https://github.com/RiparianAi/racode/releases",
+    );
+    expect(getDesktopUpdateReleaseUrl("1.2.3", "not a repo")).toBe(
+      "https://github.com/RiparianAi/racode/releases/tag/v1.2.3",
+    );
+    expect(getDesktopUpdateReleaseHistoryUrl("Example/fork")).toBe(
+      "https://github.com/Example/fork/releases",
+    );
   });
 });

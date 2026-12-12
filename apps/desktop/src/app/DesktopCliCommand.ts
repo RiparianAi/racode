@@ -84,6 +84,7 @@ export const make = Effect.gen(function* () {
   // Read the live env: shell discovery patches PATH after startup, and Windows variable
   // names are case-insensitive only on process.env, not on Config's copy of it.
   const env = yield* HostProcess.Environment;
+  const appExecutable = yield* HostProcess.ExecutablePath;
   const path = environment.path;
   const windows = environment.platform === "win32";
   const launcher = DesktopCliShim.launcherPath(environment);
@@ -172,19 +173,35 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
-  const firstOnPath = Effect.gen(function* () {
+  // A Linux package links its own `racode` app binary onto PATH; that is not another CLI.
+  const isAppExecutable = (candidate: string) =>
+    Effect.all([fs.realPath(candidate), fs.realPath(appExecutable)]).pipe(
+      Effect.map(([resolved, app]) => resolved === app),
+      Effect.orElseSucceed(() => false),
+    );
+
+  const firstOnPathWhere = Effect.fn("DesktopCliCommand.firstOnPath")(function* (skipApp: boolean) {
     for (const directory of pathEntries(env.PATH, ":")) {
       const candidate = path.join(directory, "racode");
-      if (yield* isExecutableFile(candidate)) return Option.some(candidate);
+      if (!(yield* isExecutableFile(candidate))) continue;
+      if (skipApp && (yield* isAppExecutable(candidate))) continue;
+      return Option.some(candidate);
     }
     return Option.none<string>();
   });
+  const firstOnPath = firstOnPathWhere(false);
 
   const foreignFirstOnPath = Effect.gen(function* () {
     if (windows) return Option.none<string>();
-    const first = yield* firstOnPath;
+    const first = yield* firstOnPathWhere(true);
     if (Option.isNone(first) || (yield* runsOurLauncher(first.value))) return Option.none<string>();
     return first;
+  });
+  // The app's own racode ahead of the CLI's folder runs instead, so the folder must go in front.
+  const appRunsFirst = Effect.gen(function* () {
+    if (windows) return false;
+    const first = yield* firstOnPath;
+    return Option.isSome(first) && (yield* isAppExecutable(first.value));
   });
 
   /** A link to this home's launcher; another home's link is marked too. */
@@ -209,7 +226,7 @@ export const make = Effect.gen(function* () {
     return Option.none<string>();
   });
 
-  const startupLine = (installedPath: string) => {
+  const startupLine = (installedPath: string, prepend: boolean) => {
     const setup = pathSetup({
       directory: path.dirname(installedPath),
       home: environment.homeDirectory,
@@ -218,6 +235,7 @@ export const make = Effect.gen(function* () {
       platform: environment.platform,
       configHome: env.XDG_CONFIG_HOME,
       zdotdir: env.ZDOTDIR,
+      prepend,
     });
     if (setup === undefined) return undefined;
     const file = setup.file.startsWith("~/")
@@ -255,15 +273,16 @@ export const make = Effect.gen(function* () {
     const onPath = windows
       ? Option.isSome(installed)
       : Option.isSome(first) && (yield* runsOurLauncher(first.value));
-    // Only a folder missing from PATH, with no other t3 first: with one, the added folder (last
-    // on PATH) would still not run this t3.
+    // Only a folder missing from PATH or behind the app's own racode, with no other t3 first:
+    // with one, the added folder would still not run this t3.
+    const appFirst = yield* appRunsFirst;
     const setup =
       onPath ||
       Option.isSome(shadowedBy) ||
       Option.isNone(installed) ||
-      (yield* folderOnPath(installed.value))
+      (!appFirst && (yield* folderOnPath(installed.value)))
         ? undefined
-        : startupLine(installed.value);
+        : startupLine(installed.value, appFirst);
     return {
       supported: true,
       installedPath: Option.getOrNull(installed),
@@ -426,7 +445,8 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(installed) || !(yield* leadsHere(installed.value))) {
       return yield* fail("Install the t3 command first.");
     }
-    const setup = startupLine(installed.value);
+    const appFirst = yield* appRunsFirst;
+    const setup = startupLine(installed.value, appFirst);
     if (setup === undefined) return yield* fail("T3 Code cannot add t3 to this shell's PATH.");
     const shadowedBy = yield* foreignFirstOnPath;
     if (Option.isSome(shadowedBy)) {
@@ -434,7 +454,7 @@ export const make = Effect.gen(function* () {
         `Another t3 at ${shadowedBy.value} runs first; T3 Code leaves it in place.`,
       );
     }
-    if (!(yield* folderOnPath(installed.value)) && !(yield* hasLine(setup))) {
+    if ((appFirst || !(yield* folderOnPath(installed.value))) && !(yield* hasLine(setup))) {
       yield* fs.makeDirectory(path.dirname(setup.path), { recursive: true }).pipe(
         Effect.andThen(
           fs.writeFileString(setup.path, `\n# Added by T3 Code\n${setup.line}\n`, { flag: "a" }),

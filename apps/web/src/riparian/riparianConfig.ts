@@ -1,3 +1,8 @@
+import {
+  RIPARIAN_DEFAULT_INSTALL_BASE_URL,
+  RIPARIAN_RELEASES_URL,
+} from "@t3tools/shared/riparianBrand";
+
 export type RiparianAuthMode = "clerk" | "riparian";
 
 export interface RiparianRuntimeConfig {
@@ -85,6 +90,9 @@ export function isRiparianOnPremMode(): boolean {
   return resolveRiparianConfig().authMode === "riparian";
 }
 
+/** Where the user puts this machine's LAN or VPN address; T3 Code listens on port 3773. */
+const ON_PREM_ENDPOINT_PLACEHOLDER = "http://<this-machine-ip>:3773";
+
 export interface RiparianInstallCommands {
   readonly unixInstall: string;
   readonly windowsInstall: string;
@@ -111,7 +119,15 @@ export function resolveRiparianInstallCommands(baseCommand: string): RiparianIns
   let command = baseCommand;
   if (baseCommand.trim() === "t3 connect" && cfg.relayUrl) {
     if (cfg.authMode === "riparian") {
-      command = `T3CODE_RELAY_URL=${cfg.relayUrl} T3CODE_SELF_HOSTED_RELAY=1 t3 connect`;
+      // Signs in to this Riparian server and pairs over a LAN/VPN address other devices can reach.
+      command = [
+        "RIPARIAN_AUTH_MODE=riparian",
+        ...(cfg.authBaseUrl ? [`RIPARIAN_AUTH_BASE_URL=${cfg.authBaseUrl}`] : []),
+        `T3CODE_RELAY_URL=${cfg.relayUrl}`,
+        "T3CODE_SELF_HOSTED_RELAY=1",
+        `T3CODE_CONNECT_ENDPOINT_URL=${ON_PREM_ENDPOINT_PLACEHOLDER}`,
+        "t3 up --connect --lan",
+      ].join(" ");
     } else if (cfg.relayUrl !== "https://relay.t3.codes") {
       command = `T3CODE_RELAY_URL=${cfg.relayUrl} t3 connect`;
     }
@@ -119,8 +135,8 @@ export function resolveRiparianInstallCommands(baseCommand: string): RiparianIns
 
   if (!installBaseUrl) {
     return {
-      unixInstall: "curl -fsSL https://t3.codes/install.sh | sh",
-      windowsInstall: "irm https://t3.codes/install.ps1 | iex",
+      unixInstall: `curl -fsSL ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/t3code/install.sh | sh`,
+      windowsInstall: `irm ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/t3code/install.ps1 | iex`,
       command,
     };
   }
@@ -146,5 +162,5 @@ export function resolveRiparianDesktopDownloadUrl(): string {
   if (installBaseUrl) {
     return `${installBaseUrl}/`;
   }
-  return "https://t3.codes/download";
+  return RIPARIAN_RELEASES_URL;
 }

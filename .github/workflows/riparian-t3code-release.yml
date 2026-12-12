@@ -8,9 +8,20 @@ on:
         required: false
         default: "0.1.13"
       tag:
-        description: GitHub Release tag (e.g. v0.1.13-stage.1)
+        description: GitHub Release tag (e.g. v0.1.13-stage.1, or v0.1.13-onprem.1 for the On-Prem edition)
         required: false
         default: "v0.1.13-stage.1"
+      edition:
+        description: >-
+          cloud signs in with Clerk and defaults to the Stage relay. onprem signs in to the
+          customer's Riparian server (RIPARIAN_AUTH_MODE=riparian) and embeds no Clerk keys
+          or Stage relay, so it can never fall back to them.
+        required: false
+        type: choice
+        default: cloud
+        options:
+          - cloud
+          - onprem
 
 permissions:
   actions: read
@@ -27,11 +38,14 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       ref: ${{ steps.meta.outputs.ref }}
     env:
-      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
-      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
-      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
-      T3CODE_RELAY_URL: ${{ vars.STAGE_RELAY_URL }}
-      T3CODE_HOSTED_APP_URL: ${{ vars.STAGE_HOSTED_APP_URL }}
+      # The On-Prem edition gets no Clerk keys or Stage relay (scripts/lib/public-config.ts strips them too).
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_PUBLISHABLE_KEY || '' }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
+      T3CODE_RELAY_URL: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      T3CODE_HOSTED_APP_URL: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
+      RIPARIAN_AUTH_MODE: ${{ inputs.edition == 'onprem' && 'riparian' || '' }}
+      T3CODE_SELF_HOSTED_RELAY: ${{ inputs.edition == 'onprem' && '1' || '' }}
       VITE_HOSTED_APP_URL: ${{ vars.STAGE_HOSTED_APP_URL }}
       VITE_RIPARIAN_INSTALL_BASE_URL: ${{ vars.STAGE_INSTALL_BASE_URL }}
       VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL: "${{ vars.STAGE_INSTALL_BASE_URL }}/"
@@ -91,11 +105,11 @@ jobs:
       ref: ${{ needs.build_bundle.outputs.ref }}
       release_channel: stable
       relay_client_tracing: false
-      clerk_publishable_key: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
-      clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
-      clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
-      relay_url: ${{ vars.STAGE_RELAY_URL }}
-      hosted_app_url: ${{ vars.STAGE_HOSTED_APP_URL }}
+      clerk_publishable_key: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_PUBLISHABLE_KEY || '' }}
+      clerk_jwt_template: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
+      clerk_cli_oauth_client_id: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
+      relay_url: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      hosted_app_url: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       label: macOS arm64
       runner: macos-latest
       platform: mac
@@ -115,11 +129,11 @@ jobs:
       ref: ${{ needs.build_bundle.outputs.ref }}
       release_channel: stable
       relay_client_tracing: false
-      clerk_publishable_key: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
-      clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
-      clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
-      relay_url: ${{ vars.STAGE_RELAY_URL }}
-      hosted_app_url: ${{ vars.STAGE_HOSTED_APP_URL }}
+      clerk_publishable_key: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_PUBLISHABLE_KEY || '' }}
+      clerk_jwt_template: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
+      clerk_cli_oauth_client_id: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
+      relay_url: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      hosted_app_url: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       label: Linux x64
       runner: ubuntu-24.04
       platform: linux
@@ -139,11 +153,11 @@ jobs:
       ref: ${{ needs.build_bundle.outputs.ref }}
       release_channel: stable
       relay_client_tracing: false
-      clerk_publishable_key: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
-      clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
-      clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
-      relay_url: ${{ vars.STAGE_RELAY_URL }}
-      hosted_app_url: ${{ vars.STAGE_HOSTED_APP_URL }}
+      clerk_publishable_key: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_PUBLISHABLE_KEY || '' }}
+      clerk_jwt_template: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
+      clerk_cli_oauth_client_id: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
+      relay_url: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      hosted_app_url: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       label: Linux arm64
       runner: ubuntu-24.04-arm
       platform: linux
@@ -163,11 +177,11 @@ jobs:
       ref: ${{ needs.build_bundle.outputs.ref }}
       release_channel: stable
       relay_client_tracing: false
-      clerk_publishable_key: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
-      clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
-      clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
-      relay_url: ${{ vars.STAGE_RELAY_URL }}
-      hosted_app_url: ${{ vars.STAGE_HOSTED_APP_URL }}
+      clerk_publishable_key: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_PUBLISHABLE_KEY || '' }}
+      clerk_jwt_template: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_JWT_TEMPLATE || '' }}
+      clerk_cli_oauth_client_id: ${{ inputs.edition != 'onprem' && vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID || '' }}
+      relay_url: ${{ inputs.edition != 'onprem' && vars.STAGE_RELAY_URL || '' }}
+      hosted_app_url: ${{ inputs.edition != 'onprem' && vars.STAGE_HOSTED_APP_URL || '' }}
       label: Windows x64
       runner: ubuntu-24.04
       verify_runner: windows-latest
@@ -238,5 +252,5 @@ jobs:
               --target "${{ needs.build_bundle.outputs.ref }}" \
               --prerelease \
               --title "RiparianAi Code (RA Code) ${TAG}" \
-              --notes "Stage release of RA Code (RiparianAi Code) Desktop installers and self-contained \`t3\` CLI archives for RiparianAi Cloud (\`relay.riparianai.dev\`) and On-Prem (\`T3CODE_RELAY_URL=... T3CODE_SELF_HOSTED_RELAY=1 t3 connect\`)."
+              --notes "${{ inputs.edition == 'onprem' && 'On-Prem edition of RA Code (RiparianAi Code): self-contained \`t3\` CLI archives that sign in to your Riparian server and pair with its relay (\`RIPARIAN_AUTH_BASE_URL=... T3CODE_RELAY_URL=... T3CODE_CONNECT_ENDPOINT_URL=... t3 up --connect --lan\`), with no Clerk or Cloudflare.' || 'Stage release of RA Code (RiparianAi Code) Desktop installers and self-contained \`t3\` CLI archives for RiparianAi Cloud (\`relay.riparianai.dev\`).' }}"
           fi
