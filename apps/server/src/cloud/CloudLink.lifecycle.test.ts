@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1069,7 +1069,10 @@ describe("checkLinkStatus and revocation invariants", () => {
         return CloudLink.layer.pipe(
           Layer.provide(EnvironmentKeys.layer),
           Layer.provide(
-            Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- RIP-180 revocation tests stub reachability and CLI tokens around a real CloudLink.
+            Layer.mock(ConnectReachability.ConnectReachability)({
+              latest: () => Effect.succeedNone,
+            }),
           ),
           Layer.provide(Layer.succeed(AgentAwarenessRelay.AgentAwarenessRelay, idleAwarenessRelay)),
           Layer.provide(
@@ -1987,9 +1990,13 @@ describe("checkLinkStatus and revocation invariants", () => {
         const linkLayer = CloudLink.layer.pipe(
           Layer.provide(EnvironmentKeys.layer),
           Layer.provide(
-            Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- RIP-180 revocation tests stub reachability and CLI tokens around a real CloudLink.
+            Layer.mock(ConnectReachability.ConnectReachability)({
+              latest: () => Effect.succeedNone,
+            }),
           ),
           Layer.provide(Layer.succeed(AgentAwarenessRelay.AgentAwarenessRelay, idleAwarenessRelay)),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- RIP-180 revocation tests stub reachability and CLI tokens around a real CloudLink.
           Layer.provide(Layer.mock(CliTokenManager.CloudCliTokenManager)({})),
           Layer.provide(
             Layer.succeed(
@@ -2723,6 +2730,8 @@ describe("checkLinkStatus and revocation invariants", () => {
 
         const harness = makeRealAuthCloudHarness({
           initialSecrets: [...linkedSecrets(), [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"]],
+          onHttpRequest: (request) =>
+            Effect.promise(() => mockFetch(request.url, { headers: request.headers })),
           onSecretSet: (name) =>
             name === RELAY_ENVIRONMENT_CREDENTIAL_SECRET
               ? Deferred.succeed(credentialWritten, undefined).pipe(
@@ -2825,6 +2834,7 @@ describe("checkLinkStatus and revocation invariants", () => {
               withLinkStateLock: wakerLock.withPermits(1),
             }),
           ),
+          Effect.provide(FetchHttpClient.layer),
           Effect.provideService(FetchHttpClient.Fetch, mockFetch),
         );
 
