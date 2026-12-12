@@ -383,6 +383,212 @@ NodeTest.test("the nightly pointer and On-Prem release keep their contracts", ()
   NodeAssert.doesNotMatch(jobs.publish_onprem_release, /RELEASE_SIGNING|STAGE_RELEASES/);
 });
 
+const ROOT = NodePath.join(__dirname, "..", "..");
+const outputsOf = (file) =>
+  Object.fromEntries(
+    NodeFS.readFileSync(file, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => line.split(/=(.*)/s).slice(0, 2)),
+  );
+
+NodeTest.test("key_set is an onprem-release input that reaches the bundle and every leg", () => {
+  NodeAssert.match(
+    header,
+    /^ {6}key_set:\n {8}description: >-\n(?: {10}.*\n)+ {8}required: false\n {8}default: ""\n/m,
+  );
+  NodeAssert.doesNotMatch(
+    /^ {6}key_set:\n((?: {8}.*\n| {10}.*\n)+)/m.exec(header)[1],
+    /type: choice/,
+  );
+  NodeAssert.match(jobs.plan, /^ {6}key_set: \$\{\{ steps\.plan\.outputs\.key_set \}\}$/m);
+  NodeAssert.equal(stepEnvOf(stepNamed(jobs.plan, "Plan")).INPUT_KEY_SET, "${{ inputs.key_set }}");
+  NodeAssert.equal(
+    jobEnvOf(jobs.build_bundle).RIPARIAN_KEY_SET,
+    "${{ needs.plan.outputs.key_set }}",
+  );
+  NodeAssert.doesNotMatch(body, /riparian_key_set: stage|RIPARIAN_KEY_SET: stage/);
+  const [checkout] = steps(jobs.plan).filter((s) => /uses: actions\/checkout@/.test(s));
+  for (const path of ["scripts/riparian", "apps/desktop/keys", "apps/server/keys"]) {
+    NodeAssert.match(checkout, new RegExp(`^ {12}${path}$`, "m"), `plan checks out ${path}`);
+  }
+});
+
+NodeTest.test("plan defaults On-Prem to the prod keys and refuses them while they're empty", () => {
+  const [plan] = runBlocks(jobs.plan).filter((run) => /out mode/.test(run));
+  const stageUpdate = NodeFS.readFileSync(
+    NodePath.join(ROOT, "apps/desktop/keys/stage.pub"),
+    "utf8",
+  );
+  const stageRelease = NodeFS.readFileSync(
+    NodePath.join(ROOT, "apps/server/keys/stage.pub"),
+    "utf8",
+  );
+  const empty = "# no key yet\n";
+  const run = ({
+    mode = "onprem-release",
+    keySet = "",
+    version = "0.1.16",
+    tag = "v0.1.16-onprem.1",
+    update = empty,
+    release = empty,
+  }) => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "riparian-plan-"));
+    try {
+      NodeFS.mkdirSync(NodePath.join(dir, "scripts/riparian"), { recursive: true });
+      for (const file of ["check-release-key.sh", "sign-update-manifests.mjs"]) {
+        NodeFS.copyFileSync(
+          NodePath.join(ROOT, "scripts/riparian", file),
+          NodePath.join(dir, "scripts/riparian", file),
+        );
+      }
+      NodeFS.mkdirSync(NodePath.join(dir, "apps/desktop/keys"), { recursive: true });
+      NodeFS.mkdirSync(NodePath.join(dir, "apps/server/keys"), { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(dir, "apps/desktop/keys/prod.pub"), update);
+      NodeFS.writeFileSync(NodePath.join(dir, "apps/server/keys/prod.pub"), release);
+      const output = NodePath.join(dir, "output");
+      NodeFS.writeFileSync(output, "");
+      const result = NodeChildProcess.spawnSync("bash", ["-c", plan], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          TMPDIR: dir,
+          GITHUB_OUTPUT: output,
+          GITHUB_SHA: "a".repeat(40),
+          EVENT: "workflow_dispatch",
+          MODE: mode,
+          INPUT_VERSION: version,
+          INPUT_TAG: tag,
+          INPUT_KEY_SET: keySet,
+          INPUT_NIGHTLY_VERSION: "",
+          INPUT_COMMIT: "",
+          STABLE_VERSION: "0.1.16",
+          PROMOTED_COMMIT: "b".repeat(40),
+        },
+      });
+      if (result.status !== 0) NodeAssert.match(result.stdout, /^::error::/m);
+      return { status: result.status, outputs: outputsOf(output) };
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const fails = (options, label) => NodeAssert.equal(run(options).status, 1, `refuses ${label}`);
+  const keySetOf = (options) => {
+    const { status, outputs } = run(options);
+    NodeAssert.equal(status, 0);
+    return outputs.key_set;
+  };
+
+  fails({}, "prod by default while both prod.pub files are empty");
+  fails({ keySet: "prod", update: stageUpdate }, "prod without a release key");
+  fails({ keySet: "prod", release: stageRelease }, "prod without an update key");
+  fails(
+    { keySet: "prod", update: "bm90IGEga2V5\n", release: stageRelease },
+    "a malformed update key",
+  );
+  NodeAssert.equal(keySetOf({ update: stageUpdate, release: stageRelease }), "prod");
+  NodeAssert.equal(keySetOf({ keySet: "stage" }), "stage");
+  for (const keySet of ["Prod", "dev", " stage"])
+    fails({ keySet }, `key_set ${JSON.stringify(keySet)}`);
+  NodeAssert.equal(keySetOf({ keySet: "stage", tag: "v0.1.16" }), "stage");
+  fails({ keySet: "stage", tag: "v0.1.17-onprem.1" }, "a tag for another version");
+  fails({ keySet: "stage", tag: "v0.1.160" }, "a tag that only starts with the version");
+  fails({ mode: "promote-stable", keySet: "stage", tag: "" }, "key_set on promote-stable");
+  NodeAssert.equal(keySetOf({ mode: "promote-stable", tag: "" }), "stage");
+});
+
+NodeTest.test(
+  "publish_onprem_release never changes a published release and labels non-prod builds",
+  () => {
+    const [, publish] = runBlocks(jobs.publish_onprem_release);
+    NodeAssert.match(publish, /gh release create/);
+    const run = ({ keySet, tag = "v0.1.16-onprem.1", release = "none", tagSha = "" }) => {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onprem-publish-"));
+      try {
+        NodeFS.mkdirSync(NodePath.join(dir, "bin"));
+        NodeFS.mkdirSync(NodePath.join(dir, "release-assets"));
+        NodeFS.writeFileSync(NodePath.join(dir, "release-assets/SHA256SUMS"), "x\n");
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "bin/gh"),
+          `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${dir}/calls"
+case "$1 $2" in
+  "api repos/RiparianAi/racode/git/ref/tags/"*) [[ -n "$FAKE_TAG_SHA" ]] && echo "$FAKE_TAG_SHA" || exit 1 ;;
+  "release view") case "$FAKE_RELEASE" in draft) echo true ;; published) echo false ;; *) exit 1 ;; esac ;;
+esac
+`,
+          { mode: 0o755 },
+        );
+        const result = NodeChildProcess.spawnSync("bash", ["-c", publish], {
+          cwd: dir,
+          encoding: "utf8",
+          env: {
+            PATH: `${NodePath.join(dir, "bin")}:${process.env.PATH}`,
+            GITHUB_REPOSITORY: "RiparianAi/racode",
+            GH_TOKEN: "test",
+            TAG: tag,
+            TARGET: "a".repeat(40),
+            KEY_SET: keySet,
+            NOTES: "On-Prem edition of RA Code.",
+            FAKE_RELEASE: release,
+            FAKE_TAG_SHA: tagSha,
+          },
+        });
+        const callsFile = NodePath.join(dir, "calls");
+        const calls = NodeFS.existsSync(callsFile)
+          ? NodeFS.readFileSync(callsFile, "utf8").split("\n").filter(Boolean)
+          : [];
+        return { status: result.status, stdout: result.stdout, calls };
+      } finally {
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    };
+    const writes = (calls) => calls.filter((c) => /^release (create|upload|edit|delete)/.test(c));
+
+    let r = run({ keySet: "stage", release: "published" });
+    NodeAssert.equal(r.status, 1);
+    NodeAssert.match(r.stdout, /already published/);
+    NodeAssert.deepEqual(writes(r.calls), []);
+
+    r = run({ keySet: "stage", tagSha: "c".repeat(40) });
+    NodeAssert.equal(r.status, 1);
+    NodeAssert.deepEqual(writes(r.calls), []);
+
+    r = run({ keySet: "dev" });
+    NodeAssert.equal(r.status, 1);
+    NodeAssert.deepEqual(writes(r.calls), []);
+
+    r = run({ keySet: "stage", tag: "v0.1.16" });
+    NodeAssert.equal(r.status, 0, r.stdout);
+    const [create, edit] = writes(r.calls);
+    NodeAssert.match(create, /^release create v0\.1\.16 release-assets\/SHA256SUMS .*--draft /);
+    NodeAssert.match(
+      edit,
+      /^release edit v0\.1\.16 .*--draft=false .*--latest=false --prerelease$/,
+    );
+    NodeAssert.match(edit, /\(stage keys, not for production\)/);
+    NodeAssert.match(edit, /never pin it in Riparian V2's internal\/racodedist\/pin\.json/);
+
+    r = run({ keySet: "prod", tag: "v0.2.0", tagSha: "a".repeat(40) });
+    NodeAssert.equal(r.status, 0, r.stdout);
+    const prodEdit = writes(r.calls).at(-1);
+    NodeAssert.match(prodEdit, /--latest=false$/);
+    NodeAssert.doesNotMatch(prodEdit, /--prerelease|not for production/);
+
+    r = run({ keySet: "prod", tag: "v0.2.0-onprem.1" });
+    NodeAssert.match(writes(r.calls).at(-1), /--latest=false --prerelease$/);
+
+    r = run({ keySet: "stage", release: "draft" });
+    NodeAssert.equal(r.status, 0, r.stdout);
+    NodeAssert.deepEqual(
+      writes(r.calls).map((c) => c.split(" ").slice(0, 2).join(" ")),
+      ["release upload", "release edit"],
+    );
+    NodeAssert.match(writes(r.calls)[0], /--clobber/);
+  },
+);
+
 NodeTest.test("a nightly isn't published below a stable tagged after it was planned", () => {
   const [publish] = runBlocks(jobs.publish_nightly_r2);
   const root = NodePath.join(__dirname, "..", "..");
@@ -517,7 +723,7 @@ NodeTest.test("every platform leg passes the edition settings release-desktop.ym
     const inputs = withOf(jobs[name]);
     NodeAssert.equal(inputs.riparian_release, "true", name);
     NodeAssert.equal(inputs.riparian_edition, "${{ needs.plan.outputs.edition }}", name);
-    NodeAssert.equal(inputs.riparian_key_set, "stage", name);
+    NodeAssert.equal(inputs.riparian_key_set, "${{ needs.plan.outputs.key_set }}", name);
     NodeAssert.equal(
       inputs.riparian_auth_mode,
       "${{ needs.plan.outputs.edition == 'onprem' && 'riparian' || '' }}",

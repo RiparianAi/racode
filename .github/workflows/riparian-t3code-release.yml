@@ -5,7 +5,9 @@ name: Riparian T3 Code Release
 #   X.Y.Z-nightly.YYYYMMDD.N and publishes it to Stage's t3code/nightly/;
 # - `promote-stable` rebuilds an approved nightly's commit as X.Y.Z, publishes
 #   it to Stage's t3code/stable/ and tags it riparian-stage-vX.Y.Z;
-# - `onprem-release` publishes an On-Prem GitHub Release.
+# - `onprem-release` publishes an On-Prem GitHub Release, built with the prod
+#   key set unless `key_set` is `stage`. Riparian V2 signs and pins only
+#   prod-keyed On-Prem releases; a Stage-keyed one is a labeled prerelease.
 # Builds run without credentials. Each signing or publishing job runs in its
 # own main-only environment, checks out only reviewed tooling and public keys
 # from main, and treats the build artifacts as data.
@@ -40,6 +42,12 @@ on:
         default: ""
       tag:
         description: onprem-release only. The GitHub Release tag (e.g. v0.1.16-onprem.1).
+        required: false
+        default: ""
+      key_set:
+        description: >-
+          onprem-release only. The update and release keys the build trusts: prod (empty means prod;
+          fails while apps/*/keys/prod.pub hold no key) or stage (a prerelease never pinned for production).
         required: false
         default: ""
 
@@ -112,6 +120,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       ref: ${{ steps.plan.outputs.ref }}
       tag: ${{ steps.plan.outputs.tag }}
+      key_set: ${{ steps.plan.outputs.key_set }}
       nightly_version: ${{ steps.promotion.outputs.nightly_version }}
       sha256sums_sha256: ${{ steps.promotion.outputs.sha256sums_sha256 }}
       pinned: ${{ steps.promotion.outputs.pinned }}
@@ -123,6 +132,8 @@ jobs:
           sparse-checkout: |
             scripts/riparian
             apps/desktop/package.json
+            apps/desktop/keys
+            apps/server/keys
           sparse-checkout-cone-mode: false
 
       - name: Resolve stable promotion
@@ -145,6 +156,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_NIGHTLY_VERSION: ${{ inputs.nightly_version }}
           INPUT_COMMIT: ${{ inputs.commit }}
+          INPUT_KEY_SET: ${{ inputs.key_set }}
           STABLE_VERSION: ${{ steps.promotion.outputs.stable_version }}
           PROMOTED_COMMIT: ${{ steps.promotion.outputs.commit }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -164,20 +176,33 @@ jobs:
               build=false
             fi
             out mode nightly; out build "$build"; out edition cloud; out channel nightly
-            out version "$version"; out ref "$GITHUB_SHA"; out tag ""
+            out version "$version"; out ref "$GITHUB_SHA"; out tag ""; out key_set stage
             echo "Nightly $version from $GITHUB_SHA (build=$build)"
           elif [[ "$MODE" == promote-stable ]]; then
             [[ -z "$INPUT_TAG" ]] || { echo "::error::tag is only for onprem-release."; exit 1; }
+            [[ -z "$INPUT_KEY_SET" ]] || { echo "::error::key_set is only for onprem-release; Stage stable always uses stage."; exit 1; }
             [[ "$STABLE_VERSION" =~ $stable_re && "$PROMOTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The promotion didn't resolve."; exit 1; }
             out mode stable; out build true; out edition cloud; out channel stable
-            out version "$STABLE_VERSION"; out ref "$PROMOTED_COMMIT"; out tag ""
+            out version "$STABLE_VERSION"; out ref "$PROMOTED_COMMIT"; out tag ""; out key_set stage
           elif [[ "$MODE" == onprem-release ]]; then
             [[ -z "$INPUT_NIGHTLY_VERSION" && -z "$INPUT_COMMIT" ]] || { echo "::error::nightly_version and commit are only for promote-stable."; exit 1; }
             [[ "$INPUT_VERSION" =~ $stable_re ]] || { echo "::error::onprem-release needs version as X.Y.Z."; exit 1; }
             [[ "$INPUT_TAG" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] \
               || { echo "::error::onprem-release needs tag as vX.Y.Z[-prerelease]."; exit 1; }
+            [[ "$INPUT_TAG" == "v$INPUT_VERSION" || "$INPUT_TAG" == "v$INPUT_VERSION-"* ]] \
+              || { echo "::error::tag $INPUT_TAG isn't for version $INPUT_VERSION (v$INPUT_VERSION or v$INPUT_VERSION-<suffix>)."; exit 1; }
+            key_set="${INPUT_KEY_SET:-prod}"
+            [[ "$key_set" == prod || "$key_set" == stage ]] || { echo "::error::key_set must be prod or stage, not '$key_set'."; exit 1; }
+            if [[ "$key_set" == prod ]]; then
+              # A prod build bakes these keys in; fail here, before any build, while either is empty.
+              bash scripts/riparian/check-release-key.sh apps/server/keys/prod.pub \
+                || { echo "::error::apps/server/keys/prod.pub holds no valid release key; copy Riparian V2's internal/releasekeys/release.pub first."; exit 1; }
+              node --input-type=module -e 'import { readFileSync } from "node:fs"; import { parseKeySet } from "./scripts/riparian/sign-update-manifests.mjs"; parseKeySet(readFileSync(process.argv[1], "utf8"), process.argv[1]);' \
+                apps/desktop/keys/prod.pub \
+                || { echo "::error::apps/desktop/keys/prod.pub holds no valid update key; copy Riparian V2's desktop/keys/prod.pub first."; exit 1; }
+            fi
             out mode onprem; out build true; out edition onprem; out channel stable
-            out version "$INPUT_VERSION"; out ref "$GITHUB_SHA"; out tag "$INPUT_TAG"
+            out version "$INPUT_VERSION"; out ref "$GITHUB_SHA"; out tag "$INPUT_TAG"; out key_set "$key_set"
           else
             echo "::error::Unknown mode '$MODE'."
             exit 1
@@ -256,7 +281,7 @@ jobs:
       contents: read
     env:
       RIPARIAN_EDITION: ${{ needs.plan.outputs.edition }}
-      RIPARIAN_KEY_SET: stage
+      RIPARIAN_KEY_SET: ${{ needs.plan.outputs.key_set }}
       # The On-Prem edition gets no Clerk keys, Stage relay or Stage URLs
       # (scripts/lib/public-config.ts strips them too).
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ needs.plan.outputs.edition == 'cloud' && vars.STAGE_CLERK_PUBLISHABLE_KEY || '' }}
@@ -336,7 +361,7 @@ jobs:
     with:
       riparian_release: true
       riparian_edition: ${{ needs.plan.outputs.edition }}
-      riparian_key_set: stage
+      riparian_key_set: ${{ needs.plan.outputs.key_set }}
       riparian_install_base_url: ${{ needs.plan.outputs.edition == 'cloud' && vars.STAGE_INSTALL_BASE_URL || '' }}
       riparian_auth_mode: ${{ needs.plan.outputs.edition == 'onprem' && 'riparian' || '' }}
       self_hosted_relay: ${{ needs.plan.outputs.edition == 'onprem' && '1' || '' }}
@@ -370,7 +395,7 @@ jobs:
     with:
       riparian_release: true
       riparian_edition: ${{ needs.plan.outputs.edition }}
-      riparian_key_set: stage
+      riparian_key_set: ${{ needs.plan.outputs.key_set }}
       riparian_install_base_url: ${{ needs.plan.outputs.edition == 'cloud' && vars.STAGE_INSTALL_BASE_URL || '' }}
       riparian_auth_mode: ${{ needs.plan.outputs.edition == 'onprem' && 'riparian' || '' }}
       self_hosted_relay: ${{ needs.plan.outputs.edition == 'onprem' && '1' || '' }}
@@ -404,7 +429,7 @@ jobs:
     with:
       riparian_release: true
       riparian_edition: ${{ needs.plan.outputs.edition }}
-      riparian_key_set: stage
+      riparian_key_set: ${{ needs.plan.outputs.key_set }}
       riparian_install_base_url: ${{ needs.plan.outputs.edition == 'cloud' && vars.STAGE_INSTALL_BASE_URL || '' }}
       riparian_auth_mode: ${{ needs.plan.outputs.edition == 'onprem' && 'riparian' || '' }}
       self_hosted_relay: ${{ needs.plan.outputs.edition == 'onprem' && '1' || '' }}
@@ -438,7 +463,7 @@ jobs:
     with:
       riparian_release: true
       riparian_edition: ${{ needs.plan.outputs.edition }}
-      riparian_key_set: stage
+      riparian_key_set: ${{ needs.plan.outputs.key_set }}
       riparian_install_base_url: ${{ needs.plan.outputs.edition == 'cloud' && vars.STAGE_INSTALL_BASE_URL || '' }}
       riparian_auth_mode: ${{ needs.plan.outputs.edition == 'onprem' && 'riparian' || '' }}
       self_hosted_relay: ${{ needs.plan.outputs.edition == 'onprem' && '1' || '' }}
@@ -821,18 +846,33 @@ jobs:
 
       - name: Write SHA256SUMS
         shell: bash
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          KEY_SET: ${{ needs.plan.outputs.key_set }}
         run: |
           set -euo pipefail
           cd release-assets
           find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | xargs -d '\n' sha256sum -- > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
           ls -lh
+          digest="$(sha256sum SHA256SUMS | cut -d' ' -f1)"
+          {
+            echo "### RA Code On-Prem $TAG ($KEY_SET keys)"
+            echo "- \`SHA256SUMS\` SHA-256 (Riparian V2 \`pin.json\` \`sha256sums_sha256\`): \`$digest\`"
+            if [[ "$KEY_SET" != prod ]]; then
+              echo "- Built with $KEY_SET keys: never pin it in Riparian V2's \`internal/racodedist/pin.json\`."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
+      # Creates the release as a draft, uploads every asset, then publishes it, so a failed run
+      # leaves a draft to retry. A published release, or a tag on another commit, is never changed.
       - name: Publish GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
           TARGET: ${{ needs.plan.outputs.ref }}
+          KEY_SET: ${{ needs.plan.outputs.key_set }}
           NOTES: >-
             On-Prem edition of RA Code (RiparianAi Code): desktop installers and self-contained
             `t3` CLI archives that sign in to your Riparian server and pair with its relay
@@ -840,13 +880,29 @@ jobs:
             with no Clerk or Cloudflare.
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          [[ "$KEY_SET" == prod || "$KEY_SET" == stage ]] || { echo "::error::Unknown key set '$KEY_SET'."; exit 1; }
+          title="RiparianAi Code (RA Code) On-Prem ${TAG}"
+          notes="$NOTES"
+          flags=(--latest=false)
+          if [[ "$KEY_SET" != prod ]]; then
+            title+=" (${KEY_SET} keys, not for production)"
+            notes="Built with ${KEY_SET} keys for testing: it trusts only ${KEY_SET} update and release keys, so never pin it in Riparian V2's internal/racodedist/pin.json. ${notes}"
+          fi
+          if [[ "$KEY_SET" != prod || "$TAG" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          if existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)"; then
+            [[ "$existing" == "$TARGET" ]] || { echo "::error::Tag $TAG already names $existing, not $TARGET."; exit 1; }
+          fi
+          if draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            [[ "$draft" == true ]] || { echo "::error::$TAG is already published; publish a new tag instead of changing it."; exit 1; }
             gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" release-assets/* \
               --repo "$GITHUB_REPOSITORY" \
               --target "$TARGET" \
-              --prerelease \
-              --title "RiparianAi Code (RA Code) On-Prem ${TAG}" \
-              --notes "$NOTES"
+              --draft \
+              --title "$title" \
+              --notes "$notes"
           fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --target "$TARGET" --draft=false --title "$title" --notes "$notes" "${flags[@]}"
