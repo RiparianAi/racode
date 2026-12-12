@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { DesktopUpdateState } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
@@ -16,6 +18,14 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import {
+  RiparianDesktopUpdateBuild,
+  type RiparianDesktopUpdateConfig,
+} from "../riparian/riparianUpdateConfig.ts";
+import type {
+  SignedUpdateOffer,
+  SignedUpdateProviderOptions,
+} from "../riparian/signedUpdateProvider.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 
@@ -45,6 +55,14 @@ export interface UpdatesHarnessOptions {
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
   readonly wslBackend?: boolean;
+  readonly riparianEdition?: RiparianEdition;
+  readonly updateBuild?: Partial<RiparianDesktopUpdateConfig>;
+  /** The desktop process environment, such as an On-Prem `RIPARIAN_SERVER_URL`. */
+  readonly hostEnv?: Record<string, string | undefined>;
+  /** What reading a channel's signed manifest returns, or fails with. */
+  readonly inspectSignedFeed?: (
+    options: SignedUpdateProviderOptions,
+  ) => Effect.Effect<SignedUpdateOffer, ElectronUpdater.ElectronUpdaterCheckForUpdatesError>;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -55,6 +73,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const checkAllowedDowngrade: boolean[] = [];
   let fullChangelog = false;
   const feedUrls: ElectronUpdater.ElectronUpdaterFeedUrl[] = [];
+  const sessionLocks: ReadonlyArray<string>[] = [];
+  const updaterSettings: Record<string, unknown> = {};
+  let cancelledDownloads = 0;
+  let clearedCaches = 0;
   const listeners = new Map<string, Set<(...args: readonly unknown[]) => void>>();
   const sentStates: DesktopUpdateState[] = [];
   const installSteps: string[] = [];
@@ -83,8 +105,32 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       }),
     setAutoDownload: () => Effect.void,
     setAutoInstallOnAppQuit: () => Effect.void,
-    setChannel: () => Effect.void,
-    setAllowPrerelease: () => Effect.void,
+    setChannel: (channel) =>
+      Effect.sync(() => {
+        updaterSettings.channel = channel;
+        // electron-updater turns downgrades on whenever its channel is set.
+        allowDowngrade = true;
+      }),
+    setAllowPrerelease: (value) =>
+      Effect.sync(() => {
+        updaterSettings.allowPrerelease = value;
+      }),
+    setDisableWebInstaller: (value) =>
+      Effect.sync(() => {
+        updaterSettings.disableWebInstaller = value;
+      }),
+    lockSessionToFeeds: (feeds) =>
+      Effect.sync(() => {
+        sessionLocks.push(feeds);
+      }),
+    cancelActiveDownload: Effect.sync(() => {
+      cancelledDownloads += 1;
+    }),
+    clearDownloadCache: Effect.sync(() => {
+      clearedCaches += 1;
+    }),
+    inspectSignedFeed: (feedOptions) =>
+      options.inspectSignedFeed?.(feedOptions) ?? Effect.die("unexpected inspectSignedFeed"),
     allowDowngrade: Effect.sync(() => allowDowngrade),
     setAllowDowngrade: (value) =>
       Effect.sync(() => {
@@ -94,7 +140,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
       Effect.sync(() => {
         fullChangelog = value;
       }),
-    setDisableDifferentialDownload: () => options.setDisableDifferentialDownload ?? Effect.void,
+    setDisableDifferentialDownload: (value) =>
+      Effect.sync(() => {
+        updaterSettings.disableDifferentialDownload = value;
+      }).pipe(Effect.andThen(options.setDisableDifferentialDownload ?? Effect.void)),
     checkForUpdates: Effect.sync(() => {
       checkCount += 1;
       checkAllowedDowngrade.push(allowDowngrade);
@@ -194,6 +243,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     platform: options.platform ?? "darwin",
     processArch: "x64",
     appVersion: options.appVersion ?? "1.2.3",
+    ...(options.riparianEdition === undefined ? {} : { riparianEdition: options.riparianEdition }),
     appPath: "/repo",
     isPackaged: true,
     resourcesPath: "/missing/resources",
@@ -323,6 +373,18 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     ),
     Layer.provideMerge(layerEnvironment),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.succeed(HostProcess.Environment, options.hostEnv ?? {}),
+        Layer.succeed(RiparianDesktopUpdateBuild, {
+          feedUrl: "https://app.riparianai.dev/releases/t3code",
+          allowNightly: true,
+          updatePublicKeys: [],
+          releasePublicKeys: [],
+          ...options.updateBuild,
+        }),
+      ),
+    ),
   );
 
   return {
@@ -339,6 +401,13 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     previousInstallRecord: () => previousInstallRecord,
     downloadCount: () => downloadCount,
     feedUrls: (): ElectronUpdater.ElectronUpdaterFeedUrl[] => feedUrls,
+    /** The signed feed folders configured, in order. */
+    feedFolders: () => feedUrls.map((feed) => (feed as { url?: string }).url),
+    /** The feed folders the updater session allowed after each lock. */
+    sessionLocks,
+    updaterSettings,
+    cancelledDownloads: () => cancelledDownloads,
+    clearedCaches: () => clearedCaches,
     fullChangelog: () => fullChangelog,
     /** Whether each feed check could offer an older release, and the flag now. */
     checkAllowedDowngrade,

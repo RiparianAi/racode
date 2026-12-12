@@ -64,6 +64,7 @@ describe("riparianEdition", () => {
         "RIPARIAN_AUTH_BASE_URL",
         "T3CODE_SELF_HOSTED_RELAY",
         "T3CODE_MODEL_MANIFEST_URL",
+        "T3CODE_RELEASE_BASE_URL",
       ]),
     );
   });

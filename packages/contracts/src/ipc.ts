@@ -420,6 +420,18 @@ export const DesktopUpdateCheckResultSchema = Schema.Struct({
   state: DesktopUpdateStateSchema,
 });
 
+/** What a channel's signed update manifest offers, for reviewing a track switch. */
+export interface DesktopUpdateChannelRelease {
+  version: string;
+  /** The highest database migration the release's server runs, when its manifest names it. */
+  databaseMigration: number | null;
+}
+
+export const DesktopUpdateChannelReleaseSchema = Schema.Struct({
+  version: Schema.String,
+  databaseMigration: Schema.NullOr(Schema.Number),
+});
+
 export const PRIMARY_LOCAL_ENVIRONMENT_ID = "primary";
 
 export interface DesktopEnvironmentBootstrap {
@@ -1306,6 +1318,8 @@ export interface DesktopBridge {
     minimumVersion?: string,
   ) => Promise<DesktopUpdateState>;
   checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
+  /** Reads a channel's verified release from the app's own update feed, without offering it. */
+  inspectUpdateChannel: (channel: DesktopUpdateChannel) => Promise<DesktopUpdateChannelRelease>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;

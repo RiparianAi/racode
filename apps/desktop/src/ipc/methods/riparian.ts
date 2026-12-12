@@ -17,6 +17,7 @@ import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import { resolveRiparianServerConfig } from "../../riparian/DesktopRiparianConfig.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
+import * as DesktopUpdates from "../../updates/DesktopUpdates.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod, makeSyncIpcMethod } from "../DesktopIpc.ts";
 
@@ -155,6 +156,8 @@ export const setRiparianServerConfig = makeIpcMethod({
       relayUrl: relayUrl === serverUrl ? null : relayUrl,
     });
     if (change.changed) {
+      // The old server's update, in flight or downloaded, must never install from the new one.
+      yield* (yield* DesktopUpdates.DesktopUpdates).invalidateFeed;
       // Backends and the relay connection read the server once at launch.
       yield* (yield* DesktopLifecycle.DesktopLifecycle).relaunch("riparian-server-config-changed");
     }
