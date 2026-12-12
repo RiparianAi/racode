@@ -234,6 +234,12 @@ function itemSummary({
       );
     }
 
+    // Riparian's hint names the `ra` sign-in, token scopes and server this edition may use.
+    const riparianHint = item.kind === "riparian" ? optionLabel(auth.detail) : null;
+    if (auth.status === "unauthenticated" && riparianHint) {
+      return <span>{riparianHint}</span>;
+    }
+
     if (auth.status === "unauthenticated") {
       return (
         <span>

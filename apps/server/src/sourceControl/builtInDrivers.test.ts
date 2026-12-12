@@ -8,6 +8,7 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -101,4 +102,23 @@ it.effect(
       assert.deepStrictEqual(closed.sort(), ["github", "gitlab"]);
     }).pipe(Effect.provide(layerTest));
   },
+);
+
+it.effect("builds the Riparian driver under the server's On-Prem endpoint policy", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const drivers = yield* BuiltInDrivers.make.pipe(Effect.provideService(Scope.Scope, scope));
+    const riparian = yield* drivers.get(kind("riparian"));
+    assert.ok(riparian);
+    // The install hint names only the On-Prem server's own release page, never Riparian Cloud.
+    assert.include(riparian.discovery.installHint, "https://git.corp.example/releases/cli/");
+    assert.notInclude(riparian.discovery.installHint, "riparian.ai");
+    yield* Scope.close(scope, Exit.void);
+  }).pipe(
+    Effect.provide(layerTest),
+    Effect.provideService(HostProcess.Environment, {
+      RIPARIAN_EDITION: "onprem",
+      RIPARIAN_SERVER_URL: "https://git.corp.example",
+    }),
+  ),
 );
