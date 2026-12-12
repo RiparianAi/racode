@@ -403,7 +403,7 @@ export function collectChannelSwitchTargets(
     }
     // RA Code never moves a server back, so it stays until the track has a newer release.
     if (
-      move.selfUpdate === "boot-service" &&
+      (move.selfUpdate === "boot-service" || move.selfUpdate === "desktop-managed") &&
       compareSemverVersions(release.version, serverVersion) <= 0
     ) {
       skip(resolve(msg`it already runs this release or a newer one`));

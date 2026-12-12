@@ -142,8 +142,9 @@ describe("collectChannelSwitchTargets", () => {
       [
         host(machine("this-app", NIGHTLY, "desktop-managed", { hostedByThisApp: true }), 72),
         host(machine("old-service", OLD_NIGHTLY, "boot-service"), 69),
-        // Service launchers refuse older versions, even when the database allows it.
+        // Service launchers and desktops refuse older versions, even when the database allows it.
         host(machine("newer-service", NEWER_NIGHTLY, "boot-service"), 69),
+        host(machine("newer-desktop", NEWER_NIGHTLY, "desktop-managed"), 69),
         host(machine("linux-desktop", OLD_NIGHTLY, "desktop-managed"), 69),
         host(machine("new-service", NIGHTLY, "boot-service"), 72),
         host(machine("old-server", "0.1.2-nightly.20260901.3000", "boot-service"), undefined),
@@ -173,6 +174,7 @@ describe("collectChannelSwitchTargets", () => {
     expect(targets.every((target) => target.targetDatabaseMigration === 69)).toBe(true);
     expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
       ["newer-service", "it already runs this release or a newer one"],
+      ["newer-desktop", "it already runs this release or a newer one"],
       [
         "new-service",
         "its database has changes 0.1.3 does not support yet; stay on Nightly until Stable has them",
