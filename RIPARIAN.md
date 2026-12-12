@@ -36,6 +36,13 @@ This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — Ripar
    - Desktop side-by-side identity is isolated from upstream T3 Code via bundle/app ID `ai.riparian.racode`, Electron userData `racode-v2`/`racode-dev`, default home `~/.racode`, URL scheme `racode://`/`racode-dev://`, and CLI shim `racode` so both apps can stay installed and run simultaneously.
    - RA Code ships as two build-time editions (ADR-0101): **Cloud** (`RA Code`, Clerk) and **On-Prem** (`RA Code On-Prem`, Riparian sign-in, no Clerk code). Set `RIPARIAN_EDITION=cloud|onprem` (or `--edition` on `scripts/build-desktop-artifact.ts`); every other value fails the build. Every identity both editions need apart (app ID, userData, home, WSL home, scheme, CLI command, Linux names, installer names) comes from `getRiparianEditionIdentity` in `packages/shared/src/riparianEdition.ts`. On-Prem keeps Clerk behind `.onprem` adapter seams (`apps/desktop/src/riparian/`, `apps/web/src/riparian/clerkCompat.onprem.tsx`) that the Vite configs alias in, stamps `riparian-edition.json` in each bundle, and packaging rejects a mismatched stamp or any Clerk code.
 
+## Riparian Update Feeds
+
+- RA Code updates only from Riparian's flat release folders (V2 ADR-0102): Cloud reads `/releases/t3code/{stable,nightly}/` on its baked feed (Stage offers Nightly, Prod only Stable), and On-Prem reads only `<configured server>/releases/t3code/`, making no update request at all until a server is configured, whatever `T3CODE_RELEASE_BASE_URL` says.
+- Desktop `latest*.yml` manifests must carry a detached `.sig` (`v1 <kid> <base64>`) signing `"riparian-racode-update-v1\n<edition>\n<manifest name>\n" + <manifest bytes>` with a key in `apps/desktop/keys/<set>.pub` (Ed25519). CLI `SHA256SUMS` must carry `SHA256SUMS.sig` from a key in `apps/server/keys/<set>.pub` (ECDSA P-256), and every archive must stamp both `riparian-edition.json` and `client/riparian-edition.json`.
+- `RIPARIAN_KEY_SET=stage|prod` picks the keys, feed and Nightly availability together; a `RIPARIAN_RELEASE=1` build fails without committed keys. Without keys every update check fails closed. See `scripts/lib/riparian-update-config.ts`.
+- No update path ever downgrades, follows a redirect off the feed, or contacts GitHub, `t3.codes` or `registry.npmjs.org`.
+
 ## Companion Repository & Container Build
 
 - **Companion repo**: `RiparianAi/riparian` (hosts Riparian local auth, `/api/v1/auth/relay-token`, Go On-Prem Relay, `/releases/t3code/install.{sh,ps1}`, and `deploy/onprem/compose.yaml` / `deploy/airgap/compose.yaml`).
