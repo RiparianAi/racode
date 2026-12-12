@@ -1,6 +1,7 @@
 import {
   isRiparianOnPremEdition,
   resolveBuildRiparianEdition,
+  riparianDesktopScheme,
 } from "@t3tools/shared/riparianEdition";
 
 declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
@@ -28,6 +29,10 @@ const buildDefaults: Required<RiparianEndpointOptions> = {
       ? ""
       : __T3CODE_BUILD_MODEL_MANIFEST_URL__,
 };
+
+/** The app-link scheme an On-Prem build prints for pairing; upstream's default otherwise. */
+export const pairingAppLinkScheme = (options: RiparianEndpointOptions = buildDefaults) =>
+  options.buildEdition === "onprem" ? riparianDesktopScheme("onprem", false) : undefined;
 
 /** Whether this server is On-Prem, from its build or its environment. */
 export const isOnPremServer = (env: Environment) =>

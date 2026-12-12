@@ -6,6 +6,7 @@ import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Schema from "effect/Schema";
 
 import { isHostedStaticApp } from "../hostedPairing";
+import { isRiparianOnPremEdition } from "../riparian/edition";
 import { isRiparianOnPremMode, resolveRiparianConfig } from "../riparian/riparianConfig";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
@@ -49,7 +50,14 @@ function resolveConnectConfig() {
   const relayUrl = trimNonEmpty(import.meta.env.VITE_T3CODE_RELAY_URL);
 
   // Keep each deployment's Clerk identity and relay together, even with a partial override.
-  if (!clerkPublishableKey && !clerkJwtTemplate && !relayUrl && typeof window !== "undefined") {
+  // RA Code On-Prem never takes a Clerk identity from the desktop app.
+  if (
+    !clerkPublishableKey &&
+    !clerkJwtTemplate &&
+    !relayUrl &&
+    typeof window !== "undefined" &&
+    !isRiparianOnPremEdition()
+  ) {
     const bundled = window.desktopBridge?.connectConfig;
     if (bundled) return bundled;
   }

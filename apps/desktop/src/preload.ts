@@ -8,13 +8,20 @@ import type {
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
 } from "@t3tools/contracts";
-import { exposeClerkBridge } from "@clerk/electron/preload";
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
+import { exposeDesktopClerkBridge } from "./riparian/clerkPreloadBridge.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
 
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
+declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
+
+const riparianEdition: NonNullable<DesktopBridge["riparianEdition"]> =
+  typeof __T3CODE_BUILD_RIPARIAN_EDITION__ !== "undefined" &&
+  __T3CODE_BUILD_RIPARIAN_EDITION__ === "onprem"
+    ? "onprem"
+    : "cloud";
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
@@ -33,7 +40,7 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   );
 }
 
-exposeClerkBridge({ passkeys: true });
+exposeDesktopClerkBridge();
 
 // Runs before any app script reads localStorage. See DesktopLegacyLocalStorage.
 try {
@@ -122,6 +129,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     }
     return result as ReturnType<DesktopBridge["getAppBranding"]>;
   },
+  riparianEdition,
+  getRiparianServerConfig: () => {
+    if (riparianEdition !== "onprem") return null;
+    const result = ipcRenderer.sendSync(IpcChannels.GET_RIPARIAN_SERVER_CONFIG_CHANNEL);
+    return typeof result === "object" && result !== null
+      ? (result as ReturnType<NonNullable<DesktopBridge["getRiparianServerConfig"]>>)
+      : null;
+  },
+  setRiparianServerConfig: (config) =>
+    ipcRenderer.invoke(IpcChannels.SET_RIPARIAN_SERVER_CONFIG_CHANNEL, config),
+  riparianAuthRequest: (request) =>
+    ipcRenderer.invoke(IpcChannels.RIPARIAN_AUTH_REQUEST_CHANNEL, request),
   getRelayTelemetryEnabled: () => {
     const enabled = ipcRenderer.sendSync(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL);
     return enabled === null ? null : enabled === true;

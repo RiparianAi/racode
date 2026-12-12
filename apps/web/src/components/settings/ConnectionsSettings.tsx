@@ -47,6 +47,7 @@ import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
+import { RiparianServerSettingsRow } from "../../riparian/RiparianServerSettingsRow";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
@@ -1850,6 +1851,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     <SettingsPageContainer>
       {desktopBridge ? (
         <SettingsSection id="this-app" title={gt`This app`}>
+          <RiparianServerSettingsRow />
           <LocalEnvironmentSetting />
         </SettingsSection>
       ) : null}

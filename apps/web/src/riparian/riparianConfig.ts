@@ -3,6 +3,8 @@ import {
   RIPARIAN_RELEASES_URL,
 } from "@t3tools/shared/riparianBrand";
 
+import { desktopRiparianEdition, isRiparianOnPremEdition } from "./edition";
+
 export type RiparianAuthMode = "clerk" | "riparian";
 
 export interface RiparianRuntimeConfig {
@@ -56,16 +58,39 @@ function readStoredConfig(): Partial<RiparianRuntimeConfig> | null {
   }
 }
 
+/**
+ * The On-Prem desktop app's server config is authoritative: a cleared server stays cleared rather
+ * than falling back to a stale stored or built-in value. `null` when the desktop host has none.
+ */
+function readDesktopServerConfig(): RiparianRuntimeConfig | null {
+  if (typeof window === "undefined" || desktopRiparianEdition() !== "onprem") return null;
+  const getConfig = window.desktopBridge?.getRiparianServerConfig;
+  if (!getConfig) return null;
+  const config = getConfig();
+  return {
+    authMode: "riparian",
+    authBaseUrl: stripTrailingSlashes(config?.serverUrl ?? ""),
+    relayUrl: stripTrailingSlashes(config?.relayUrl ?? ""),
+  };
+}
+
 export function resolveRiparianConfig(): RiparianRuntimeConfig {
+  const desktopConfig = readDesktopServerConfig();
+  if (desktopConfig) return desktopConfig;
   const windowConfig = readWindowConfig();
   const storedConfig = readStoredConfig();
   const env = import.meta.env as Record<string, string | undefined>;
 
-  const authMode =
-    parseAuthMode(windowConfig?.authMode) ??
-    parseAuthMode(storedConfig?.authMode) ??
-    parseAuthMode(env.VITE_RIPARIAN_AUTH_MODE) ??
-    "clerk";
+  // On-Prem always signs in to Riparian and the Cloud desktop app always uses Clerk; only a
+  // Cloud web build follows runtime config, such as the t3code-web container's /config.js.
+  const authMode: RiparianAuthMode = isRiparianOnPremEdition()
+    ? "riparian"
+    : desktopRiparianEdition() === "cloud"
+      ? "clerk"
+      : (parseAuthMode(windowConfig?.authMode) ??
+        parseAuthMode(storedConfig?.authMode) ??
+        parseAuthMode(env.VITE_RIPARIAN_AUTH_MODE) ??
+        "clerk");
 
   const authBaseUrl = stripTrailingSlashes(
     normalizeString(windowConfig?.authBaseUrl) ||

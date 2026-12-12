@@ -130,6 +130,56 @@ describe("riparianConfig", () => {
     expect(resolveRiparianDesktopDownloadUrl()).toBe("https://app.riparianai.dev/");
   });
 
+  it("locks the Cloud desktop app to Clerk whatever runtime config says", () => {
+    vi.stubGlobal("window", {
+      location: new URL("racode://app/"),
+      desktopBridge: { riparianEdition: "cloud" },
+      __RIPARIAN_CONFIG__: { authMode: "riparian", authBaseUrl: "https://riparian.example.com" },
+    });
+    expect(resolveRiparianConfig().authMode).toBe("clerk");
+    expect(isRiparianOnPremMode()).toBe(false);
+  });
+
+  it("takes the On-Prem desktop app's server config as authoritative", () => {
+    const store = new Map<string, string>([
+      [
+        RIPARIAN_CONFIG_STORAGE_KEY,
+        JSON.stringify({ authMode: "clerk", authBaseUrl: "https://stale.example.com" }),
+      ],
+    ]);
+    let serverConfig: { serverUrl: string | null; relayUrl: string | null } | null = {
+      serverUrl: "https://riparian.corp.internal",
+      relayUrl: "https://riparian.corp.internal:8091",
+    };
+    vi.stubEnv("VITE_RIPARIAN_AUTH_BASE_URL", "https://env.example.com");
+    vi.stubGlobal("window", {
+      location: new URL("racode-onprem://app/"),
+      localStorage: { getItem: (key: string) => store.get(key) ?? null },
+      desktopBridge: {
+        riparianEdition: "onprem",
+        getRiparianServerConfig: () => serverConfig,
+      },
+      __RIPARIAN_CONFIG__: { authMode: "clerk" },
+    });
+    expect(resolveRiparianConfig()).toEqual({
+      authMode: "riparian",
+      authBaseUrl: "https://riparian.corp.internal",
+      relayUrl: "https://riparian.corp.internal:8091",
+    });
+    expect(isRiparianOnPremMode()).toBe(true);
+
+    // Cleared on the desktop: stays cleared, never the stored or built-in server.
+    serverConfig = { serverUrl: null, relayUrl: null };
+    expect(resolveRiparianConfig()).toEqual({
+      authMode: "riparian",
+      authBaseUrl: "",
+      relayUrl: "",
+    });
+    serverConfig = null;
+    expect(resolveRiparianConfig().authBaseUrl).toBe("");
+    expect(resolveCloudPublicConfig().clerkPublishableKey).toBeNull();
+  });
+
   it("gives an On-Prem t3 connect command that signs in to Riparian and pairs over the LAN", () => {
     vi.stubGlobal("window", {
       location: new URL("http://192.168.1.50:8080/"),

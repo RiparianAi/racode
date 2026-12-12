@@ -17,6 +17,8 @@ import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
 import type { OtlpProtocol } from "@t3tools/shared/observability";
+import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
+import { BUILD_RIPARIAN_EDITION, desktopEditionIdentity } from "../riparian/edition.ts";
 
 export interface MakeDesktopEnvironmentInput {
   readonly dirname: string;
@@ -28,12 +30,15 @@ export interface MakeDesktopEnvironmentInput {
   readonly isPackaged: boolean;
   readonly resourcesPath: string;
   readonly runningUnderArm64Translation: boolean;
+  /** Tests only: the compiled edition otherwise. */
+  readonly riparianEdition?: RiparianEdition;
 }
 
 export class DesktopEnvironment extends Context.Service<
   DesktopEnvironment,
   {
     readonly path: Path.Path;
+    readonly riparianEdition: RiparianEdition;
     readonly dirname: string;
     readonly platform: NodeJS.Platform;
     readonly processArch: string;
@@ -86,8 +91,6 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-const APP_BASE_NAME = "RA Code";
-
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
@@ -102,12 +105,14 @@ function resolveDesktopAppStageLabel(input: {
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
+  readonly riparianEdition?: RiparianEdition;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
+  const baseName = desktopEditionIdentity(input.riparianEdition).baseName;
   return {
-    baseName: APP_BASE_NAME,
+    baseName,
     stageLabel,
-    displayName: stageLabel === "Beta" ? APP_BASE_NAME : `${APP_BASE_NAME} (${stageLabel})`,
+    displayName: stageLabel === "Beta" ? baseName : `${baseName} (${stageLabel})`,
   };
 }
 
@@ -146,6 +151,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
 ): Effect.fn.Return<DesktopEnvironment["Service"], Config.ConfigError, Path.Path> {
   const path = yield* Path.Path;
   const config = yield* DesktopConfig.DesktopConfig;
+  const riparianEdition = input.riparianEdition ?? BUILD_RIPARIAN_EDITION;
+  const identity = desktopEditionIdentity(riparianEdition);
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
@@ -161,6 +168,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
     homeDirectory,
     joinPath: path.join,
     t3Home: config.t3Home,
+    riparianEdition,
   });
   const rootDir = path.resolve(input.dirname, "../../..");
   const appRoot = input.isPackaged ? input.appPath : rootDir;
@@ -171,6 +179,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const branding = resolveDesktopAppBranding({
     isDevelopment,
     appVersion: input.appVersion,
+    riparianEdition,
   });
   const displayName = branding.displayName;
   const stateDir = resolveDesktopStateDir({
@@ -187,6 +196,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
 
   return DesktopEnvironment.of({
     path,
+    riparianEdition,
     dirname: input.dirname,
     platform: input.platform,
     processArch: input.processArch,
@@ -230,9 +240,9 @@ const make = Effect.fn("desktop.environment.make")(function* (
     branding,
     displayName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "ai.riparian.racode.dev" : "ai.riparian.racode",
+      isDevelopment ? identity.devAppId : identity.appId,
     ),
-    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, riparianEdition),
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,
     appImagePath: config.appImagePath,

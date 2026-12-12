@@ -66,10 +66,12 @@ const layerDesktopClerk = (
   },
   listeners = new Map<string, (...args: unknown[]) => void>(),
   stateDir = clerkStateDir,
+  riparianEdition: "cloud" | "onprem" = "cloud",
 ) => {
   const environment = DesktopEnvironment.DesktopEnvironment.of({
     stateDir,
     isDevelopment,
+    riparianEdition,
     appDataDirectory: "/tmp/app-data",
     platform,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
@@ -169,6 +171,40 @@ describe("DesktopClerk", () => {
       assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
     },
   );
+
+  it("starts RA Code On-Prem without ever creating a Clerk bridge", () => {
+    const events: string[] = [];
+    createClerkBridgeMock.mockImplementation(() => {
+      events.push("createClerkBridge");
+      return { cleanup: vi.fn(), isPrimaryInstance: true };
+    });
+    // oxlint-disable-next-line t3code/no-manual-effect-runtime-in-tests -- Same synchronous startup as the Cloud cases above.
+    Effect.runSync(
+      Effect.scoped(
+        Layer.build(
+          layerDesktopClerk(
+            false,
+            events,
+            "darwin",
+            DesktopPreReadyFileSystem.layer,
+            undefined,
+            undefined,
+            clerkStateDir,
+            "onprem",
+          ),
+        ),
+      ),
+    );
+
+    assert.deepEqual(events, [
+      "setPath:userData:/tmp/app-data/racode-onprem-v2",
+      "requestSingleInstanceLock",
+      "on:second-instance",
+      "on:open-url",
+    ]);
+    assert.equal(createClerkBridgeMock.mock.calls.length, 0);
+    assert.equal(storageMock.mock.calls.length, 0);
+  });
 
   it.effect.each(["before configure", "after configure"] as const)(
     "reveals the running window when a second instance launches %s",

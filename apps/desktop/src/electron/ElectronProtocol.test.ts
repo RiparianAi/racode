@@ -322,4 +322,41 @@ describe("ElectronProtocol", () => {
       assert.deepEqual(unhandleMock.mock.calls, [["t3code-dev"]]);
     }).pipe(Effect.provide(layerProtocol)),
   );
+
+  it.effect("keeps Clerk and Turnstile out of the On-Prem content security policy", () =>
+    Effect.gen(function* () {
+      let handler: ((request: Request) => Promise<Response>) | undefined;
+      handleMock.mockImplementation((_scheme, nextHandler) => {
+        handler = nextHandler;
+      });
+      netFetchMock.mockResolvedValue(new Response("ok"));
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const protocol = yield* ElectronProtocol.ElectronProtocol;
+          yield* protocol.registerDesktopProtocol({
+            scheme: "racode-onprem-dev",
+            custom: () => undefined,
+            targetOrigin: new URL("http://127.0.0.1:3773/"),
+            clerkFrontendApiHostname: "clerk.t3.codes",
+            riparianEdition: "onprem",
+          });
+          const response = yield* Effect.promise(() =>
+            handler!(new Request("racode-onprem-dev://app/api/health")),
+          );
+          const policy = response.headers.get("content-security-policy") ?? "";
+          assert.include(policy, "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';");
+          assert.notInclude(policy, "clerk");
+          assert.notInclude(policy, "challenges.cloudflare.com");
+        }),
+      );
+    }).pipe(Effect.provide(layerProtocol)),
+  );
+
+  it("names each edition's renderer scheme", () => {
+    assert.equal(ElectronProtocol.getDesktopScheme(false), "racode");
+    assert.equal(ElectronProtocol.getDesktopScheme(true), "racode-dev");
+    assert.equal(ElectronProtocol.getDesktopOrigin(false, "onprem"), "racode-onprem://app");
+    assert.equal(ElectronProtocol.getDesktopUrl(true, "onprem"), "racode-onprem-dev://app/");
+  });
 });

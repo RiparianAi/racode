@@ -4,7 +4,11 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
-import { resolveBuildRiparianEdition } from "@t3tools/shared/riparianEdition";
+import {
+  getRiparianEditionIdentity,
+  resolveBuildRiparianEdition,
+  type RiparianEdition,
+} from "@t3tools/shared/riparianEdition";
 
 export interface T3CodePublicConfig {
   readonly clerkPublishableKey: string | undefined;
@@ -42,23 +46,52 @@ type Environment = Readonly<Record<string, string | undefined>>;
 
 const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
 
+/** Cloud-only build inputs (Clerk, the hosted app, the Cloud relay and its tracing) On-Prem drops. */
+const CLOUD_ONLY_ENV_NAME =
+  /^(?:(?:T3CODE|VITE|EXPO_PUBLIC)_CLERK_|VITE_HOSTED_APP_URL$|(?:T3CODE|VITE)_(?:T3CODE_)?RELAY_URL$|VITE_RELAY_OTLP_TRACES_|T3CODE_RELAY_CLIENT_OTLP_TRACES_)/u;
+
+/**
+ * Root env files and the process environment for a build. The result always names the edition in
+ * `RIPARIAN_EDITION`; an On-Prem build gets Riparian auth and no Cloud-only values.
+ */
 export function loadRepoEnv({
   baseEnv = process.env,
   repoRoot = REPO_ROOT,
+  edition,
 }: {
   readonly baseEnv?: Environment;
   readonly repoRoot?: string;
+  readonly edition?: RiparianEdition;
 } = {}): Record<string, string | undefined> {
+  const env = loadMergedRepoEnv(baseEnv, repoRoot, edition);
+  const resolvedEdition = edition ?? resolveBuildRiparianEdition(env);
+  if (resolvedEdition === "cloud") return { ...env, RIPARIAN_EDITION: "cloud" };
+  const authMode = getRiparianEditionIdentity("onprem").authMode;
+  return {
+    ...Object.fromEntries(Object.entries(env).filter(([name]) => !CLOUD_ONLY_ENV_NAME.test(name))),
+    RIPARIAN_EDITION: "onprem",
+    RIPARIAN_AUTH_MODE: authMode,
+    VITE_RIPARIAN_AUTH_MODE: authMode,
+  };
+}
+
+function loadMergedRepoEnv(
+  baseEnv: Environment,
+  repoRoot: string,
+  editionOverride: RiparianEdition | undefined,
+): Record<string, string | undefined> {
   const rootEnv = readEnvFile(NodePath.join(repoRoot, ".env"));
   const localEnv = readEnvFile(NodePath.join(repoRoot, ".env.local"));
   const config = resolvePublicConfig(baseEnv, localEnv, rootEnv);
   const merged = mergePublicConfig(rootEnv, localEnv, baseEnv, config);
   const sources = [baseEnv, localEnv, rootEnv];
-  const edition = resolveBuildRiparianEdition({
-    RIPARIAN_EDITION: firstNonEmpty(sources, "RIPARIAN_EDITION"),
-    RIPARIAN_AUTH_MODE: firstNonEmpty(sources, "RIPARIAN_AUTH_MODE"),
-    VITE_RIPARIAN_AUTH_MODE: firstNonEmpty(sources, "VITE_RIPARIAN_AUTH_MODE"),
-  });
+  const edition =
+    editionOverride ??
+    resolveBuildRiparianEdition({
+      RIPARIAN_EDITION: firstNonEmpty(sources, "RIPARIAN_EDITION"),
+      RIPARIAN_AUTH_MODE: firstNonEmpty(sources, "RIPARIAN_AUTH_MODE"),
+      VITE_RIPARIAN_AUTH_MODE: firstNonEmpty(sources, "VITE_RIPARIAN_AUTH_MODE"),
+    });
   if (edition !== "onprem") return merged;
   for (const key of CLOUD_ONLY_BUILD_KEYS) delete merged[key];
   return {

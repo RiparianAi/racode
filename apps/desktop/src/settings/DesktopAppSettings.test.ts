@@ -324,6 +324,48 @@ describe("DesktopSettings", () => {
     ),
   );
 
+  it.effect("persists the On-Prem server and relay, including an explicit clear", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        assert.isUndefined((yield* settings.load).riparianServerUrl);
+
+        const saved = yield* settings.setRiparianServerUrls({
+          serverUrl: "https://riparian.corp.internal:8090",
+          relayUrl: "https://riparian.corp.internal:8091",
+        });
+        assert.isTrue(saved.changed);
+        assert.isFalse(
+          (yield* settings.setRiparianServerUrls({
+            serverUrl: "https://riparian.corp.internal:8090",
+            relayUrl: "https://riparian.corp.internal:8091",
+          })).changed,
+        );
+        const reloaded = yield* settings.load;
+        assert.equal(reloaded.riparianServerUrl, "https://riparian.corp.internal:8090");
+        assert.equal(reloaded.riparianRelayUrl, "https://riparian.corp.internal:8091");
+
+        yield* settings.setRiparianServerUrls({ serverUrl: null, relayUrl: null });
+        const cleared = yield* settings.load;
+        assert.strictEqual(cleared.riparianServerUrl, null);
+        assert.strictEqual(cleared.riparianRelayUrl, null);
+        const document = JSON.parse(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+        );
+        assert.strictEqual(document.riparianServerUrl, null);
+
+        // A saved value that no longer validates falls back to the environment.
+        yield* fileSystem.writeFileString(
+          environment.desktopSettingsPath,
+          JSON.stringify({ riparianServerUrl: "http://public.example.com" }),
+        );
+        assert.isUndefined((yield* settings.load).riparianServerUrl);
+      }),
+    ),
+  );
+
   it.effect("applies WSL Windows fallback with persisted and volatile updates", () =>
     withSettings(
       Effect.gen(function* () {

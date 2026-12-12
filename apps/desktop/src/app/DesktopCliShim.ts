@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import { desktopEditionIdentity } from "../riparian/edition.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
 // AppImage mounts change each run; the launcher must mount the image itself.
@@ -160,11 +161,15 @@ export const renderCliShim = (input: {
   ].join("\n");
 };
 
+/** The edition's command name, `racode` or `racode-onprem`, so both editions' commands coexist. */
+export const commandName = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
+  desktopEditionIdentity(environment.riparianEdition).executableName;
+
 export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment["Service"]) =>
   environment.path.join(
     environment.baseDir,
     "bin",
-    environment.platform === "win32" ? "racode.cmd" : "racode",
+    environment.platform === "win32" ? `${commandName(environment)}.cmd` : commandName(environment),
   );
 
 export const install = Effect.gen(function* () {

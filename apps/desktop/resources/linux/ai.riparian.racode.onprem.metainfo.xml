@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>ai.riparian.racode.onprem</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>RA Code On-Prem</name>
+  <summary>RA Code On-Prem — Desktop GUI for coding agents on your RiparianAi server</summary>
+  <developer id="ai.riparian">
+    <name>RiparianAi</name>
+  </developer>
+  <description>
+    <p>
+      RA Code On-Prem is the RiparianAi Code desktop app for organizations that
+      run their own RiparianAi server. Work with your existing agent
+      subscriptions, review code changes, and run commands in your projects.
+    </p>
+    <p>
+      It signs in to your RiparianAi server and connects through its relay,
+      with no third-party sign-in service.
+    </p>
+  </description>
+  <launchable type="desktop-id">racode-onprem.desktop</launchable>
+  <icon type="stock">racode-onprem</icon>
+  <provides>
+    <binary>racode-onprem</binary>
+  </provides>
+  <categories>
+    <category>Development</category>
+  </categories>
+  <url type="homepage">https://riparianai.dev</url>
+  <url type="vcs-browser">https://github.com/RiparianAi/racode</url>
+</component>

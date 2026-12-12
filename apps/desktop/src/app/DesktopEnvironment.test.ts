@@ -60,6 +60,37 @@ describe("DesktopEnvironment", () => {
     }),
   );
 
+  it.effect("gives Cloud and On-Prem disjoint homes, IDs and Linux names", () =>
+    Effect.gen(function* () {
+      for (const isDevelopment of [false, true]) {
+        const env = isDevelopment ? { VITE_DEV_SERVER_URL: "http://localhost:5173" } : {};
+        const cloud = yield* makeEnvironment({ riparianEdition: "cloud" }, env);
+        const onPrem = yield* makeEnvironment({ riparianEdition: "onprem" }, env);
+        assert.equal(onPrem.riparianEdition, "onprem");
+        assert.equal(onPrem.baseDir, "/Users/alice/.racode-onprem");
+        assert.equal(cloud.baseDir, "/Users/alice/.racode");
+        for (const key of [
+          "baseDir",
+          "stateDir",
+          "desktopSettingsPath",
+          "appUserModelId",
+          "linuxDesktopEntryName",
+          "displayName",
+        ] as const) {
+          assert.notEqual(onPrem[key], cloud[key], `${key} (development: ${isDevelopment})`);
+        }
+      }
+      const onPrem = yield* makeEnvironment({ riparianEdition: "onprem" });
+      assert.equal(onPrem.appUserModelId, "ai.riparian.racode.onprem");
+      assert.equal(onPrem.linuxDesktopEntryName, "ai.riparian.RACodeOnPrem.desktop");
+      assert.deepEqual(onPrem.branding, {
+        baseName: "RA Code On-Prem",
+        stageLabel: "Beta",
+        displayName: "RA Code On-Prem",
+      });
+    }),
+  );
+
   it.effect("keeps implicit development state separate from production state", () =>
     Effect.gen(function* () {
       const development = yield* makeEnvironment(

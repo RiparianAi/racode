@@ -5,6 +5,8 @@ import {
   promptLinkDeepLink,
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
+import { riparianDesktopScheme } from "@t3tools/shared/riparianEdition";
+import { BUILD_RIPARIAN_EDITION } from "../../riparian/edition";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -147,7 +149,10 @@ function HostedPromptLinkLanding({
   const locale = useFormattingLocale();
   const summary = summarize(appPath, m, locale);
   const [remember, setRemember] = useState(false);
-  const deepLink = promptLinkDeepLink(appPath);
+  const deepLink = promptLinkDeepLink(
+    appPath,
+    BUILD_RIPARIAN_EDITION === "onprem" ? riparianDesktopScheme("onprem", false) : undefined,
+  );
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
 

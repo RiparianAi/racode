@@ -16,6 +16,10 @@ import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
+import {
+  getRiparianEditionIdentity,
+  resolveBuildRiparianEdition,
+} from "@t3tools/shared/riparianEdition";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
@@ -28,6 +32,10 @@ import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.lo
 
 const repoEnv = loadRepoEnv();
 Object.assign(process.env, repoEnv);
+const riparianEdition = resolveBuildRiparianEdition(repoEnv);
+// An On-Prem build carries no Clerk code and no Cloud or hosted-app values.
+const onPremBuild = riparianEdition === "onprem";
+const riparianIdentity = getRiparianEditionIdentity(riparianEdition);
 
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
 const isSingleOriginDev = process.env.T3CODE_SINGLE_ORIGIN_DEV === "1";
@@ -58,6 +66,7 @@ const configuredDesktopUpdateRepository =
   process.env.GITHUB_REPOSITORY?.trim() ||
   "";
 const configuredHostedAppUrl = (() => {
+  if (onPremBuild) return undefined;
   const explicitHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim();
   if (explicitHostedAppUrl) {
     return explicitHostedAppUrl;
@@ -384,8 +393,38 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "RA Code", stageLabel });
+      const title = formatAppDisplayName({ baseName: riparianIdentity.baseName, stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
+    },
+  };
+}
+
+const CLERK_ELECTRON_STUB = NodePath.resolve(
+  import.meta.dirname,
+  "src/riparian/clerkElectronStub.ts",
+);
+
+/**
+ * On-Prem builds fail on any Clerk import the aliases below did not replace, and every build
+ * stamps its edition beside the bundle so packaging can check it.
+ */
+function riparianEditionPlugin(): Plugin {
+  return {
+    name: "riparian:edition",
+    resolveId(source, importer) {
+      if (onPremBuild && source.startsWith("@clerk/")) {
+        this.error(
+          `RA Code On-Prem must not bundle ${source} (imported by ${importer ?? "entry"}).`,
+        );
+      }
+      return null;
+    },
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "riparian-edition.json",
+        source: `${JSON.stringify({ edition: riparianEdition })}\n`,
+      });
     },
   };
 }
@@ -428,6 +467,7 @@ export default defineConfig(({ command, mode }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      riparianEditionPlugin(),
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       desktopFrontendPlugin(),
@@ -455,8 +495,7 @@ export default defineConfig(({ command, mode }) => {
     ],
     optimizeDeps: {
       include: [
-        "@clerk/clerk-js",
-        "@clerk/react/internal",
+        ...(onPremBuild ? [] : ["@clerk/clerk-js", "@clerk/react/internal"]),
         "@pierre/diffs",
         "@pierre/diffs/edit",
         "@pierre/diffs/react",
@@ -468,6 +507,10 @@ export default defineConfig(({ command, mode }) => {
       ],
     },
     define: {
+      __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(riparianEdition),
+      ...(onPremBuild
+        ? { "import.meta.env.VITE_RIPARIAN_AUTH_MODE": JSON.stringify(riparianIdentity.authMode) }
+        : {}),
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
@@ -496,8 +539,17 @@ export default defineConfig(({ command, mode }) => {
       alias: [
         {
           find: /^@clerk\/react$/,
-          replacement: NodePath.resolve(import.meta.dirname, "src/riparian/clerkCompat.tsx"),
+          replacement: NodePath.resolve(
+            import.meta.dirname,
+            onPremBuild ? "src/riparian/clerkCompat.onprem.tsx" : "src/riparian/clerkCompat.tsx",
+          ),
         },
+        ...(onPremBuild
+          ? [
+              { find: /^@clerk\/electron\/react$/, replacement: CLERK_ELECTRON_STUB },
+              { find: /^@clerk\/electron\/passkeys$/, replacement: CLERK_ELECTRON_STUB },
+            ]
+          : []),
         {
           find: /^@clerk\/react-upstream$/,
           replacement: clerkReactUpstreamTarget,

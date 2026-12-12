@@ -10,25 +10,34 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
+import { riparianDesktopScheme, type RiparianEdition } from "@t3tools/shared/riparianEdition";
 
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
+import { BUILD_RIPARIAN_EDITION } from "../riparian/edition.ts";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = "racode";
-const DESKTOP_DEVELOPMENT_SCHEME = "racode-dev";
 
-export function getDesktopScheme(isDevelopment: boolean): string {
-  return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+export function getDesktopScheme(
+  isDevelopment: boolean,
+  edition: RiparianEdition = BUILD_RIPARIAN_EDITION,
+): string {
+  return riparianDesktopScheme(edition, isDevelopment);
 }
 
-export function getDesktopOrigin(isDevelopment: boolean): string {
-  return `${getDesktopScheme(isDevelopment)}://${DESKTOP_HOST}`;
+export function getDesktopOrigin(
+  isDevelopment: boolean,
+  edition: RiparianEdition = BUILD_RIPARIAN_EDITION,
+): string {
+  return `${getDesktopScheme(isDevelopment, edition)}://${DESKTOP_HOST}`;
 }
 
-export function getDesktopUrl(isDevelopment: boolean): string {
-  return `${getDesktopOrigin(isDevelopment)}/`;
+export function getDesktopUrl(
+  isDevelopment: boolean,
+  edition: RiparianEdition = BUILD_RIPARIAN_EDITION,
+): string {
+  return `${getDesktopOrigin(isDevelopment, edition)}/`;
 }
 
 export class ElectronProtocolRegistrationError extends Schema.TaggedError<ElectronProtocolRegistrationError>()(
@@ -58,6 +67,7 @@ export class ElectronProtocolUnregistrationError extends Schema.TaggedError<Elec
 export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
+  readonly riparianEdition?: RiparianEdition;
   readonly custom: () => CustomFrontendSource | undefined;
 } & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
 
@@ -78,8 +88,10 @@ function makeDesktopContentSecurityPolicy(input: DesktopProtocolRegistrationInpu
     "'self'",
     "'unsafe-inline'",
     "'wasm-unsafe-eval'",
-    ...(clerkOrigin ? [clerkOrigin] : []),
-    "https://challenges.cloudflare.com",
+    // On-Prem never loads Clerk or its Turnstile challenge; an On-Prem build drops both hosts.
+    ...(BUILD_RIPARIAN_EDITION !== "onprem" && input.riparianEdition !== "onprem"
+      ? [...(clerkOrigin ? [clerkOrigin] : []), "https://challenges.cloudflare.com"]
+      : []),
   ];
 
   // User-configured environment origins are unknown here, so allow supported network schemes.
@@ -115,7 +127,7 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
 function registerDesktopSchemePrivilegesSync(): void {
   Electron.protocol.registerSchemesAsPrivileged([
     {
-      scheme: DESKTOP_PRODUCTION_SCHEME,
+      scheme: getDesktopScheme(false),
       privileges: {
         standard: true,
         secure: true,
@@ -127,7 +139,7 @@ function registerDesktopSchemePrivilegesSync(): void {
       },
     },
     {
-      scheme: DESKTOP_DEVELOPMENT_SCHEME,
+      scheme: getDesktopScheme(true),
       privileges: {
         standard: true,
         secure: true,

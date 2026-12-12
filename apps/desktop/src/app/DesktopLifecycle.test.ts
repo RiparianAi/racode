@@ -231,48 +231,58 @@ describe("DesktopLifecycle", () => {
     }),
   );
 
-  it.effect("relaunches without the app link that launched it", () =>
-    Effect.gen(function* () {
-      const relaunched = yield* Deferred.make<Electron.RelaunchOptions>();
-      const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
-        platform: "linux",
-        isDevelopment: false,
-      } as DesktopEnvironment.DesktopEnvironment["Service"]);
-      const layer = DesktopLifecycle.layer.pipe(
-        Layer.provideMerge(
-          layerElectronApp(
-            new Map(),
-            Effect.void,
-            () => Effect.void,
-            (options) => Deferred.succeed(relaunched, options).pipe(Effect.asVoid),
+  it.effect.each([
+    { edition: "cloud", link: "racode", other: "racode-onprem" },
+    { edition: "onprem", link: "racode-onprem", other: "racode" },
+  ] as const)(
+    "relaunches $edition without the app link that launched it",
+    ({ edition, link, other }) =>
+      Effect.gen(function* () {
+        const relaunched = yield* Deferred.make<Electron.RelaunchOptions>();
+        const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+          platform: "linux",
+          isDevelopment: false,
+          riparianEdition: edition,
+        } as DesktopEnvironment.DesktopEnvironment["Service"]);
+        const layer = DesktopLifecycle.layer.pipe(
+          Layer.provideMerge(
+            layerElectronApp(
+              new Map(),
+              Effect.void,
+              () => Effect.void,
+              (options) => Deferred.succeed(relaunched, options).pipe(Effect.asVoid),
+            ),
           ),
-        ),
-        Layer.provideMerge(layerElectronTheme),
-        Layer.provideMerge(layerElectronWindow()),
-        Layer.provideMerge(layerDesktopWindow()),
-        Layer.provideMerge(layerEnvironment),
-        Layer.provideMerge(DesktopShutdown.layer),
-        Layer.provideMerge(DesktopState.layer),
-      );
+          Layer.provideMerge(layerElectronTheme),
+          Layer.provideMerge(layerElectronWindow()),
+          Layer.provideMerge(layerDesktopWindow()),
+          Layer.provideMerge(layerEnvironment),
+          Layer.provideMerge(DesktopShutdown.layer),
+          Layer.provideMerge(DesktopState.layer),
+        );
 
-      const options = yield* Effect.gen(function* () {
-        const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
-        yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
-        yield* lifecycle.relaunch("network access changed");
-        return yield* Deferred.await(relaunched);
-      }).pipe(
-        Effect.provide(layer),
-        Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/t3code"),
-        Effect.provideService(HostProcess.Arguments, [
-          "/opt/T3 Code/t3code",
-          "--no-sandbox",
-          "RACODE://pair?token=spent",
-          "racode://new?prompt=hello",
-        ]),
-      );
+        const options = yield* Effect.gen(function* () {
+          const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+          yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
+          yield* lifecycle.relaunch("network access changed");
+          return yield* Deferred.await(relaunched);
+        }).pipe(
+          Effect.provide(layer),
+          Effect.provideService(HostProcess.ExecutablePath, "/opt/T3 Code/t3code"),
+          Effect.provideService(HostProcess.Arguments, [
+            "/opt/T3 Code/t3code",
+            "--no-sandbox",
+            `${link.toUpperCase()}://pair?token=spent`,
+            `${link}://new?prompt=hello`,
+            `${other}://new?prompt=kept`,
+          ]),
+        );
 
-      assert.deepEqual(options, { execPath: "/opt/T3 Code/t3code", args: ["--no-sandbox"] });
-    }),
+        assert.deepEqual(options, {
+          execPath: "/opt/T3 Code/t3code",
+          args: ["--no-sandbox", `${other}://new?prompt=kept`],
+        });
+      }),
   );
 
   it.effect("exits on a repeated quit only once shutdown has stalled", () =>

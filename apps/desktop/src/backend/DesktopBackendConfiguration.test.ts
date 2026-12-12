@@ -73,9 +73,11 @@ function layerEnvironment(
     readonly otlpTracesUrl?: string;
     readonly otlpMetricsUrl?: string;
     readonly otlpLogsUrl?: string;
+    readonly riparianEdition?: "cloud" | "onprem";
   },
 ) {
   return DesktopEnvironment.layer({
+    ...(options?.riparianEdition === undefined ? {} : { riparianEdition: options.riparianEdition }),
     dirname: options?.dirname ?? "/repo/apps/desktop/src",
     homeDirectory: baseDir,
     platform: options?.platform ?? "darwin",
@@ -683,6 +685,131 @@ describe("DesktopBackendConfiguration", () => {
         Effect.provideService(HostProcess.Environment, riparianEnv),
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  const onPremHarness = <A, E, R>(
+    effect: Effect.Effect<A, E, R | DesktopBackendConfiguration.DesktopBackendConfiguration>,
+    input: {
+      readonly settings: Partial<DesktopAppSettings.DesktopSettings>;
+      readonly env: Record<string, string>;
+      readonly riparianEdition?: "cloud" | "onprem";
+    },
+  ) =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-backend-config-test-",
+      });
+      return yield* effect.pipe(
+        Effect.provide(
+          layerBackendConfiguration().pipe(
+            Layer.provideMerge(layerServerExposure),
+            Layer.provideMerge(
+              DesktopAppSettings.layerTest({
+                ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+                ...input.settings,
+              }),
+            ),
+            Layer.provideMerge(DesktopWslServerTree.layerTest()),
+            Layer.provideMerge(
+              DesktopWslEnvironment.layerTest({
+                isAvailable: true,
+                windowsToWslPath: () => Option.some("/mnt/c/repo/apps/server/src/index.ts"),
+                getDistroIp: () => Option.some("172.27.0.99"),
+              }),
+            ),
+            Layer.provideMerge(
+              layerEnvironment(baseDir, {
+                platform: "win32",
+                riparianEdition: input.riparianEdition ?? "onprem",
+              }),
+            ),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, input.env),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+  const ambientCloudEnv = {
+    RIPARIAN_SERVER_URL: "https://stale.example.com",
+    RIPARIAN_AUTH_MODE: "clerk",
+    T3CODE_RELAY_URL: "https://relay.cloud.example.com",
+    T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_ambient",
+    VITE_CLERK_PUBLISHABLE_KEY: "pk_test_ambient",
+  };
+
+  it.effect("gives On-Prem backends the saved server and relay, never ambient Cloud values", () =>
+    onPremHarness(
+      Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        const expected = {
+          RIPARIAN_EDITION: "onprem",
+          RIPARIAN_AUTH_MODE: "riparian",
+          T3CODE_SELF_HOSTED_RELAY: "1",
+          RIPARIAN_SERVER_URL: "https://riparian.corp.internal:8090",
+          RIPARIAN_AUTH_BASE_URL: "https://riparian.corp.internal:8090",
+          T3CODE_RELAY_URL: "https://riparian.corp.internal:8091",
+        };
+        const primary = yield* configuration.resolvePrimary;
+        const wsl = yield* configuration.resolveWsl({ port: 5050, distro: null });
+        const forwarded = (wsl.env.WSLENV ?? "").split(":");
+        for (const [name, value] of Object.entries(expected)) {
+          assert.equal(primary.env[name], value, `primary ${name}`);
+          assert.equal(wsl.env[name], value, `wsl ${name}`);
+          assert.include(forwarded, name);
+        }
+        for (const name of ["T3CODE_CLERK_PUBLISHABLE_KEY", "VITE_CLERK_PUBLISHABLE_KEY"]) {
+          assert.property(primary.env, name);
+          assert.isUndefined(primary.env[name]);
+          assert.notProperty(wsl.env, name);
+        }
+      }),
+      {
+        settings: {
+          riparianServerUrl: "https://riparian.corp.internal:8090",
+          riparianRelayUrl: "https://riparian.corp.internal:8091",
+        },
+        env: ambientCloudEnv,
+      },
+    ),
+  );
+
+  it.effect(
+    "keeps a cleared On-Prem server cleared instead of falling back to the environment",
+    () =>
+      onPremHarness(
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const primary = yield* configuration.resolvePrimary;
+          const wsl = yield* configuration.resolveWsl({ port: 5050, distro: null });
+          for (const name of [
+            "RIPARIAN_SERVER_URL",
+            "RIPARIAN_AUTH_BASE_URL",
+            "T3CODE_RELAY_URL",
+          ]) {
+            assert.isUndefined(primary.env[name], `primary ${name}`);
+            assert.notProperty(wsl.env, name);
+          }
+          assert.equal(primary.env.RIPARIAN_EDITION, "onprem");
+        }),
+        { settings: { riparianServerUrl: null }, env: ambientCloudEnv },
+      ),
+  );
+
+  it.effect("leaves Cloud backends' environment alone", () =>
+    onPremHarness(
+      Effect.gen(function* () {
+        const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+        const primary = yield* configuration.resolvePrimary;
+        assert.notProperty(primary.env, "RIPARIAN_EDITION");
+        assert.notProperty(primary.env, "T3CODE_CLERK_PUBLISHABLE_KEY");
+      }),
+      {
+        settings: { riparianServerUrl: "https://riparian.corp.internal" },
+        env: ambientCloudEnv,
+        riparianEdition: "cloud",
+      },
+    ),
   );
 
   it("resolvePrimaryLabel is runSync-safe against the real WSL availability probe", async () => {
