@@ -15,6 +15,7 @@ import packageJson from "./package.json" with { type: "json" };
 import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.ts";
 import { resolveBuildRiparianEdition } from "@t3tools/shared/riparianEdition";
 import { resolveBuildModelManifestUrl } from "./src/riparian/endpoints.ts";
+import { resolveRiparianUpdateBuildConfig } from "../../scripts/lib/riparian-update-config.ts";
 
 // NSIS install time tracks file count, not bytes.
 import { cliAssets } from "../../scripts/lib/cli-assets.ts";
@@ -26,6 +27,10 @@ import {
 export { shouldBundleCliDependency };
 
 const repoEnv = loadRepoEnv();
+const riparianUpdateConfig = resolveRiparianUpdateBuildConfig({
+  env: repoEnv,
+  edition: resolveBuildRiparianEdition(repoEnv),
+});
 const serverManifestPath = NodePath.join(import.meta.dirname, "package.json");
 // The desktop packager passes APP_VERSION; it can equal the manifest at a commit tagged otherwise.
 const buildVersion =
@@ -196,6 +201,13 @@ export default mergeConfig(
         ),
         __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(resolveBuildRiparianEdition(repoEnv)),
         __T3CODE_BUILD_MODEL_MANIFEST_URL__: JSON.stringify(resolveBuildModelManifestUrl(repoEnv)),
+        __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: JSON.stringify(riparianUpdateConfig.feedUrl),
+        __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__: JSON.stringify(
+          riparianUpdateConfig.allowNightly,
+        ),
+        __T3CODE_BUILD_RIPARIAN_RELEASE_PUBLIC_KEYS__: JSON.stringify(
+          riparianUpdateConfig.releasePublicKeys,
+        ),
       },
     },
     test: {

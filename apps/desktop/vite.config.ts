@@ -8,9 +8,14 @@ import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { resolveRiparianUpdateBuildConfig } from "../../scripts/lib/riparian-update-config.ts";
 
 const repoEnv = loadRepoEnv();
 const riparianEdition = resolveBuildRiparianEdition(repoEnv);
+const riparianUpdateConfig = resolveRiparianUpdateBuildConfig({
+  env: repoEnv,
+  edition: riparianEdition,
+});
 const domTests = ["src/preview/PickPreload.test.ts"];
 
 // Install only bundle externals; the server bundle already carries its dependency tree.
@@ -37,6 +42,14 @@ const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
   __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(riparianEdition),
+  __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: JSON.stringify(riparianUpdateConfig.feedUrl),
+  __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__: JSON.stringify(riparianUpdateConfig.allowNightly),
+  __T3CODE_BUILD_RIPARIAN_UPDATE_PUBLIC_KEYS__: JSON.stringify(
+    riparianUpdateConfig.updatePublicKeys,
+  ),
+  __T3CODE_BUILD_RIPARIAN_RELEASE_PUBLIC_KEYS__: JSON.stringify(
+    riparianUpdateConfig.releasePublicKeys,
+  ),
 };
 
 const CLERK_BRIDGE_MODULE = /[\\/]riparian[\\/](clerkMainBridge|clerkPreloadBridge)\.ts$/;

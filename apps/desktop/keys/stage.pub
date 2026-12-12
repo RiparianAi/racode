@@ -1,0 +1,2 @@
+# Ed25519 public keys (base64, raw 32 bytes) trusted for RA Code stage desktop update manifests.
+# Empty until the stage signing key is created; builds without a key fail closed.
