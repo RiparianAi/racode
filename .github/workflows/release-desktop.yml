@@ -104,17 +104,23 @@ on:
         required: false
         default: true
         type: boolean
+      # Cloud sign-in settings. The On-Prem edition leaves them empty, and
+      # "Validate edition configuration" checks each edition gets what it needs.
       clerk_publishable_key:
-        required: true
+        required: false
+        default: ""
         type: string
       clerk_jwt_template:
-        required: true
+        required: false
+        default: ""
         type: string
       clerk_cli_oauth_client_id:
-        required: true
+        required: false
+        default: ""
         type: string
       relay_url:
-        required: true
+        required: false
+        default: ""
         type: string
       # Origin `t3 connect` opens for browser sign-in. Empty keeps the upstream default.
       hosted_app_url:
@@ -188,6 +194,39 @@ jobs:
         run: |
           echo "::error::untrusted_bundle cannot be combined with launch_check or cli_archive, which run the bundle."
           exit 1
+
+      # Cloud builds need the Clerk and relay settings. On-Prem builds are
+      # Riparian releases with Riparian sign-in and the self-hosted relay, and
+      # must carry none of the Cloud settings.
+      - name: Validate edition configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          cloud_settings="T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL"
+          case "${RIPARIAN_EDITION:-}" in
+            "" | cloud)
+              [[ -z "${RIPARIAN_AUTH_MODE:-}" ]] || fail "RIPARIAN_AUTH_MODE is only for the On-Prem edition."
+              [[ -z "${T3CODE_SELF_HOSTED_RELAY:-}" ]] || fail "T3CODE_SELF_HOSTED_RELAY is only for the On-Prem edition."
+              for name in $cloud_settings; do
+                [[ -n "${!name:-}" ]] || fail "$name is required for the Cloud edition."
+              done
+              ;;
+            onprem)
+              [[ "${RIPARIAN_RELEASE:-}" == 1 ]] || fail "The On-Prem edition builds only as a Riparian release (riparian_release: true)."
+              [[ "${RIPARIAN_AUTH_MODE:-}" == riparian ]] || fail "The On-Prem edition needs RIPARIAN_AUTH_MODE=riparian."
+              [[ "${T3CODE_SELF_HOSTED_RELAY:-}" == 1 ]] || fail "The On-Prem edition needs T3CODE_SELF_HOSTED_RELAY=1."
+              for name in $cloud_settings T3CODE_HOSTED_APP_URL VITE_RIPARIAN_INSTALL_BASE_URL; do
+                [[ -z "${!name:-}" ]] || fail "$name must be empty for the On-Prem edition."
+              done
+              ;;
+            *)
+              fail "RIPARIAN_EDITION must be empty, cloud or onprem."
+              ;;
+          esac
 
       # This repository is public, so Git needs no credentials. checkout's
       # credential cleanup runs submodule foreach even with submodules disabled,
@@ -669,6 +708,9 @@ jobs:
           if [[ -n "${{ inputs.verify_runner }}" ]]; then
             args+=(--keep-stage)
           fi
+          if [[ -n "${RIPARIAN_EDITION:-}" ]]; then
+            args+=(--edition "$RIPARIAN_EDITION")
+          fi
 
           has_all() {
             for value in "$@"; do
@@ -795,7 +837,11 @@ jobs:
             appimage=$(ls "$GITHUB_WORKSPACE"/release/*.AppImage)
             chmod +x "$appimage"
             (cd "$RUNNER_TEMP" && "$appimage" --appimage-extract >/dev/null)
-            xvfb-run -a "${check[@]}" --executable "$RUNNER_TEMP/squashfs-root/racode"
+            if [[ "${RIPARIAN_EDITION:-}" == onprem ]]; then
+              xvfb-run -a "${check[@]}" --executable "$RUNNER_TEMP/squashfs-root/racode-onprem"
+            else
+              xvfb-run -a "${check[@]}" --executable "$RUNNER_TEMP/squashfs-root/racode"
+            fi
           fi
 
       - name: Upload launch check output
