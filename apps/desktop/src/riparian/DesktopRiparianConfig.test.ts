@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  RIPARIAN_ONPREM_OWNED_ENV_NAMES,
   resolveRiparianServerConfig,
   riparianBackendEnvPatch,
   riparianPreservedOrigins,
@@ -90,6 +91,7 @@ describe("riparianBackendEnvPatch", () => {
       RIPARIAN_SERVER_URL: "https://a.example.com",
       RIPARIAN_AUTH_BASE_URL: "https://a.example.com",
       T3CODE_RELAY_URL: "https://a.example.com:8091",
+      T3CODE_RELEASE_BASE_URL: "https://a.example.com/releases/t3code",
     });
     expect(withEnvPatch({ PATH: "/usr/bin", T3CODE_CLERK_PUBLISHABLE_KEY: "pk" }, patch)).toEqual({
       PATH: "/usr/bin",
@@ -99,7 +101,21 @@ describe("riparianBackendEnvPatch", () => {
       RIPARIAN_SERVER_URL: "https://a.example.com",
       RIPARIAN_AUTH_BASE_URL: "https://a.example.com",
       T3CODE_RELAY_URL: "https://a.example.com:8091",
+      T3CODE_RELEASE_BASE_URL: "https://a.example.com/releases/t3code",
     });
+  });
+
+  it("removes an inherited update feed when no On-Prem server is configured", () => {
+    const patch = riparianBackendEnvPatch(
+      "onprem",
+      { serverUrl: null, relayUrl: null },
+      { T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/releases/t3code" },
+    );
+    expect(patch).toHaveProperty("T3CODE_RELEASE_BASE_URL", undefined);
+    expect(
+      withEnvPatch({ T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/x" }, patch),
+    ).not.toHaveProperty("T3CODE_RELEASE_BASE_URL");
+    expect(RIPARIAN_ONPREM_OWNED_ENV_NAMES).toContain("T3CODE_RELEASE_BASE_URL");
   });
 });
 

@@ -4,7 +4,11 @@ import type {
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
 } from "@t3tools/contracts";
-import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
+import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  resolveRiparianCliFeedUrl,
+  RIPARIAN_T3CODE_RELEASES_PATH,
+} from "@t3tools/shared/riparianUpdateFeed";
 import * as NetService from "@t3tools/shared/Net";
 import * as SshAuth from "@t3tools/ssh/auth";
 import { resolveSshTarget } from "@t3tools/ssh/command";
@@ -33,6 +37,12 @@ import * as Option from "effect/Option";
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { resolveRiparianServerConfig } from "../riparian/DesktopRiparianConfig.ts";
+import {
+  RIPARIAN_DESKTOP_UPDATE_CONFIG,
+  type RiparianDesktopUpdateConfig,
+} from "../riparian/riparianUpdateConfig.ts";
+import type * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 
 import * as DesktopSshPasswordPrompts from "./DesktopSshPasswordPrompts.ts";
@@ -83,9 +93,16 @@ export interface DesktopSshEnvironmentLayerOptions {
   readonly resolveLauncherId?: Effect.Effect<string | null>;
 }
 
+/**
+ * How a remote host gets this app's `t3`: from the Riparian feed for this app's edition and
+ * channel, checked against the baked release keys. On-Prem reads only its configured server, the
+ * saved one first, and without one the remote downloads nothing.
+ */
 export const resolveDesktopSshCliRunner = (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
   env: NodeJS.ProcessEnv,
+  settings: Pick<DesktopAppSettings.DesktopSettings, "riparianServerUrl" | "riparianRelayUrl"> = {},
+  updateBuild: RiparianDesktopUpdateConfig = RIPARIAN_DESKTOP_UPDATE_CONFIG,
 ): SshTunnel.RemoteT3RunnerOptions => {
   const devRemoteEntryPath = Option.getOrUndefined(environment.devRemoteT3ServerEntryPath);
   if (environment.isDevelopment && devRemoteEntryPath !== undefined) {
@@ -94,10 +111,36 @@ export const resolveDesktopSshCliRunner = (
       nodeEngineRange: serverPackageJson.engines.node,
     };
   }
-  const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
+  const edition = environment.riparianEdition;
+  const serverUrl =
+    edition === "onprem" ? resolveRiparianServerConfig(settings, env).serverUrl : null;
+  let releaseFeedUrl: string | null = null;
+  let releaseUnavailableReason: string | null = null;
+  try {
+    releaseFeedUrl = resolveRiparianCliFeedUrl({
+      edition,
+      channel: cliReleaseChannelOf(environment.appVersion),
+      allowNightly: updateBuild.allowNightly,
+      env,
+      serverUrl,
+      bakedFeedUrl: updateBuild.feedUrl,
+    });
+  } catch (error) {
+    releaseUnavailableReason = error instanceof Error ? error.message : String(error);
+  }
+  const releasesRoot =
+    edition === "onprem"
+      ? serverUrl === null
+        ? null
+        : `${serverUrl}${RIPARIAN_T3CODE_RELEASES_PATH}`
+      : releaseFeedUrl?.replace(/\/(?:stable|nightly)(?=$|\?)/u, "");
   return {
     archiveVersion: environment.appVersion,
-    ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
+    riparianEdition: edition,
+    releaseFeedUrl,
+    releaseUnavailableReason,
+    releasePublicKeys: updateBuild.releasePublicKeys.map((key) => key.pem),
+    installScriptUrl: releasesRoot ? `${releasesRoot.split("?")[0]}/install.sh` : null,
   };
 };
 

@@ -206,6 +206,10 @@ PATH=/usr/bin:/bin exec ps "$@"`,
       const version = NodePath.join(home, ".t3/runtime/versions/1.2.3");
       NodeFS.mkdirSync(version, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.2.3");
+      NodeFS.mkdirSync(NodePath.join(version, "client"), { recursive: true });
+      for (const stamp of ["riparian-edition.json", "client/riparian-edition.json"]) {
+        NodeFS.writeFileSync(NodePath.join(version, stamp), '{"edition":"cloud"}\n');
+      }
       NodeFS.writeFileSync(
         NodePath.join(home, "helper.ts"),
         `

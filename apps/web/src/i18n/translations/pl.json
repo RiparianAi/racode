@@ -10116,10 +10116,19 @@
     " wyłączyła zbieranie danych o użytkowaniu produktu."
   ],
   "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
-  "32fc030f2962f0cf": "Połącz się z tym serwerem, aby sprawdzić wydania.",
-  "14cba9a2080ebbc9": "Ten serwer nie obsługuje sprawdzania rejestru. Zaktualizuj go przed przełączeniem torów.",
-  "5d381e48fec89417": "Nie udało się sprawdzić rejestru npm tego środowiska. Sprawdź połączenie i ustawienia rejestru.",
-  "86fc7cdafcf9b958": "Połącz się z serwerem, aby sprawdzić wydania.",
+  "ee41ab815322b1d2": "Aktualizacje pochodzą tylko z kanału Stable serwera Riparian tej aplikacji.",
+  "e1256cd80064ed97": "Ta kompilacja aktualizuje się tylko z kanału Stable.",
+  "d36d1f7bec935e28": [
+    "Nie udało się odczytać wydania ",
+    ["label"],
+    " z kanału aktualizacji tej aplikacji."
+  ],
+  "7c9637161b8f05af": [
+    "Ta aplikacja nie może się przełączyć: ",
+    ["version"],
+    " nie jest nowsza niż ta aplikacja, a RA Code nigdy nie instaluje starszego wydania."
+  ],
+  "f5acf326a7c58f2d": "działa już na tym lub nowszym wydaniu",
   "b7aedb07ed89a954": "Nie udało się ustalić, czy to środowisko działa na tym komputerze.",
   "6f0b47519a5e3916": "Przekierowanie portów wymaga aplikacji desktopowej.",
   "e92a5ec017519378": [
@@ -22164,11 +22173,6 @@
   "aa30e856573729b0": "Bloki kodu, diffy, podglądy plików i terminal.",
   "08b028810a47dcf4": "Typografia",
   "a1fdf30827883729": ["Rodzina ", ["title"]],
-  "f185179de4cad4e1": [
-    "Nie udało się znaleźć najnowszego wydania ",
-    ["label"],
-    " w rejestrze npm tego środowiska."
-  ],
   "6809d46f90948c8f": "Sprawdzanie wydań…",
   "9009d3dd5fa62bb6": ["Nie udało się przełączyć na ", ["label"]],
   "c92ee2b4eb62994b": ["Ta aplikacja nic nie pobrała, ani ", ["version"], ", ani nowszego."],
@@ -23309,7 +23313,6 @@
     " ich nie będzie miało."
   ],
   "95e8a42009e3e264": "Ta aplikacja nie może przełączyć: jej serwer nie jest połączony, więc nie można sprawdzić jej bazy danych.",
-  "87bfe43f232120be": ["uruchom tam `", ["command"], "`"],
   "57b3e781016d3dff": "uruchamia wersję preview",
   "c046472a4d7893f5": "zmień kanał aktualizacji na tym komputerze",
   "a939bb5278f574b8": "przełącz aplikację Mac na tym Macu",

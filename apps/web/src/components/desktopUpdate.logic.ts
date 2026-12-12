@@ -8,6 +8,8 @@ import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { msg } from "gt-react";
 import { RIPARIAN_RELEASE_REPOSITORY } from "@t3tools/shared/riparianBrand";
 
+import { isRiparianOnPremMode } from "../riparian/riparianConfig";
+
 import { m, type MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
@@ -37,19 +39,22 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
   return state.downloadedVersion ?? state.availableVersion;
 }
 
+/** RA Code On-Prem shows only its server's release notes; it never sends users to GitHub. */
 export function getDesktopUpdateReleaseUrl(
   version: string | null,
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+  onPrem: boolean = isRiparianOnPremMode(),
 ): string | null {
   const normalizedVersion = version?.trim();
-  if (!normalizedVersion) return null;
+  if (!normalizedVersion || onPrem) return null;
   return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
-): string {
-  return desktopReleaseRepositoryUrl(repository);
+  onPrem: boolean = isRiparianOnPremMode(),
+): string | null {
+  return onPrem ? null : desktopReleaseRepositoryUrl(repository);
 }
 
 export function resolveDesktopUpdateButtonAction(

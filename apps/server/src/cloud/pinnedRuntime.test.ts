@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- tests sign throwaway checksums.
+import * as NodeCrypto from "node:crypto";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -13,6 +16,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseReleasePublicKeyList } from "@t3tools/shared/riparianUpdateSignature";
 
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -38,13 +42,47 @@ const archiveHex = (bytes: Uint8Array) =>
 const validChecksums = archiveHex(archiveBytes).pipe(
   Effect.map((hex) => `${hex}  ${archiveName}\n`),
 );
+const releaseKey = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const feed = {
+  releaseFeedUrl: "https://releases.example/download/stable",
+  releasePublicKeys: parseReleasePublicKeyList([
+    releaseKey.publicKey.export({ format: "pem", type: "spki" }).toString(),
+  ]),
+  edition: "cloud",
+} as const;
+/** The feed's detached signature over exactly these checksums. */
+const signatureResponse = (
+  request: Parameters<typeof HttpClientResponse.fromWeb>[0],
+  checksums: string,
+) =>
+  Effect.succeed(
+    HttpClientResponse.fromWeb(
+      request,
+      new Response(
+        NodeCrypto.sign("sha256", Buffer.from(checksums), releaseKey.privateKey).toString("base64"),
+      ),
+    ),
+  );
 const releaseHttpClient = (checksums: string, requests: string[] = []) =>
   HttpClient.make((request) => {
     requests.push(request.url);
+    if (request.url.endsWith("/SHA256SUMS.sig")) return signatureResponse(request, checksums);
     const body = new URL(request.url).pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes;
     return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
   });
-const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: string[] = []) =>
+const stampRuntime = (fs: FileSystem.FileSystem, path: Path.Path, dir: string, edition = "cloud") =>
+  Effect.gen(function* () {
+    yield* fs.makeDirectory(path.join(dir, "client"), { recursive: true });
+    for (const stamp of ["riparian-edition.json", "client/riparian-edition.json"]) {
+      yield* fs.writeFileString(path.join(dir, stamp), `{"edition":"${edition}"}\n`);
+    }
+  }).pipe(Effect.orDie);
+const extractingRunner = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  commands: string[] = [],
+  stampEdition = "cloud",
+) =>
   ProcessRunner.ProcessRunner.of({
     run: (input) =>
       Effect.gen(function* () {
@@ -55,6 +93,7 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
           return yield* Effect.die(`unexpected command ${input.command}`);
         }
         yield* fs.writeFileString(path.join(stagingDir, "t3"), "#!/bin/sh\n").pipe(Effect.orDie);
+        yield* stampRuntime(fs, path, stagingDir, stampEdition);
         return {
           stdout: "",
           stderr: "",
@@ -83,8 +122,8 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
+        ...feed,
         httpClient: releaseHttpClient(yield* validChecksums, requests),
-        releaseBaseUrl: "https://releases.example/download",
         runner: extractingRunner(fs, path, commands),
         validate: (staging) =>
           fs.exists(staging.entryPath).pipe(
@@ -95,8 +134,9 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.equal(paths.entryPath, path.join(paths.versionDir, "t3"));
       assert.deepEqual(pinnedRuntimeCommand(paths), { command: paths.entryPath, args: [] });
       assert.deepEqual(requests, [
-        `https://releases.example/download/v${version}/SHA256SUMS`,
-        `https://releases.example/download/v${version}/${archiveName}`,
+        `https://releases.example/download/stable/SHA256SUMS`,
+        `https://releases.example/download/stable/SHA256SUMS.sig`,
+        `https://releases.example/download/stable/${archiveName}`,
       ]);
       assert.deepEqual(commands, ["tar"]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
@@ -143,7 +183,9 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
+        ...feed,
         httpClient: HttpClient.make((request) => {
+          if (request.url.endsWith("/SHA256SUMS.sig")) return signatureResponse(request, checksums);
           if (request.url.endsWith("/SHA256SUMS")) {
             checksumRanges.push(request.headers["range"]);
             const response = HttpClientResponse.fromWeb(request, new Response(checksums));
@@ -260,6 +302,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const total = archive.length;
       const ranges: Array<string | undefined> = [];
       const requested = yield* Deferred.make<void>();
+      const trickleChecksums = `${yield* archiveHex(archive)}  ${archiveName}\n`;
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
@@ -267,12 +310,14 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
+        ...feed,
         httpClient: HttpClient.make((request) => {
+          if (request.url.endsWith("/SHA256SUMS.sig")) {
+            return signatureResponse(request, trickleChecksums);
+          }
           if (request.url.endsWith("/SHA256SUMS")) {
-            return archiveHex(archive).pipe(
-              Effect.map((hex) =>
-                HttpClientResponse.fromWeb(request, new Response(`${hex}  ${archiveName}\n`)),
-              ),
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(trickleChecksums)),
             );
           }
           ranges.push(request.headers["range"]);
@@ -357,7 +402,9 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
+        ...feed,
         httpClient: HttpClient.make((request) => {
+          if (request.url.endsWith("/SHA256SUMS.sig")) return signatureResponse(request, checksums);
           if (request.url.endsWith("/SHA256SUMS")) {
             return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(checksums)));
           }
@@ -401,6 +448,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
+        ...feed,
         httpClient: releaseHttpClient(`${"0".repeat(64)}  ${archiveName}\n`),
         runner: extractingRunner(fs, path, commands),
         validate: () => Effect.die("must not validate an unverified archive"),
@@ -427,6 +475,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
+        ...feed,
         httpClient: releaseHttpClient(yield* validChecksums),
         runner: extractingRunner(fs, path),
         validate: (staging) =>
@@ -458,6 +507,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
+        ...feed,
         httpClient: releaseHttpClient(yield* validChecksums),
         runner: extractingRunner(fs, path),
         validate: () =>
@@ -490,6 +540,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         path,
         platform: "linux",
         arch: "x64",
+        ...feed,
         httpClient: releaseHttpClient(yield* validChecksums),
         runner: extractingRunner(fs, path),
         validate: () => Effect.void,
@@ -497,6 +548,141 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
 
       assert.isFalse(yield* fs.exists(path.join(finalPaths.versionDir, "partial")));
       assert.isTrue(yield* fs.exists(finalPaths.entryPath));
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled edition stamps", (it) => {
+  const noNetwork = HttpClient.make(() => Effect.die("unexpected request"));
+  const cachedRuntime = (
+    fs: FileSystem.FileSystem,
+    path: Path.Path,
+    baseDir: string,
+    stamps: "both" | "executable-only",
+  ) =>
+    Effect.gen(function* () {
+      const paths = pinnedRuntimePaths(path, baseDir, version, "linux");
+      yield* fs.makeDirectory(paths.versionDir, { recursive: true });
+      yield* fs.writeFileString(paths.entryPath, "#!/bin/sh\n");
+      yield* fs.writeFileString(paths.sentinelPath, `${version}\n`);
+      if (stamps === "both") yield* stampRuntime(fs, path, paths.versionDir);
+      else
+        yield* fs.writeFileString(
+          path.join(paths.versionDir, "riparian-edition.json"),
+          '{"edition":"cloud"}\n',
+        );
+      return paths;
+    });
+
+  it.effect("refuses a fresh archive whose executable names another edition", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-edition-" });
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        ...feed,
+        httpClient: releaseHttpClient(yield* validChecksums),
+        runner: extractingRunner(fs, path, [], "onprem"),
+        validate: () => Effect.die("must not run a runtime of another edition"),
+      }).pipe(Effect.flip);
+      assert.include(error.message, "riparian-edition.json");
+      assert.isFalse(
+        yield* fs.exists(pinnedRuntimePaths(path, baseDir, version, "linux").versionDir),
+      );
+    }),
+  );
+
+  it.effect("reuses a cached runtime only while both of its stamps name this edition", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-cached-" });
+      yield* cachedRuntime(fs, path, baseDir, "executable-only");
+      const input = {
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux" as const,
+        arch: "x64",
+        ...feed,
+        httpClient: noNetwork,
+        runner: extractingRunner(fs, path),
+      };
+      const error = yield* ensurePinnedRuntimeInstalled({
+        ...input,
+        validate: () => Effect.die("must not run a runtime without its client stamp"),
+      }).pipe(Effect.flip);
+      assert.include(error.message, "client/riparian-edition.json");
+
+      yield* stampRuntime(fs, path, pinnedRuntimePaths(path, baseDir, version, "linux").versionDir);
+      let validated = 0;
+      yield* ensurePinnedRuntimeInstalled({
+        ...input,
+        validate: () => Effect.sync(() => void validated++),
+      });
+      assert.equal(validated, 1);
+    }),
+  );
+
+  it.effect("checks a runtime another process published first", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-concurrent-" });
+      const validated: string[] = [];
+      const error = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        ...feed,
+        httpClient: releaseHttpClient(yield* validChecksums),
+        runner: extractingRunner(fs, path),
+        validate: (paths) =>
+          Effect.gen(function* () {
+            validated.push(paths.versionDir);
+            // Another process publishes an unstamped copy while this one validates its own.
+            if (validated.length === 1) yield* cachedRuntime(fs, path, baseDir, "executable-only");
+          }).pipe(Effect.orDie),
+      }).pipe(Effect.flip);
+      assert.include(error.message, "client/riparian-edition.json");
+      // Only the staged copy ran; the published one was refused before running.
+      assert.lengthOf(validated, 1);
+    }),
+  );
+
+  it.effect("downloads nothing without a feed, but still reuses a cached runtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-nofeed-" });
+      const input = {
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux" as const,
+        arch: "x64",
+        ...feed,
+        releaseFeedUrl: null,
+        releaseUnavailableReason: "RA Code On-Prem updates only from its Riparian server.",
+        httpClient: noNetwork,
+        runner: extractingRunner(fs, path),
+        validate: () => Effect.void,
+      };
+      const error = yield* ensurePinnedRuntimeInstalled(input).pipe(Effect.flip);
+      assert.include(error.message, "only from its Riparian server");
+      yield* cachedRuntime(fs, path, baseDir, "both");
+      yield* ensurePinnedRuntimeInstalled(input);
     }),
   );
 });

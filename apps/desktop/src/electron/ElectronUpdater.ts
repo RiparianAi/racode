@@ -1,5 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the same shell command electron-updater would, without blocking.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isAllowedUpdateFeedUrl } from "@t3tools/shared/riparianUpdateFeed";
 
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -8,6 +13,13 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
+import { getNetSession } from "electron-updater/out/electronHttpExecutor.js";
+
+import {
+  SignedGenericProvider,
+  type SignedUpdateOffer,
+  type SignedUpdateProviderOptions,
+} from "../riparian/signedUpdateProvider.ts";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -135,6 +147,68 @@ const installDebInBackground = async (
 
 export type ElectronUpdaterFeedUrl = Parameters<AutoUpdater["setFeedURL"]>[0];
 
+/**
+ * Copies electron-updater keeps beside the pending folder its helper clears: on macOS the last
+ * downloaded update (the base of a differential download) and the last download's blockmap.
+ */
+const UPDATER_CACHE_COPIES = ["update.zip", "current.blockmap"] as const;
+
+interface DownloadHelper {
+  readonly cacheDir?: string;
+  clear(): Promise<void>;
+}
+
+interface CancellationTokenLike {
+  readonly cancelled: boolean;
+  cancel(): void;
+}
+
+interface UpdaterInternals {
+  downloadedUpdateHelper?: DownloadHelper | null;
+  getOrCreateDownloadHelper?: () => Promise<DownloadHelper>;
+  httpExecutor?: unknown;
+  disableWebInstaller: boolean;
+}
+
+const internals = () => autoUpdater as unknown as UpdaterInternals;
+
+// The feeds the updater's session may reach. Everything else, redirects included, is cancelled.
+let allowedFeedUrls: ReadonlyArray<string> = [];
+let sessionGuardInstalled = false;
+
+const lockSessionToFeeds = (feedUrls: ReadonlyArray<string>) => {
+  allowedFeedUrls = [...feedUrls];
+  if (sessionGuardInstalled) return;
+  sessionGuardInstalled = true;
+  getNetSession().webRequest.onBeforeRequest((details, callback) => {
+    callback({
+      cancel: !allowedFeedUrls.some((feed) => isAllowedUpdateFeedUrl(details.url, feed)),
+    });
+  });
+};
+
+/** Deletes a downloaded update: the pending folder, including one an earlier run left, and the
+ * copies beside it, so a feed switch never installs or builds on the previous feed's update. */
+const clearDownloadCache = async () => {
+  const updater = internals();
+  const helper =
+    updater.downloadedUpdateHelper ?? (await updater.getOrCreateDownloadHelper?.()) ?? null;
+  if (helper === null) return;
+  const { cacheDir } = helper;
+  await Promise.all([
+    helper.clear(),
+    ...(cacheDir
+      ? UPDATER_CACHE_COPIES.map((name) =>
+          NodeFSP.rm(NodePath.join(cacheDir, name), { force: true }),
+        )
+      : []),
+  ]);
+};
+
+// electron-updater exports no CancellationToken; its check result carries one to copy the class of.
+let cancellationTokenClass: (new () => CancellationTokenLike) | null = null;
+let activeDownloadToken: CancellationTokenLike | null = null;
+
 export class ElectronUpdaterCheckForUpdatesError extends Schema.TaggedError<ElectronUpdaterCheckForUpdatesError>()(
   "ElectronUpdaterCheckForUpdatesError",
   {
@@ -192,6 +266,15 @@ export class ElectronUpdater extends Context.Service<
     readonly setAllowDowngrade: (value: boolean) => Effect.Effect<void>;
     readonly setFullChangelog: (value: boolean) => Effect.Effect<void>;
     readonly setDisableDifferentialDownload: (value: boolean) => Effect.Effect<void>;
+    readonly setDisableWebInstaller: (value: boolean) => Effect.Effect<void>;
+    /** Lets the updater's session reach only these feed folders; none blocks every request. */
+    readonly lockSessionToFeeds: (feedUrls: ReadonlyArray<string>) => Effect.Effect<void>;
+    readonly cancelActiveDownload: Effect.Effect<void>;
+    readonly clearDownloadCache: Effect.Effect<void>;
+    /** Reads a feed's signed manifest through the same verification as a check, without offering it. */
+    readonly inspectSignedFeed: (
+      options: SignedUpdateProviderOptions,
+    ) => Effect.Effect<SignedUpdateOffer, ElectronUpdaterCheckForUpdatesError>;
     readonly checkForUpdates: Effect.Effect<void, ElectronUpdaterCheckForUpdatesError>;
     readonly downloadUpdate: Effect.Effect<void, ElectronUpdaterDownloadUpdateError>;
     readonly quitAndInstall: (options: {
@@ -258,17 +341,56 @@ export const make = ElectronUpdater.of({
       });
     },
   ),
+  setDisableWebInstaller: Effect.fn("ElectronUpdater.setDisableWebInstaller")(function (value) {
+    return Effect.sync(() => {
+      internals().disableWebInstaller = value;
+    });
+  }),
+  lockSessionToFeeds: Effect.fn("ElectronUpdater.lockSessionToFeeds")(function (feedUrls) {
+    return Effect.sync(() => lockSessionToFeeds(feedUrls));
+  }),
+  cancelActiveDownload: Effect.sync(() => {
+    activeDownloadToken?.cancel();
+    activeDownloadToken = null;
+  }),
+  clearDownloadCache: Effect.promise(() => clearDownloadCache().catch(() => undefined)),
+  inspectSignedFeed: Effect.fn("ElectronUpdater.inspectSignedFeed")(function* (options) {
+    const platform = yield* HostProcess.Platform;
+    return yield* Effect.tryPromise({
+      try: () =>
+        new SignedGenericProvider(options, autoUpdater, {
+          executor: internals().httpExecutor,
+          isUseMultipleRangeRequest: false,
+          platform,
+        } as unknown as ConstructorParameters<typeof SignedGenericProvider>[2]).getLatestVersion(),
+      catch: (cause) =>
+        new ElectronUpdaterCheckForUpdatesError({ channel: options.expectedChannel, cause }),
+    });
+  }),
   checkForUpdates: Effect.suspend(() => {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
-      try: () => autoUpdater.checkForUpdates(),
+      try: async () => {
+        const result = await autoUpdater.checkForUpdates();
+        const token = result?.cancellationToken as CancellationTokenLike | undefined;
+        if (token) cancellationTokenClass ??= token.constructor as new () => CancellationTokenLike;
+      },
       catch: (cause) => new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
-    }).pipe(Effect.asVoid);
+    });
   }),
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;
     return Effect.tryPromise({
-      try: () => autoUpdater.downloadUpdate(),
+      try: () => {
+        // Each download gets its own token, so a feed switch can cancel exactly this one.
+        const token = cancellationTokenClass ? new cancellationTokenClass() : null;
+        activeDownloadToken = token;
+        return autoUpdater
+          .downloadUpdate((token ?? undefined) as Parameters<AutoUpdater["downloadUpdate"]>[0])
+          .finally(() => {
+            if (activeDownloadToken === token) activeDownloadToken = null;
+          });
+      },
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
     }).pipe(Effect.asVoid);
   }),

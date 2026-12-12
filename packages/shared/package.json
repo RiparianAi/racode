@@ -755,6 +755,14 @@
     "./riparianEdition": {
       "types": "./src/riparianEdition.ts",
       "import": "./src/riparianEdition.ts"
+    },
+    "./riparianUpdateFeed": {
+      "types": "./src/riparianUpdateFeed.ts",
+      "import": "./src/riparianUpdateFeed.ts"
+    },
+    "./riparianUpdateSignature": {
+      "types": "./src/riparianUpdateSignature.ts",
+      "import": "./src/riparianUpdateSignature.ts"
     }
   },
   "scripts": {

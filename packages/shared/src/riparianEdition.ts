@@ -12,6 +12,8 @@ export const RIPARIAN_BACKEND_ENV_NAMES = [
   "RIPARIAN_AUTH_BASE_URL",
   "T3CODE_SELF_HOSTED_RELAY",
   "T3CODE_MODEL_MANIFEST_URL",
+  // The update feed a backend's `t3 update` and runtime downloads read.
+  "T3CODE_RELEASE_BASE_URL",
 ] as const;
 
 const normalized = (value: string | undefined) => value?.trim().toLowerCase() ?? "";

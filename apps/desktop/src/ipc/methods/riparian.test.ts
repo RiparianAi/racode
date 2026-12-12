@@ -13,6 +13,7 @@ import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
+import * as DesktopUpdates from "../../updates/DesktopUpdates.ts";
 import {
   getRiparianServerConfig,
   riparianAuthRequest,
@@ -34,6 +35,11 @@ const layerFor = (riparianEdition: "cloud" | "onprem", relaunchReasons: Array<st
         Effect.sync(() => {
           relaunchReasons.push(reason);
         }),
+    }),
+    Layer.mock(DesktopUpdates.DesktopUpdates, {
+      invalidateFeed: Effect.sync(() => {
+        relaunchReasons.push("invalidate-update-feed");
+      }),
     }),
     Layer.succeed(HostProcess.Environment, {
       RIPARIAN_SERVER_URL: "https://ambient.example.com",
@@ -62,7 +68,11 @@ describe("Riparian server config IPC", () => {
         relayUrl: "https://riparian.corp.internal:8091",
       });
       yield* setRiparianServerConfig.handler(saved);
-      assert.deepEqual(relaunchReasons, ["riparian-server-config-changed"]);
+      // The update feed is dropped before the relaunch, and only when the server changed.
+      assert.deepEqual(relaunchReasons, [
+        "invalidate-update-feed",
+        "riparian-server-config-changed",
+      ]);
 
       const cleared = yield* setRiparianServerConfig.handler({ serverUrl: null, relayUrl: null });
       assert.deepEqual(cleared, { serverUrl: null, relayUrl: null });

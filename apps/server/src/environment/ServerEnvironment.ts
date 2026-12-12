@@ -297,7 +297,7 @@ export const make = Effect.gen(function* () {
       freshContext: true,
       scheduledTaskThreadModes: true,
       scheduledTaskGateScripts: true,
-      npmReleaseLookup: true,
+      // RA Code never reads releases from npm; track switches read the signed Riparian feed.
       voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
       cloudVoiceTranscription: true,
       voicePcm16: true,

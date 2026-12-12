@@ -1,0 +1,7 @@
+# Ed25519 public keys (base64, raw 32 bytes) trusted for RA Code Stage desktop update manifests.
+# The same key signs Riparian Desktop's Stage manifests; RA Code's domain separator
+# ("riparian-racode-update-v1") keeps one app's manifests from verifying in the other.
+
+# Stage desktop update manifest signing key, from RiparianAi/riparian desktop/keys/stage.pub
+# (RIP-238, #305), kid=7OBK_iTLm8TGxKT9.
+yNzer0nMdTgNj1Zjs0u2R5DXepH0GU9tmx0/mihUG+c=

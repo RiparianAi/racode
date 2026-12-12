@@ -226,6 +226,39 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("refuses a remote request to move RA Code On-Prem to Nightly", () => {
+    const harness = makeHarness({
+      riparianEdition: "onprem",
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      hostEnv: { RIPARIAN_SERVER_URL: "https://riparian.example.com" },
+      beforeSetUpdateChannel: Effect.void,
+    });
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* Queue.offer(requests, {
+          ...request("req-onprem-nightly"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+
+        assert.deepEqual(
+          terminalReports(reports).map((report) => report.outcome),
+          ["failed"],
+        );
+        assert.match(terminalReports(reports)[0]?.reason ?? "", /only from the Stable channel/);
+        assert.equal((yield* updates.getState).channel, "latest");
+        assert.isFalse(harness.allowDowngrade());
+        assert.deepEqual(
+          harness.checkAllowedDowngrade,
+          harness.checkAllowedDowngrade.map(() => false),
+        );
+      }),
+    );
+  });
+
   it.effect(
     "refuses a crossing whose feed has only an older build, and never offers it later",
     () => {

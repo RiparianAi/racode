@@ -9115,10 +9115,15 @@
   "857a246a038cdef7": "Projektet visades inte i skrivbordsappen.",
   "408c27891222a45e": [["organization"], " har stängt av produktanvändningsdata."],
   "004b2b37fbbf025e": ["Hanteras av ", ["organization"], "."],
-  "32fc030f2962f0cf": "Anslut till den här servern för att söka efter versioner.",
-  "14cba9a2080ebbc9": "Den här servern stöder inte registeruppslag. Uppdatera den innan du byter spår.",
-  "5d381e48fec89417": "Kunde inte kontrollera den här miljöns npm-register. Kontrollera anslutningen och registerinställningarna.",
-  "86fc7cdafcf9b958": "Anslut till en server för att söka efter versioner.",
+  "ee41ab815322b1d2": "Uppdateringar kommer bara från Stable-kanalen på appens Riparian-server.",
+  "e1256cd80064ed97": "Den här versionen uppdateras bara från Stable-kanalen.",
+  "d36d1f7bec935e28": ["Kunde inte läsa ", ["label"], "-versionen från appens uppdateringsflöde."],
+  "7c9637161b8f05af": [
+    "Den här appen kan inte byta: ",
+    ["version"],
+    " är inte nyare än appen, och RA Code installerar aldrig en äldre version."
+  ],
+  "f5acf326a7c58f2d": "den kör redan den här versionen eller en nyare",
   "b7aedb07ed89a954": "Det gick inte att avgöra om den här miljön körs på den här datorn.",
   "6f0b47519a5e3916": "Portvidarebefordring kräver skrivbordsappen.",
   "e92a5ec017519378": [
@@ -20566,11 +20571,6 @@
   "aa30e856573729b0": "Kodblock, diffar, förhandsvisningar av filer och terminalen.",
   "08b028810a47dcf4": "Typografi",
   "a1fdf30827883729": ["Teckensnittsfamilj för ", ["title"]],
-  "f185179de4cad4e1": [
-    "Kunde inte hitta den senaste versionen av ",
-    ["label"],
-    " i miljöns npm-register."
-  ],
   "6809d46f90948c8f": "Kontrollerar versioner…",
   "9009d3dd5fa62bb6": ["Kunde inte byta till ", ["label"]],
   "c92ee2b4eb62994b": ["Appen laddade inte ned något, varken ", ["version"], " eller nyare."],
@@ -21589,7 +21589,6 @@
     " har dem."
   ],
   "95e8a42009e3e264": "Den här appen kan inte byta: dess server är inte ansluten, så dess databas kan inte kontrolleras.",
-  "87bfe43f232120be": ["kör `", ["command"], "` där"],
   "57b3e781016d3dff": "kör en förhandsversion",
   "c046472a4d7893f5": "byt uppdateringsspår på den datorn",
   "a939bb5278f574b8": "byt Mac-appen på den Macen",

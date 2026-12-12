@@ -1,7 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off -- tests sign throwaway checksums.
+import * as NodeCrypto from "node:crypto";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { ManagedUpdatesPolicy } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseReleasePublicKeyList } from "@t3tools/shared/riparianUpdateSignature";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -9,12 +13,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { afterEach, vi } from "vite-plus/test";
+import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "../cloud/serviceProtocol.ts";
 import {
@@ -26,12 +32,42 @@ import {
 } from "../cloud/pinnedRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import {
-  repointLauncher,
-  resolveMirrorVersion,
-  resolveNewestVersion,
-  runUpdate,
-} from "./update.ts";
+import { RiparianServerUpdateBuild } from "../riparian/updateFeed.ts";
+import { repointLauncher, resolveNewestRiparianVersion, runUpdate } from "./update.ts";
+
+const releaseKey = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const releaseKeys = parseReleasePublicKeyList([
+  releaseKey.publicKey.export({ format: "pem", type: "spki" }).toString(),
+]);
+const stageBuild = {
+  edition: "cloud",
+  feedUrl: "https://app.riparianai.dev/releases/t3code",
+  allowNightly: true,
+  releasePublicKeys: releaseKeys,
+} as const;
+const STAGE_STABLE = "https://app.riparianai.dev/releases/t3code/stable";
+
+/** A Riparian feed serving signed `SHA256SUMS`, recording every request. */
+const signedFeed = (names: ReadonlyArray<string>, signer = releaseKey.privateKey) => {
+  const checksums = names.map((name) => `${"a".repeat(64)}  ${name}`).join("\n") + "\n";
+  const signature = NodeCrypto.sign("sha256", Buffer.from(checksums), signer).toString("base64");
+  const requests: Array<{ readonly url: string; readonly authorization: string | undefined }> = [];
+  const client = HttpClient.make((request) => {
+    requests.push({ url: request.url, authorization: request.headers.authorization });
+    const body = request.url.endsWith("/SHA256SUMS")
+      ? checksums
+      : request.url.endsWith("/SHA256SUMS.sig")
+        ? signature
+        : undefined;
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        body === undefined ? new Response("", { status: 404 }) : new Response(body),
+      ),
+    );
+  });
+  return { client, requests };
+};
 
 // lsof listing one process, so prune sees a process list in which no runtime is running.
 const unrelatedLsof = ProcessRunner.ProcessRunner.of({
@@ -50,76 +86,143 @@ const unrelatedLsof = ProcessRunner.ProcessRunner.of({
 
 afterEach(() => vi.restoreAllMocks());
 
-it.effect("authenticates each release page until the requested channel is found", () =>
+it.effect("reads the newest release from signed checksums on the Riparian feed", () =>
   Effect.gen(function* () {
-    const pages: string[] = [];
-    const httpClient = HttpClient.make((request) => {
-      const url = new URL(request.url);
-      assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/pingdotgg/t3code/releases");
-      assert.equal(request.headers.accept, "application/vnd.github+json");
-      assert.equal(request.headers.authorization, "Bearer gh-token");
-      const page = url.searchParams.get("page") ?? "";
-      pages.push(page);
-      const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
-      return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
-    });
-    const version = yield* resolveNewestVersion("stable").pipe(
-      Effect.provideService(HostProcess.Environment, { GH_TOKEN: "gh-token" }),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-    );
-    assert.equal(version, "1.2.3");
-    assert.deepStrictEqual(pages, ["1", "2"]);
-  }),
-);
-
-it.effect("reads the newest version from the update feed file a mirror publishes", () =>
-  Effect.gen(function* () {
-    const requested: string[] = [];
-    const mirror = {
-      organization: "Example Corp",
-      feedUrl: "https://updates.example.com/t3code/?token=abc",
-    };
-    const resolve = (
-      channel: "stable" | "nightly" | "preview",
-      platform: NodeJS.Platform,
-      arch: string,
-      feed: string,
-    ) =>
-      resolveMirrorVersion(mirror, channel).pipe(
-        Effect.map((version): string => version),
-        Effect.catchTags({ CliUpdateError: (error) => Effect.succeed(`error: ${error.reason}`) }),
-        Effect.provideService(HostProcess.Platform, platform),
-        Effect.provideService(HostProcess.Architecture, arch),
-        Effect.provideService(
-          HttpClient.HttpClient,
-          HttpClient.make((request) => {
-            requested.push(request.url);
-            return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(feed)));
-          }),
-        ),
-      );
-
-    assert.equal(
-      yield* resolve("stable", "darwin", "arm64", "version: 1.4.0\nfiles: []\n"),
-      "1.4.0",
-    );
-    assert.equal(
-      yield* resolve("nightly", "linux", "arm64", "version: '1.5.0-nightly.20261101.2'\n"),
-      "1.5.0-nightly.20261101.2",
-    );
-    assert.deepStrictEqual(requested, [
-      "https://updates.example.com/t3code/latest-mac.yml?token=abc",
-      "https://updates.example.com/t3code/nightly-linux-arm64.yml?token=abc",
+    const feed = signedFeed([
+      "t3-1.2.3-linux-x64.tar.gz",
+      "t3-1.2.4-linux-x64.tar.gz",
+      "t3-9.9.9-darwin-arm64.tar.gz",
+      "t3-1.3.0-nightly.20261211.1-linux-x64.tar.gz",
+      "t3-cli-linux-x64.tar.gz",
     ]);
-    // A feed for the wrong track is not trusted to mean the requested one.
-    assert.include(
-      yield* resolve("stable", "win32", "x64", "version: 1.5.0-nightly.20261101.2\n"),
-      "Could not read latest.yml from Example Corp's update mirror.",
+    const version = yield* resolveNewestRiparianVersion(STAGE_STABLE, "stable", releaseKeys).pipe(
+      Effect.provideService(HttpClient.HttpClient, feed.client),
     );
-    assert.include(yield* resolve("preview", "win32", "x64", ""), "has no preview builds");
-  }),
+    assert.equal(version, "1.2.4");
+    // Flat channel folder, no token, nothing from GitHub.
+    assert.deepStrictEqual(feed.requests, [
+      { url: `${STAGE_STABLE}/SHA256SUMS`, authorization: undefined },
+      { url: `${STAGE_STABLE}/SHA256SUMS.sig`, authorization: undefined },
+    ]);
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.Architecture, "x64"),
+  ),
 );
+
+it.effect("refuses checksums no trusted key signed, and checks nothing without a key", () =>
+  Effect.gen(function* () {
+    const forged = signedFeed(
+      ["t3-9.9.9-linux-x64.tar.gz"],
+      NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey,
+    );
+    const error = yield* resolveNewestRiparianVersion(STAGE_STABLE, "stable", releaseKeys).pipe(
+      Effect.flip,
+      Effect.provideService(HttpClient.HttpClient, forged.client),
+    );
+    assert.include(error.reason, "not a valid signature");
+
+    const keyless = signedFeed(["t3-9.9.9-linux-x64.tar.gz"]);
+    const noKey = yield* resolveNewestRiparianVersion(STAGE_STABLE, "stable", []).pipe(
+      Effect.flip,
+      Effect.provideService(HttpClient.HttpClient, keyless.client),
+    );
+    assert.include(noKey.reason, "no release signing key");
+    assert.deepStrictEqual(keyless.requests, []);
+  }).pipe(
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.Architecture, "x64"),
+  ),
+);
+
+it.layer(NodeServices.layer)("t3 update refusals before any request", (it) => {
+  const refuse = (
+    input: Partial<Parameters<typeof runUpdate>[0]> = {},
+    build: RiparianServerUpdateBuild = stageBuild,
+    env: Record<string, string> = {},
+  ) =>
+    runUpdate({
+      baseDir: "/unused",
+      logsDir: "/unused",
+      databasePath: "/unused",
+      serverRuntimeStatePath: "/unused",
+      channel: undefined,
+      requestedVersion: undefined,
+      allowDowngrade: false,
+      assumeYes: true,
+      ...input,
+    }).pipe(
+      Effect.flip,
+      Effect.map((error) => error.message),
+      Effect.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(BootService.BootService, {}),
+          Layer.mock(ProcessRunner.ProcessRunner, {}),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected request")),
+          ),
+        ),
+      ),
+      Effect.provideService(RiparianServerUpdateBuild, build),
+      Effect.provideService(HostProcess.Environment, env),
+    );
+
+  it.effect("refuses downgrade and token flags, and the preview channel", () =>
+    Effect.gen(function* () {
+      assert.include(yield* refuse({ allowDowngrade: true }), "never moves to an older version");
+      assert.include(yield* refuse({ githubToken: "gh-secret" }), "never sends a token");
+      assert.include(yield* refuse({ channel: "preview" }), "no preview update channel");
+    }),
+  );
+
+  it.effect("keeps On-Prem on Stable from its own server, and off any inherited mirror", () =>
+    Effect.gen(function* () {
+      const onprem = {
+        ...stageBuild,
+        edition: "onprem",
+        feedUrl: "",
+        allowNightly: false,
+      } as const;
+      assert.include(
+        yield* refuse({}, onprem, {
+          T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/releases/t3code",
+        }),
+        "none is configured",
+      );
+      assert.include(
+        yield* refuse({ channel: "nightly" }, onprem, {
+          RIPARIAN_SERVER_URL: "https://riparian.example.com",
+        }),
+        "only from the Stable channel",
+      );
+      assert.include(
+        yield* refuse({}, onprem, {
+          RIPARIAN_SERVER_URL: "https://riparian.example.com",
+          T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/releases/t3code",
+        }),
+        "not on the configured Riparian server",
+      );
+    }),
+  );
+
+  it.effect("keeps a Prod Cloud build on Stable", () =>
+    Effect.gen(function* () {
+      assert.include(
+        yield* refuse(
+          { requestedVersion: "1.2.4-nightly.20261211.1" },
+          {
+            ...stageBuild,
+            feedUrl: "https://app.riparian.ai/releases/t3code",
+            allowNightly: false,
+          },
+        ),
+        "only from the Stable channel",
+      );
+    }),
+  );
+});
 
 it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
   const runWithPolicy = (
@@ -151,6 +254,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
           Layer.succeed(HttpClient.HttpClient, httpClient),
         ),
       ),
+      Effect.provideService(RiparianServerUpdateBuild, stageBuild),
     );
 
   it.effect("refuses to update when updates are off", () =>
@@ -192,7 +296,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
           );
         }),
       );
-      assert.include(error.message, "from Example Corp's update mirror");
+      assert.include(error.message, "SHA256SUMS");
       assert.deepStrictEqual(requested, ["https://updates.example.com"]);
     }),
   );
@@ -275,6 +379,82 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
         assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
       }
       assert.equal(yield* fs.readFileString(wrapper), wrapped);
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "repoints the launcher Riparian's install.sh wrote, so the same command runs the update",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "t3-ra-" }));
+        const home = path.join(root, "user");
+        const installed = path.join(home, ".riparian", "t3code", "runtime", "t3");
+        const launcher = path.join(home, ".local", "bin", "t3");
+        const baseDir = path.join(root, "t3home");
+        const target = path.join(baseDir, "runtime", "versions", "2.0.0", "t3");
+        for (const [file, version] of [
+          [installed, "1.0.0"],
+          [target, "2.0.0"],
+        ] as const) {
+          yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+          yield* fs.writeFileString(file, `#!/bin/sh\necho "t3 v${version}"\n`, { mode: 0o755 });
+        }
+        yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+        // Exactly what /releases/t3code/install.sh writes.
+        yield* fs.writeFileString(launcher, `#!/bin/sh\nexec '${installed}' "$@"\n`, {
+          mode: 0o755,
+        });
+
+        const repointed = yield* repointLauncher({
+          launchedAs: installed,
+          baseDir,
+          targetEntryPath: target,
+        }).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, { PATH: path.dirname(launcher) }),
+        );
+
+        assert.equal(Option.getOrUndefined(repointed), launcher);
+        assert.equal(yield* fs.readFileString(launcher), posixLauncherScript(target));
+        assert.include(
+          yield* fs.readFileString(path.join(baseDir, "runtime", "launchers")),
+          launcher,
+        );
+        // A fresh shell running the original command gets the new version.
+        const child = yield* spawner.spawn(ChildProcess.make(launcher, ["--version"]));
+        const output = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString);
+        assert.equal(output.trim(), "t3 v2.0.0");
+      }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
+  );
+
+  it.effect("repoints the t3.cmd Riparian's install.ps1 wrote", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const home = path.join(root, "user");
+      const installed = path.join(home, ".riparian", "t3code", "runtime", "t3.exe");
+      const shim = path.join(home, ".riparian", "bin", "t3.cmd");
+      const baseDir = path.join(root, "t3home");
+      const targetEntryPath = path.join(baseDir, "runtime", "versions", "2.0.0", "t3.exe");
+      yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+      yield* fs.makeDirectory(path.join(baseDir, "runtime"), { recursive: true });
+      yield* fs.writeFileString(shim, `@echo off\r\n"${installed}" %*`);
+
+      const repointed = yield* repointLauncher({
+        launchedAs: installed,
+        baseDir,
+        targetEntryPath,
+      }).pipe(
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, { PATH: "" }),
+      );
+
+      assert.equal(Option.getOrUndefined(repointed), shim);
+      assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${targetEntryPath}" %*`);
     }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "win32")),
   );
 
@@ -531,48 +711,47 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
     stdoutInvalidUtf8: false,
     stderrInvalidUtf8: false,
   });
-  const blockedReason = "This database has migrations that t3@0.1.8 does not know: 79_example.";
+  const blockedReason = "This database has migrations that t3@99.0.0 does not know: 79_example.";
+  const ready = preflightOutput(
+    JSON.stringify({
+      status: "ready",
+      version: "99.0.0",
+      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+    }),
+  );
 
   it.effect.each([
     {
-      name: "installs an older target that accepts this database",
-      targetVersion: "0.1.8",
-      launcherProtocol: 3,
-      preflight: preflightOutput(
-        JSON.stringify({ status: "ready", version: "0.1.8", launcherProtocol: 3 }),
-      ),
+      name: "installs a newer target that accepts this database",
+      targetVersion: "99.0.0",
+      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+      preflight: ready,
       failure: undefined,
     },
     {
-      name: "refuses an older target the database is too new for",
-      targetVersion: "0.1.8",
-      launcherProtocol: 3,
+      name: "refuses a newer target the database is too new for",
+      targetVersion: "99.0.0",
+      launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
       preflight: preflightOutput(
-        JSON.stringify({ status: "blocked", version: "0.1.8", reason: blockedReason }),
+        JSON.stringify({ status: "blocked", version: "99.0.0", reason: blockedReason }),
       ),
       failure: blockedReason,
     },
     {
-      name: "refuses an older target too old to check the database",
-      targetVersion: "0.1.8",
-      launcherProtocol: 3,
-      preflight: preflightOutput("", 1),
-      failure:
-        "t3@0.1.8 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
-    },
-    {
-      // Newer builds keep accepting the current launcher protocol, which may drop 3.
-      name: "checks a newer target with the current launcher protocol",
+      name: "refuses a target that cannot check the database",
       targetVersion: "99.0.0",
       launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-      preflight: preflightOutput(
-        JSON.stringify({
-          status: "ready",
-          version: "99.0.0",
-          launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-        }),
-      ),
-      failure: undefined,
+      preflight: preflightOutput("", 1),
+      failure:
+        "t3@99.0.0 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
+    },
+    {
+      // RA Code never goes back, even to a release the database would accept.
+      name: "refuses an older target before checking anything",
+      targetVersion: "0.0.1",
+      launcherProtocol: undefined,
+      preflight: ready,
+      failure: `t3@0.0.1 is older than the installed ${packageJson.version}; RA Code never installs an older release.`,
     },
   ])("$name", ({ targetVersion, launcherProtocol, preflight, failure }) =>
     Effect.gen(function* () {
@@ -584,6 +763,10 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
+      yield* fs.makeDirectory(path.join(runtime.versionDir, "client"));
+      for (const stamp of ["riparian-edition.json", "client/riparian-edition.json"]) {
+        yield* fs.writeFileString(path.join(runtime.versionDir, stamp), '{"edition":"cloud"}\n');
+      }
       const service = Layer.mock(BootService.BootService, {
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
@@ -614,7 +797,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
         serverRuntimeStatePath: path.join(baseDir, "server-runtime.json"),
         channel: undefined,
         requestedVersion: targetVersion,
-        allowDowngrade: true,
+        allowDowngrade: false,
         assumeYes: true,
       }).pipe(
         Effect.exit,
@@ -635,22 +818,27 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       const error = Option.getOrUndefined(Exit.findErrorOption(exit));
       assert.equal(error?.message, failure);
       assert.equal(Exit.isSuccess(exit), failure === undefined);
-      assert.deepEqual(preflightArgs, [
-        [
-          "__service-preflight",
-          "--database-path",
-          databasePath,
-          "--launcher-protocol",
-          String(launcherProtocol),
-        ],
-      ]);
+      assert.deepEqual(
+        preflightArgs,
+        launcherProtocol === undefined
+          ? []
+          : [
+              [
+                "__service-preflight",
+                "--database-path",
+                databasePath,
+                "--launcher-protocol",
+                String(launcherProtocol),
+              ],
+            ],
+      );
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Environment, { PATH: "" }),
     ),
   );
 
-  it.effect("does not blame GH_TOKEN when a custom release base URL answers 401", () =>
+  it.effect("never sends a token to a feed, and reports a feed that answers 401", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -664,6 +852,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
           logPath: path.join(baseDir, "boot-service.log"),
         }),
       });
+      const requested: string[] = [];
 
       const error = yield* runUpdate({
         baseDir,
@@ -684,6 +873,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make((request) => {
+                requested.push(request.url);
                 assert.isUndefined(request.headers.authorization);
                 return Effect.succeed(
                   HttpClientResponse.fromWeb(
@@ -696,9 +886,11 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
             Layer.fresh(TestConsole.layer),
           ),
         ),
+        Effect.provideService(RiparianServerUpdateBuild, stageBuild),
       );
 
-      assert.notInclude(error.message, "GitHub rejected");
+      assert.include(error.message, "release checksums");
+      assert.deepStrictEqual(requested, ["https://mirror.example.com/t3code/stable/SHA256SUMS"]);
     }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Architecture, "x64"),

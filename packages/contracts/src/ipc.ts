@@ -337,6 +337,8 @@ export interface DesktopUpdateState {
   notAppliedVersion?: string;
   /** Off only because a managed policy rules out this channel; switching channels turns it on. */
   channelBlockedByPolicy?: true;
+  /** False when this build never offers Nightly, as RA Code On-Prem and Prod Cloud builds. */
+  nightlyAvailable?: boolean;
   /** The check failed only because this build's track differs from the saved `channel`. */
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
 }
@@ -383,6 +385,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   canRetry: Schema.Boolean,
   notAppliedVersion: Schema.optionalKey(Schema.String),
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
+  nightlyAvailable: Schema.optionalKey(Schema.Boolean),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
 });
 
@@ -418,6 +421,18 @@ export interface DesktopUpdateCheckResult {
 export const DesktopUpdateCheckResultSchema = Schema.Struct({
   checked: Schema.Boolean,
   state: DesktopUpdateStateSchema,
+});
+
+/** What a channel's signed update manifest offers, for reviewing a track switch. */
+export interface DesktopUpdateChannelRelease {
+  version: string;
+  /** The highest database migration the release's server runs, when its manifest names it. */
+  databaseMigration: number | null;
+}
+
+export const DesktopUpdateChannelReleaseSchema = Schema.Struct({
+  version: Schema.String,
+  databaseMigration: Schema.NullOr(Schema.Number),
 });
 
 export const PRIMARY_LOCAL_ENVIRONMENT_ID = "primary";
@@ -1306,6 +1321,8 @@ export interface DesktopBridge {
     minimumVersion?: string,
   ) => Promise<DesktopUpdateState>;
   checkForUpdate: () => Promise<DesktopUpdateCheckResult>;
+  /** Reads a channel's verified release from the app's own update feed, without offering it. */
+  inspectUpdateChannel: (channel: DesktopUpdateChannel) => Promise<DesktopUpdateChannelRelease>;
   downloadUpdate: () => Promise<DesktopUpdateActionResult>;
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;

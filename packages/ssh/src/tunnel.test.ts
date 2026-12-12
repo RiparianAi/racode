@@ -102,6 +102,12 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 }
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
+const CLOUD_STAMP = '{"edition":"cloud"}\n';
+const stampRuntime = (dir: string, stamp = CLOUD_STAMP, clientStamp = stamp) => {
+  NodeFS.mkdirSync(NodePath.join(dir, "client"), { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(dir, "riparian-edition.json"), stamp);
+  NodeFS.writeFileSync(NodePath.join(dir, "client", "riparian-edition.json"), clientStamp);
+};
 
 // The launch's POSIX bootstrap without the account login shell around it, so the
 // test machine's login profile cannot move HOME.
@@ -148,7 +154,9 @@ describe("ssh tunnel scripts", () => {
         runner,
         SshTunnel.buildRemoteT3RunnerScript({
           ...ARCHIVE,
-          releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
+          releaseFeedUrl: "https://mirror-user:mirror-secret@mirror.example/t3",
+          // The download fails before any key is used.
+          releasePublicKeys: ["-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----"],
         }),
       );
       const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
@@ -185,11 +193,68 @@ describe("ssh tunnel scripts", () => {
           `#!/bin/sh\ncase "$1" in --version) echo "t3 v${installed}"; exit ${status} ;; *) echo "host t3 $*" ;; esac\n`,
           { mode: 0o755 },
         );
+        stampRuntime(bin);
         const runner = NodePath.join(root, "run-t3.sh");
         NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
         const result = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
           encoding: "utf8",
           env: { HOME: NodePath.join(root, "home"), PATH: `${bin}:${process.env.PATH ?? ""}` },
+        });
+        if (reuses) {
+          assert.equal(result.status, 0);
+          assert.equal(result.stdout, "host t3 serve\n");
+        } else {
+          assert.notEqual(result.status, 0);
+          assert.include(result.stderr, "has no t3 release archive.");
+        }
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    { edition: "cloud", launcherOnPath: true, reuses: true },
+    { edition: "cloud", launcherOnPath: false, reuses: true },
+    { edition: "onprem", launcherOnPath: true, reuses: false },
+  ])(
+    "reuses the runtime Riparian's install script left only for this edition: $edition, launcher on PATH $launcherOnPath",
+    ({ edition, launcherOnPath, reuses }) => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+      try {
+        const bin = NodePath.join(root, "bin");
+        const home = NodePath.join(root, "home");
+        // The layout of install.sh from Riparian's /releases/t3code/install.sh.
+        const runtime = NodePath.join(home, ".riparian", "t3code", "runtime");
+        NodeFS.mkdirSync(bin);
+        NodeFS.mkdirSync(runtime, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "uname"),
+          `#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; esac\n`,
+          { mode: 0o755 },
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(runtime, "t3"),
+          `#!/bin/sh\ncase "$1" in --version) echo "t3 v${ARCHIVE.archiveVersion}" ;; *) echo "host t3 $*" ;; esac\n`,
+          { mode: 0o755 },
+        );
+        stampRuntime(runtime, `{"edition":"${edition}"}\n`);
+        if (launcherOnPath) {
+          NodeFS.mkdirSync(NodePath.join(home, ".local", "bin"), { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(home, ".local", "bin", "t3"),
+            `#!/bin/sh\nexec '${runtime}/t3' "$@"\n`,
+            { mode: 0o755 },
+          );
+        }
+        const runner = NodePath.join(root, "run-t3.sh");
+        NodeFS.writeFileSync(runner, SshTunnel.buildRemoteT3RunnerScript(ARCHIVE));
+        const result = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
+          encoding: "utf8",
+          env: {
+            HOME: home,
+            PATH: `${NodePath.join(home, ".local", "bin")}:${bin}:${process.env.PATH ?? ""}`,
+          },
         });
         if (reuses) {
           assert.equal(result.status, 0);
@@ -1357,6 +1422,7 @@ const canBind = (port) =>
         );
         yield* fs.chmod(`${runtimeDir}/t3`, 0o755);
         yield* fs.writeFileString(`${runtimeDir}/.install-complete`, `${version}\n`);
+        stampRuntime(runtimeDir);
       }
       const readManagedPid = fs
         .readFileString(`${stateDir}/pid`)

@@ -123,6 +123,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
           worktreesDirectory: true,
           threadAutoSettlementScope: true,
         });
+        // Clients never ask this server for npm releases; RA Code never reads them.
+        expect(descriptor.capabilities.npmReleaseLookup).toBeUndefined();
       }
     }),
   );

@@ -280,7 +280,15 @@ export function localSwitchBlockReason(
   localEnvironmentEnabled: boolean,
   resolve: MessageResolver = m,
 ): string | null {
-  if (!localEnvironmentEnabled || !crossesTrack(appVersion, release)) return null;
+  if (!crossesTrack(appVersion, release)) return null;
+  // The desktop never installs an older build, so a switch to one could only fail later.
+  if (compareSemverVersions(release.version, appVersion) <= 0) {
+    const version = release.version;
+    return resolve(
+      msg`This app cannot switch: ${{ version }} is not newer than this app, and RA Code never installs an older release.`,
+    );
+  }
+  if (!localEnvironmentEnabled) return null;
   if (
     hosted.length === 0 ||
     hosted.length < backendCount ||
@@ -393,16 +401,12 @@ export function collectChannelSwitchTargets(
       skip(blocked);
       continue;
     }
-    // Service launchers only accept newer versions, so leaving for an older release is manual.
+    // RA Code never moves a server back, so it stays until the track has a newer release.
     if (
-      move.selfUpdate === "boot-service" &&
+      (move.selfUpdate === "boot-service" || move.selfUpdate === "desktop-managed") &&
       compareSemverVersions(release.version, serverVersion) <= 0
     ) {
-      skip(
-        resolve(
-          msg`run \`${{ command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
-        ),
-      );
+      skip(resolve(msg`it already runs this release or a newer one`));
       continue;
     }
     targets.push(target(move.selfUpdate, release.version));

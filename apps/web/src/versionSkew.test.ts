@@ -9,12 +9,15 @@ const MISMATCH_HINT =
 
 describe("versionSkew", () => {
   it("updates only the proven install and safely quotes its paths", () => {
-    expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
-      "npm install --global --prefix '/opt/node' t3@0.0.45",
-    );
-    expect(
-      manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    // RA Code updates from its Riparian feed, never npm or npx, however t3 was installed.
+    for (const installation of [
+      undefined,
+      { kind: "npm-global" as const, prefix: "/opt/node" },
+      { kind: "pnpm-dlx" as const },
+      { kind: "bunx" as const },
+    ]) {
+      expect(manualServerUpdateCommand("0.0.45", installation)).toBe("t3 update 0.0.45");
+    }
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",

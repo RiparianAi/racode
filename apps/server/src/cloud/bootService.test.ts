@@ -32,6 +32,15 @@ import {
   serviceStateHasPendingUpdate,
 } from "./serviceProtocol.ts";
 
+/** Both edition stamps a cached runtime needs before it is reused. */
+const stampEdition = (fs: FileSystem.FileSystem, path: Path.Path, runtimeDir: string) =>
+  Effect.gen(function* () {
+    yield* fs.makeDirectory(path.join(runtimeDir, "client"), { recursive: true });
+    for (const stamp of ["riparian-edition.json", "client/riparian-edition.json"]) {
+      yield* fs.writeFileString(path.join(runtimeDir, stamp), '{"edition":"cloud"}\n');
+    }
+  }).pipe(Effect.orDie);
+
 const leaseObserver = vi.hoisted(() => ({ contended: (_destination: string) => {} }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -108,6 +117,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   yield* fs.makeDirectory(path.dirname(runtime.entryPath), { recursive: true });
   yield* fs.writeFileString(runtime.entryPath, "#!/bin/sh\n");
   yield* fs.writeFileString(runtime.sentinelPath, "1.2.3\n");
+  yield* stampEdition(fs, path, runtime.versionDir);
 
   const markersAtStop: boolean[] = [];
   const markersAtPreparation: boolean[] = [];
@@ -292,6 +302,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       yield* fs.makeDirectory(path.dirname(paths.entryPath), { recursive: true });
       yield* fs.writeFileString(paths.entryPath, "#!/bin/sh\n");
       yield* fs.writeFileString(paths.sentinelPath, `${cliVersion}\n`);
+      yield* stampEdition(fs, path, paths.versionDir);
       return yield* BootService.make({
         baseDir: serviceBaseDir,
         logsDir: path.join(serviceBaseDir, "userdata", "logs"),
@@ -598,11 +609,13 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
             current: false,
             installedVersion: "1.2.4-nightly.1",
           });
-          yield* service.install({ allowDowngrade: true });
-          expect(parseServiceState(yield* fs.readFileString(statePath))).toEqual({
-            protocol: SERVICE_LAUNCHER_PROTOCOL,
-            activeVersion: "1.2.3",
-          });
+          // An older CLI never replaces it, whatever protocol it speaks.
+          expect((yield* service.install().pipe(Effect.flip))._tag).toBe(
+            "BootServiceDowngradeRefusedError",
+          );
+          expect(yield* fs.readFileString(statePath)).toContain(
+            '"activeVersion":"1.2.4-nightly.1"',
+          );
         }
       }),
   );
@@ -831,7 +844,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       commands.length = 0;
       invocations.length = 0;
 
-      const result = yield* inside.install({ allowDowngrade: true });
+      const result = yield* inside.install();
 
       expect(yield* fs.readFileString(statePath)).toBe(state);
       expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
@@ -851,12 +864,11 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         "install",
         "--base-dir",
         path.join(home, "T3 Data 100%", "$${UNSET}", "$$literal"),
-        "--allow-downgrade",
       ]);
 
       const handoff = handoffs[0]!;
       control.failCommand = `${handoff.command} ${handoff.args.join(" ")}`;
-      const error = yield* inside.install({ allowDowngrade: true }).pipe(Effect.flip);
+      const error = yield* inside.install().pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "BootServiceCommandError", exitCode: 1 });
       expect(yield* fs.readFileString(statePath)).toBe(state);
       expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
@@ -944,10 +956,10 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         },
       });
       yield* fs.writeFileString(statePath, pendingState);
-      for (const allowDowngrade of [false, true]) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
         commands.length = 0;
 
-        expect((yield* service.install({ allowDowngrade }).pipe(Effect.flip))._tag).toBe(
+        expect((yield* service.install().pipe(Effect.flip))._tag).toBe(
           "BootServiceUpdatePendingError",
         );
         expect(serviceStateHasPendingUpdate(yield* fs.readFileString(statePath))).toBe(true);
@@ -1085,7 +1097,6 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(control.task?.enabled).toBe(true);
 
       // An interrupted stop disables the task and leaves its launcher running.
-      yield* service.install({ start: false, allowDowngrade: true });
       control.task = { xml: control.task?.xml ?? "", enabled: false };
       yield* newer.install({ start: false });
       expect(control.task).toMatchObject({ enabled: false });

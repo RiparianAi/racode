@@ -50,7 +50,15 @@ import {
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
+  addDatabaseMigrationToUpdateManifests,
+  ONPREM_PLACEHOLDER_UPDATE_FEED_URL,
 } from "./build-desktop-artifact.ts";
+import { latestServerMigrationId } from "./lib/riparian-update-config.ts";
+import {
+  buildManifestSignaturePayload,
+  parseUpdatePublicKeySet,
+  readSignedUpdateManifest,
+} from "@t3tools/shared/riparianUpdateSignature";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -355,13 +363,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
+      // A GitHub repository in the environment never turns a feed into upstream's releases.
       assert.deepStrictEqual(release.publish, [
-        {
-          provider: "github",
-          owner: "pingdotgg",
-          repo: "t3code",
-          releaseType: "release",
-        },
+        { provider: "generic", url: "https://app.riparianai.dev/releases/t3code/stable" },
       ]);
     }).pipe(
       Effect.provide(
@@ -370,6 +374,86 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it.effect("publishes each channel to its Riparian feed folder, and On-Prem to no real host", () =>
+    Effect.gen(function* () {
+      const publish = (version: string, edition: RiparianEdition) =>
+        createBuildConfig(
+          "linux",
+          "AppImage",
+          version,
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          "x64",
+          edition,
+        ).pipe(Effect.map((config) => config.publish));
+      assert.deepStrictEqual(yield* publish("0.0.38-nightly.20261026.3740", "cloud"), [
+        { provider: "generic", url: "https://app.riparian.ai/releases/t3code/nightly" },
+      ]);
+      assert.deepStrictEqual(yield* publish("0.0.37", "cloud"), [
+        { provider: "generic", url: "https://app.riparian.ai/releases/t3code/stable" },
+      ]);
+      assert.deepStrictEqual(yield* publish("0.0.37", "onprem"), [
+        { provider: "generic", url: ONPREM_PLACEHOLDER_UPDATE_FEED_URL },
+      ]);
+      assert.match(ONPREM_PLACEHOLDER_UPDATE_FEED_URL, /^https:\/\/[^/]+\.invalid\//);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { RIPARIAN_KEY_SET: "prod" } })),
+      ),
+    ),
+  );
+
+  it.effect("signs-ready manifests carry the migration head and verify as RA Code", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "racode-manifests-" });
+      const url = "RA-Code-Nightly-x86_64.AppImage";
+      const sha512 = NodeCrypto.createHash("sha512").update(url).digest("base64");
+      const manifest = `version: 0.0.38-nightly.20261026.3740\nfiles:\n  - url: ${url}\n    sha512: ${sha512}\n    size: 1\npath: ${url}\nsha512: ${sha512}\n`;
+      yield* fs.writeFileString(path.join(dir, "latest-linux.yml"), manifest);
+      yield* fs.writeFileString(path.join(dir, "builder-debug.yml"), "x: 1\n");
+      const head = latestServerMigrationId();
+      assert.isAbove(head, 0);
+      assert.deepEqual(yield* addDatabaseMigrationToUpdateManifests(dir, head), [
+        "latest-linux.yml",
+      ]);
+      const raw = yield* fs.readFile(path.join(dir, "latest-linux.yml"));
+      assert.equal(yield* fs.readFileString(path.join(dir, "builder-debug.yml")), "x: 1\n");
+
+      const { publicKey, privateKey } = NodeCrypto.generateKeyPairSync("ed25519");
+      const rawKey = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+      const keys = parseUpdatePublicKeySet(rawKey.toString("base64"));
+      const signature = NodeCrypto.sign(
+        null,
+        buildManifestSignaturePayload("cloud", "latest-linux.yml", raw),
+        privateKey,
+      ).toString("base64");
+      const info = readSignedUpdateManifest({
+        edition: "cloud",
+        channelFile: "latest-linux.yml",
+        expectedChannel: "nightly",
+        rawManifest: raw,
+        rawSignature: Buffer.from(`v1 ${keys[0]!.kid} ${signature}\n`),
+        trustedKeys: keys,
+      });
+      assert.equal(info.databaseMigration, head);
+      assert.throws(() =>
+        readSignedUpdateManifest({
+          edition: "cloud",
+          channelFile: "latest-linux.yml",
+          expectedChannel: "latest",
+          rawManifest: raw,
+          rawSignature: Buffer.from(`v1 ${keys[0]!.kid} ${signature}\n`),
+          trustedKeys: keys,
+        }),
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
@@ -450,9 +534,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           assert.equal(config.productName, productName);
           assert.equal(config.artifactName, "RA-Code-${version}-${arch}.${ext}");
           if (platform !== "linux") continue;
-          // Unpublished builds keep the versioned name, such as RA-Code-0.0.37-x86_64.AppImage.
-          assert.isNull(config.publish);
-          assert.notProperty(config, "appImage");
+          // Riparian-published AppImages drop the version so electron-updater replaces them in place.
+          assert.isNotNull(config.publish);
+          assert.property(config, "appImage");
           assert.equal((config.linux as { executableName: string }).executableName, "racode");
           assert.deepStrictEqual((config.deb as { fpm: ReadonlyArray<string> }).fpm, [
             `${path.join(repoRoot, "apps/desktop/resources/linux/ai.riparian.racode.metainfo.xml")}=/usr/share/metainfo/ai.riparian.racode.metainfo.xml`,
@@ -1153,7 +1237,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("packages Cloud and On-Prem with disjoint identities and no On-Prem update feed", () =>
+  it.effect("packages Cloud and On-Prem with disjoint identities and no On-Prem feed host", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const repoRoot = path.join(import.meta.dirname, "..");
@@ -1189,8 +1273,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(onPrem.appId, "ai.riparian.racode.onprem");
         assert.equal(onPrem.productName, "RA Code On-Prem");
         assert.equal(onPrem.artifactName, "RA-Code-On-Prem-${version}-${arch}.${ext}");
-        assert.isNull(onPrem.publish);
-        assert.isNotNull(cloud.publish);
+        assert.deepStrictEqual(onPrem.publish, [
+          { provider: "generic", url: ONPREM_PLACEHOLDER_UPDATE_FEED_URL },
+        ]);
+        assert.notDeepEqual(cloud.publish, onPrem.publish);
         for (const key of ["appId", "productName", "artifactName"] as const) {
           assert.notEqual(onPrem[key], cloud[key]);
         }
@@ -1239,7 +1325,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
             "racode-onprem-dev",
           ]);
           assert.equal(linux.desktop.entry.StartupWMClass, "ai.riparian.RACodeOnPrem");
-          assert.notProperty(onPrem, "appImage");
+          // Unversioned, like Cloud's, so an On-Prem AppImage updates in place from its server.
+          assert.equal(
+            (onPrem.appImage as { artifactName: string }).artifactName,
+            "RA-Code-On-Prem-${arch}.${ext}",
+          );
           assert.deepStrictEqual((onPrem.deb as { fpm: ReadonlyArray<string> }).fpm, [
             `${path.join(repoRoot, "apps/desktop/resources/linux/ai.riparian.racode.onprem.metainfo.xml")}=/usr/share/metainfo/ai.riparian.racode.onprem.metainfo.xml`,
             `${path.join(repoRoot, "LICENSE")}=/usr/share/doc/racode-onprem/copyright`,

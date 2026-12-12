@@ -2,11 +2,14 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import packageJson from "../../package.json" with { type: "json" };
 import { BUILD_MIGRATION_HEAD, recordedMigrations } from "../persistence/databaseMigrationHead.ts";
 import { skippedV2Migrations } from "../persistence/Migrations.ts";
 import { reconciledV2PreviewHistory } from "../persistence/reconcileV2PreviewMigration.ts";
 import type * as ProcessRunner from "../processRunner.ts";
+import { riparianInstallScriptUrl, RiparianServerUpdateBuild } from "../riparian/updateFeed.ts";
 import {
   pinnedRuntimeCommand,
   PinnedRuntimeInstallError,
@@ -36,10 +39,23 @@ export type ServicePreflightResult =
       readonly reason: string;
     };
 
+const defaultInstallScriptUrl = () =>
+  riparianInstallScriptUrl({
+    env: HostProcess.Environment.defaultValue(),
+    build: RiparianServerUpdateBuild.defaultValue(),
+  });
+
+const installHint = (url: string | null, version: string) =>
+  url === null
+    ? `On the server machine, reinstall the t3 CLI from your Riparian server's /releases/t3code/install.sh, then run \`t3 update\` to reach ${version}.`
+    : `On the server machine, reinstall the t3 CLI: \`curl -fsSL ${url} | sh\`, then run \`t3 update\` to reach ${version}.`;
+
 export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
   readonly version?: string;
+  /** The Riparian install script this host reinstalls `t3` from; `null` when none is known. */
+  readonly installScriptUrl?: string | null;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
@@ -51,7 +67,10 @@ export function runServicePreflight(input: {
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
         `The installed service launcher speaks protocol ${launcherProtocol}, but t3@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
-        `On the server machine, install this exact CLI: \`curl -fsSL https://t3.codes/install.sh | T3CODE_VERSION=${version} sh\`.`,
+        installHint(
+          input.installScriptUrl === undefined ? defaultInstallScriptUrl() : input.installScriptUrl,
+          version,
+        ),
         `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),

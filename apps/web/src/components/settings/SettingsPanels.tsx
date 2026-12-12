@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
+import { isRiparianOnPremMode } from "~/riparian/riparianConfig";
 import { useAtomValue } from "@effect/atom-react";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
@@ -207,7 +208,11 @@ function AboutVersionSection() {
     hasDesktopBridge && primaryPolicy?.limits?.updates?.allowNightly === false
       ? primaryPolicy.organization
       : undefined;
-  const selectedHostedAppChannel = hasDesktopBridge ? null : HOSTED_APP_CHANNEL;
+  // RA Code On-Prem and Prod Cloud builds update only from Stable; the desktop says which.
+  const nightlyUnavailable = hasDesktopBridge && updateState?.nightlyAvailable === false;
+  const onPrem = isRiparianOnPremMode();
+  // An On-Prem web app is served by its Riparian server, which has no hosted release channels.
+  const selectedHostedAppChannel = hasDesktopBridge || onPrem ? null : HOSTED_APP_CHANNEL;
   // A switch that failed part way leaves this app or a server on the other track.
   // With its updater off, a switch cannot move this app, so it is not counted.
   const appOffTrack =
@@ -383,7 +388,13 @@ function AboutVersionSection() {
         <SettingsRow
           {...setting("update-track")}
           description={
-            nightlyDeniedBy !== undefined ? (
+            nightlyUnavailable && selectedUpdateChannel !== "nightly" ? (
+              onPrem ? (
+                gt`Updates come only from the Stable channel of this app's Riparian server.`
+              ) : (
+                gt`This build updates only from the Stable channel.`
+              )
+            ) : nightlyDeniedBy !== undefined ? (
               selectedUpdateChannel === "nightly" ? (
                 gt`${{ policy: managedUpdatesMessage(nightlyDeniedBy, messages) }} Nightly builds are not available; switch to Stable to keep getting updates.`
               ) : (
@@ -447,7 +458,10 @@ function AboutVersionSection() {
                 <SelectItem
                   hideIndicator
                   value="nightly"
-                  disabled={nightlyDeniedBy !== undefined && selectedUpdateChannel !== "nightly"}
+                  disabled={
+                    (nightlyDeniedBy !== undefined || nightlyUnavailable) &&
+                    selectedUpdateChannel !== "nightly"
+                  }
                 >
                   <T>Nightly</T>
                 </SelectItem>

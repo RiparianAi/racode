@@ -1,0 +1,2 @@
+# Ed25519 public keys (base64, raw 32 bytes) trusted for RA Code prod desktop update manifests.
+# Empty until the prod signing key is created; builds without a key fail closed.

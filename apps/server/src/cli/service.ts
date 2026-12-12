@@ -3,6 +3,7 @@ import * as NodeUtil from "node:util";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -109,7 +110,6 @@ export const writeServiceEnv = Effect.fn("cli.service.write_env")(function* (
 });
 
 export const reconcileService = Effect.fn("cli.service.reconcile")(function* (options?: {
-  readonly allowDowngrade?: boolean;
   readonly start?: boolean;
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -134,7 +134,6 @@ export const reconcileService = Effect.fn("cli.service.reconcile")(function* (op
   }
   if (
     status.installedVersion !== undefined &&
-    options?.allowDowngrade !== true &&
     compareExactServiceVersions(packageJson.version, status.installedVersion) < 0
   ) {
     return yield* new BootService.BootServiceDowngradeRefusedError({
@@ -212,7 +211,7 @@ function formatServiceStatus(
       `  Logs: ${status.logPath}`,
       ...formatProtection(protection),
       ...problems,
-      `  Next: Run \`${commands.update}\` to match it, or pass \`--allow-downgrade\` to \`${commands.install}\` explicitly.`,
+      `  Next: Run \`${commands.update}\` to match it.`,
     ].join("\n");
   }
   return [
@@ -237,11 +236,24 @@ const runServiceCommand = Effect.fn("cli.service.run")(function* <A, E, R>(
 
 const serviceReconcileFlags = {
   ...projectLocationFlags,
+  // Kept so an old script gets a clear refusal instead of an unknown-flag error.
   allowDowngrade: Flag.Boolean("allow-downgrade").pipe(
-    Flag.withDescription("Allow replacing a newer installed service with this older CLI version."),
+    Flag.withDescription("Not supported: RA Code never replaces a newer service with an older t3."),
     Flag.withDefault(false),
   ),
 };
+
+export class ServiceDowngradeFlagError extends Schema.TaggedError<ServiceDowngradeFlagError>()(
+  "ServiceDowngradeFlagError",
+  {},
+) {
+  override get message(): string {
+    return "--allow-downgrade is not supported: RA Code never replaces a newer service with an older t3.";
+  }
+}
+
+const refuseDowngradeFlag = (allowDowngrade: boolean) =>
+  allowDowngrade ? Effect.fail(new ServiceDowngradeFlagError()) : Effect.void;
 
 const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pipe(
   Command.withDescription(
@@ -251,7 +263,8 @@ const serviceInstallCommand = Command.make("install", serviceReconcileFlags).pip
     runServiceCommand(
       flags,
       Effect.gen(function* () {
-        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
+        yield* refuseDowngradeFlag(flags.allowDowngrade);
+        const result = yield* reconcileService();
         if (!result.changed) {
           yield* Console.log(
             `T3 Code service is already installed with t3@${packageJson.version} (${yield* resolveEntryPath}).`,
@@ -278,7 +291,8 @@ const serviceUpdateCommand = Command.make("update", serviceReconcileFlags).pipe(
         yield* Console.log(
           "`t3 service update` is deprecated: run `t3 update` to move to a newer release, or `t3 service install` to repair the service. Repairing now.",
         );
-        const result = yield* reconcileService({ allowDowngrade: flags.allowDowngrade });
+        yield* refuseDowngradeFlag(flags.allowDowngrade);
+        const result = yield* reconcileService();
         if (!result.changed) {
           yield* Console.log(
             `T3 Code service is already using t3@${packageJson.version} (${yield* resolveEntryPath}).`,

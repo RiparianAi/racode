@@ -1,5 +1,6 @@
 import {
   DesktopUpdateActionResultSchema,
+  DesktopUpdateChannelReleaseSchema,
   DesktopUpdateChannelSchema,
   DesktopUpdateCheckResultSchema,
   DesktopUpdateStateSchema,
@@ -54,6 +55,16 @@ export const installUpdate = DesktopIpc.makeIpcMethod({
     if (expectedVersion === undefined) return yield* updates.install;
     const { accepted, completed, state } = yield* updates.installPrepared(expectedVersion);
     return { accepted, completed, state };
+  }),
+});
+
+export const inspectUpdateChannel = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.UPDATE_INSPECT_CHANNEL_CHANNEL,
+  payload: DesktopUpdateChannelSchema,
+  result: DesktopUpdateChannelReleaseSchema,
+  handler: Effect.fn("desktop.ipc.updates.inspectChannel")(function* (channel) {
+    const updates = yield* DesktopUpdates.DesktopUpdates;
+    return yield* updates.inspectChannel(channel);
   }),
 });
 

@@ -72,7 +72,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
           targetVersion: packageJson.version,
         },
       },
-      // This home's newer state must not ask for --allow-downgrade first.
+      // Another home's service is refused before any version check.
       {
         command,
         label: "another home's service",
@@ -102,6 +102,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("service commands
         );
 
         expect(error).toMatchObject(expected);
+        expect(installOptions).toEqual([]);
+      }),
+  );
+
+  it.effect.each(["install", "update"] as const)(
+    "%s refuses --allow-downgrade before reading the service",
+    (command) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
+        const { service, installOptions } = makeTestService(newerServiceStatus);
+        vi.spyOn(BootService, "layer").mockReturnValue(
+          Layer.succeed(BootService.BootService, service),
+        );
+
+        const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
+          command,
+          "--allow-downgrade",
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.provideService(HostProcess.Environment, {}),
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+          Effect.flip,
+        );
+
+        expect(error).toMatchObject({ _tag: "ServiceDowngradeFlagError" });
         expect(installOptions).toEqual([]);
       }),
   );

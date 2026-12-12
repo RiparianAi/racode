@@ -23,6 +23,7 @@ import {
   parseRiparianEdition,
   type RiparianEdition,
 } from "@t3tools/shared/riparianEdition";
+import { riparianChannelFeedUrl } from "@t3tools/shared/riparianUpdateFeed";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
@@ -55,6 +56,13 @@ import {
   parseRiparianEditionStamp,
 } from "./lib/riparian-edition-bundle.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import {
+  addDatabaseMigrationToManifest,
+  isDesktopUpdateManifestName,
+  latestServerMigrationId,
+  parseKeySet,
+  resolveCloudUpdateFeedRoot,
+} from "./lib/riparian-update-config.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -2809,30 +2817,53 @@ export function resolveDesktopRuntimeDependencies(
   );
 }
 
-export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig")(function* (
+/** On-Prem packages name no real host: its app updates only from the server a user configures. */
+export const ONPREM_PLACEHOLDER_UPDATE_FEED_URL = "https://riparian-onprem.invalid/releases/t3code";
+
+/**
+ * electron-builder's generic publisher for a Riparian feed, so it writes `latest*.yml` for the
+ * channel folder (`/releases/t3code/<stable|nightly>/`) and unversioned AppImage names.
+ */
+export const resolveRiparianPublishConfig = Effect.fn("resolveRiparianPublishConfig")(function* (
   updateChannel: "latest" | "nightly",
+  edition: RiparianEdition,
 ) {
+  if (edition === "onprem") {
+    return { provider: "generic" as const, url: ONPREM_PLACEHOLDER_UPDATE_FEED_URL };
+  }
   const env = yield* Config.all({
-    updateRepository: Config.String("T3CODE_DESKTOP_UPDATE_REPOSITORY").pipe(Config.option),
-    githubRepository: Config.String("GITHUB_REPOSITORY").pipe(Config.option),
+    feedUrl: Config.String("RIPARIAN_UPDATE_FEED_URL").pipe(Config.option),
+    installBaseUrl: Config.String("VITE_RIPARIAN_INSTALL_BASE_URL").pipe(Config.option),
+    keySet: Config.String("RIPARIAN_KEY_SET").pipe(Config.option),
   });
-  const rawRepo = (
-    Option.getOrUndefined(env.updateRepository)?.trim() ||
-    Option.getOrUndefined(env.githubRepository)?.trim() ||
-    ""
-  ).trim();
-  if (!rawRepo) return undefined;
-
-  const [owner, repo, ...rest] = rawRepo.split("/");
-  if (!owner || !repo || rest.length > 0) return undefined;
-
+  const root = resolveCloudUpdateFeedRoot(
+    {
+      RIPARIAN_UPDATE_FEED_URL: Option.getOrUndefined(env.feedUrl),
+      VITE_RIPARIAN_INSTALL_BASE_URL: Option.getOrUndefined(env.installBaseUrl),
+    },
+    parseKeySet(Option.getOrUndefined(env.keySet)),
+  );
   return {
-    provider: "github",
-    owner,
-    repo,
-    releaseType: updateChannel === "nightly" ? "prerelease" : "release",
-    ...(updateChannel === "nightly" ? { channel: "nightly" as const } : {}),
+    provider: "generic" as const,
+    url: riparianChannelFeedUrl(root, updateChannel === "nightly" ? "nightly" : "stable"),
   };
+});
+
+/** Adds the server's migration head to every `latest*.yml` electron-builder wrote, before signing. */
+export const addDatabaseMigrationToUpdateManifests = Effect.fn(
+  "addDatabaseMigrationToUpdateManifests",
+)(function* (distDir: string, databaseMigration: number) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const manifests = (yield* fs.readDirectory(distDir)).filter(isDesktopUpdateManifestName);
+  for (const name of manifests) {
+    const file = path.join(distDir, name);
+    yield* fs.writeFileString(
+      file,
+      addDatabaseMigrationToManifest(yield* fs.readFileString(file), databaseMigration),
+    );
+  }
+  return manifests;
 });
 
 export function resolveDesktopUpdateChannel(version: string): "latest" | "nightly" {
@@ -2959,21 +2990,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     ],
   };
   const updateChannel = resolveDesktopUpdateChannel(version);
-  // Missing publish config infers a GitHub feed from tokens; staging has no repository, so manifest generation would crash.
+  // Missing publish config infers a GitHub feed from tokens, so preview builds set none explicitly.
+  // Every other build publishes to a Riparian feed, never upstream's GitHub releases.
   buildConfig.publish = null;
-  // On-Prem never embeds a GitHub feed; its updates come from the Riparian server.
-  if (edition === "cloud" && !isDesktopPreviewVersion(version)) {
-    const publishConfig = yield* resolveGitHubPublishConfig(updateChannel);
-    if (publishConfig) {
-      buildConfig.publish = [publishConfig];
-    } else if (mockUpdates) {
-      buildConfig.publish = [
-        {
-          provider: "generic",
-          url: resolveMockUpdateServerUrl(mockUpdateServerPort),
-        },
-      ];
-    }
+  if (!isDesktopPreviewVersion(version)) {
+    buildConfig.publish = [
+      mockUpdates && edition === "cloud"
+        ? { provider: "generic", url: resolveMockUpdateServerUrl(mockUpdateServerPort) }
+        : yield* resolveRiparianPublishConfig(updateChannel, edition),
+    ];
   }
 
   if (platform === "mac") {
@@ -4535,6 +4560,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "mac" && options.arch === "arm64" && hostPlatform === "darwin") {
     yield* validateMacPackagedPayload({ stageDistDir, verbose: options.verbose });
   }
+
+  yield* addDatabaseMigrationToUpdateManifests(stageDistDir, latestServerMigrationId(repoRoot));
 
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
