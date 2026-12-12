@@ -241,13 +241,24 @@ NodeTest.test(
   },
 );
 
+const calledWorkflows = () =>
+  Object.entries(jobs).flatMap(([name, block]) => {
+    const uses = /^ {4}uses: \.\/\.github\/workflows\/([\w.-]+)$/m.exec(block)?.[1];
+    return uses ? [{ name, block, uses, callee: read(uses) }] : [];
+  });
+
+NodeTest.test("secrets are never inherited or looked up dynamically", () => {
+  const dynamic = /secrets: inherit|secrets\[|toJSON\(\s*secrets\s*\)/;
+  NodeAssert.doesNotMatch(workflow, dynamic);
+  for (const { uses, callee } of calledWorkflows()) NodeAssert.doesNotMatch(callee, dynamic, uses);
+});
+
 NodeTest.test(
   "called workflows get an environment's secrets only when declared and passed by name",
   () => {
-    for (const [name, block] of Object.entries(jobs)) {
-      const uses = /^ {4}uses: \.\/\.github\/workflows\/([\w.-]+)$/m.exec(block)?.[1];
-      if (!uses) continue;
-      const callee = read(uses);
+    const called = calledWorkflows();
+    NodeAssert.ok(called.length > 0);
+    for (const { name, block, uses, callee } of called) {
       const [calleeHeader, calleeBody] = callee.split(/^jobs:\n/m);
       const declared = new Set(
         [
@@ -262,9 +273,13 @@ NodeTest.test(
         NodeAssert.equal(value, `\${{ secrets.${secret} }}`, `${name} passes ${secret} by name`);
       }
       for (const [calleeJob, calleeBlock] of Object.entries(jobsOf(calleeBody))) {
-        if (!/^ {4}environment:/m.test(calleeBlock)) continue;
-        for (const [, secret] of calleeBlock.matchAll(/secrets\.([A-Z0-9_]+)/g)) {
+        // A called job reads only the secrets its caller passes, so every one is declared.
+        for (const [, secret] of calleeBlock.matchAll(/secrets\.([A-Za-z0-9_]+)/g)) {
+          if (secret === "GITHUB_TOKEN") continue;
           NodeAssert.ok(declared.has(secret), `${uses}#${calleeJob} declares ${secret}`);
+        }
+        if (!/^ {4}environment:/m.test(calleeBlock)) continue;
+        for (const [, secret] of calleeBlock.matchAll(/secrets\.([A-Za-z0-9_]+)/g)) {
           NodeAssert.match(
             passed,
             new RegExp(`^ {6}${secret}: \\$\\{\\{ secrets\\.${secret} \\}\\}$`, "m"),
@@ -411,4 +426,255 @@ NodeTest.test("a nightly isn't published below a stable tagged after it was plan
   NodeAssert.equal(run(["v0.1.15", "riparian-stage-v0.1.16"]), false);
   NodeAssert.equal(run(["v0.2.0"]), false);
   NodeAssert.equal(run(["v0.1.15"], "b".repeat(40)), false);
+});
+
+// release-desktop.yml, which every platform leg calls, and the edition settings it receives.
+const desktop = read("release-desktop.yml");
+const [desktopHeader, desktopBody] = desktop.split(/^jobs:\n/m);
+const desktopJobs = jobsOf(desktopBody);
+const desktopInputs = (() => {
+  const block = /^ {4}inputs:\n((?: {6}.*\n| {8}.*\n|\n)+)/m.exec(desktopHeader)[1];
+  const found = {};
+  for (const [, name, fields] of block.matchAll(/^ {6}([\w-]+):\n((?: {8}.*\n)+)/gm)) {
+    found[name] = Object.fromEntries(
+      Array.from(fields.matchAll(/^ {8}([\w-]+): (.*)$/gm), (m) => [m[1], m[2]]),
+    );
+  }
+  return found;
+})();
+const mapping = (text) =>
+  Object.fromEntries(Array.from(text.matchAll(/^ +([\w-]+): (.*)$/gm), (m) => [m[1], m[2]]));
+const withOf = (block) => mapping(/^ {4}with:\n((?: {6}.*\n)+)/m.exec(block)?.[1] ?? "");
+const jobEnvOf = (block) => mapping(/^ {4}env:\n((?: {6}.*\n)+)/m.exec(block)?.[1] ?? "");
+const stepNamed = (block, name) => {
+  const found = steps(block).find((step) => step.startsWith(`name: ${name}\n`));
+  NodeAssert.ok(found, `step ${name}`);
+  return found;
+};
+const stepEnvOf = (step) => mapping(/^ {8}env:\n((?: {10}.*\n)+)/m.exec(step)?.[1] ?? "");
+const stepRun = (step) => /^ {8}run: (\|\n((?: {10}.*\n|\n)*)|.*)$/m.exec(step)?.[2];
+
+const CLOUD_ONLY_INPUTS = [
+  "clerk_publishable_key",
+  "clerk_jwt_template",
+  "clerk_cli_oauth_client_id",
+  "relay_url",
+  "hosted_app_url",
+  "riparian_install_base_url",
+];
+const RIPARIAN_ENV = {
+  RIPARIAN_RELEASE: "${{ inputs.riparian_release && '1' || '' }}",
+  RIPARIAN_EDITION: "${{ inputs.riparian_edition }}",
+  RIPARIAN_KEY_SET: "${{ inputs.riparian_key_set }}",
+  VITE_RIPARIAN_INSTALL_BASE_URL: "${{ inputs.riparian_install_base_url }}",
+  RIPARIAN_AUTH_MODE: "${{ inputs.riparian_auth_mode }}",
+  T3CODE_SELF_HOSTED_RELAY: "${{ inputs.self_hosted_relay }}",
+};
+const CLOUD_ENV = {
+  T3CODE_CLERK_PUBLISHABLE_KEY: "${{ inputs.clerk_publishable_key }}",
+  T3CODE_CLERK_JWT_TEMPLATE: "${{ inputs.clerk_jwt_template }}",
+  T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "${{ inputs.clerk_cli_oauth_client_id }}",
+  T3CODE_RELAY_URL: "${{ inputs.relay_url }}",
+  T3CODE_HOSTED_APP_URL: "${{ inputs.hosted_app_url }}",
+};
+const cloudOnly = (value) => value.startsWith("${{ needs.plan.outputs.edition == 'cloud' && ");
+
+NodeTest.test("plan picks each mode's edition and channel", () => {
+  const [plan] = runBlocks(jobs.plan).filter((run) => /out mode/.test(run));
+  NodeAssert.match(
+    plan,
+    /out mode nightly; out build "\$build"; out edition cloud; out channel nightly$/m,
+  );
+  NodeAssert.match(
+    plan,
+    /out mode stable; out build true; out edition cloud; out channel stable$/m,
+  );
+  NodeAssert.match(
+    plan,
+    /out mode onprem; out build true; out edition onprem; out channel stable$/m,
+  );
+  NodeAssert.match(jobs.plan, /^ {6}edition: \$\{\{ steps\.plan\.outputs\.edition \}\}$/m);
+});
+
+NodeTest.test("the JS bundle gets On-Prem sign-in and Stage settings only for Cloud", () => {
+  const env = jobEnvOf(jobs.build_bundle);
+  NodeAssert.equal(env.RIPARIAN_EDITION, "${{ needs.plan.outputs.edition }}");
+  NodeAssert.equal(
+    env.RIPARIAN_AUTH_MODE,
+    "${{ needs.plan.outputs.edition == 'onprem' && 'riparian' || '' }}",
+  );
+  NodeAssert.equal(
+    env.T3CODE_SELF_HOSTED_RELAY,
+    "${{ needs.plan.outputs.edition == 'onprem' && '1' || '' }}",
+  );
+  const stage = Object.entries(env).filter(([, value]) => /vars\.STAGE_/.test(value));
+  NodeAssert.ok(stage.length >= 8);
+  for (const [name, value] of stage) NodeAssert.ok(cloudOnly(value), `${name} is Cloud-only`);
+});
+
+NodeTest.test("every platform leg passes the edition settings release-desktop.yml declares", () => {
+  for (const name of Object.keys(PLATFORM_LEGS)) {
+    const inputs = withOf(jobs[name]);
+    NodeAssert.equal(inputs.riparian_release, "true", name);
+    NodeAssert.equal(inputs.riparian_edition, "${{ needs.plan.outputs.edition }}", name);
+    NodeAssert.equal(inputs.riparian_key_set, "stage", name);
+    NodeAssert.equal(
+      inputs.riparian_auth_mode,
+      "${{ needs.plan.outputs.edition == 'onprem' && 'riparian' || '' }}",
+      name,
+    );
+    NodeAssert.equal(
+      inputs.self_hosted_relay,
+      "${{ needs.plan.outputs.edition == 'onprem' && '1' || '' }}",
+      name,
+    );
+    NodeAssert.equal(inputs.release_channel, "${{ needs.plan.outputs.channel }}", name);
+    for (const input of CLOUD_ONLY_INPUTS) {
+      NodeAssert.ok(cloudOnly(inputs[input] ?? ""), `${name} gates ${input} on Cloud`);
+      NodeAssert.match(inputs[input], / \|\| '' \}\}$/, `${name} empties ${input} for On-Prem`);
+    }
+    for (const [input, value] of Object.entries(inputs)) {
+      NodeAssert.ok(desktopInputs[input], `release-desktop.yml declares ${input}`);
+      if (desktopInputs[input].required === "true") {
+        NodeAssert.doesNotMatch(value, /\|\| ''/, `${name} may pass an empty required ${input}`);
+      }
+    }
+  }
+});
+
+NodeTest.test("release-desktop.yml carries the edition settings into every build", () => {
+  for (const input of ["riparian_edition", "riparian_key_set", ...CLOUD_ONLY_INPUTS]) {
+    NodeAssert.deepEqual(
+      desktopInputs[input],
+      { required: "false", default: '""', type: "string" },
+      input,
+    );
+  }
+  NodeAssert.deepEqual(desktopInputs.riparian_release, {
+    required: "false",
+    default: "false",
+    type: "boolean",
+  });
+  for (const input of ["riparian_auth_mode", "self_hosted_relay"]) {
+    NodeAssert.deepEqual(
+      desktopInputs[input],
+      { required: "false", default: '""', type: "string" },
+      input,
+    );
+  }
+
+  const build = desktopJobs.build;
+  const env = jobEnvOf(build);
+  for (const [name, value] of Object.entries({ ...RIPARIAN_ENV, ...CLOUD_ENV })) {
+    NodeAssert.equal(env[name], value, `build env ${name}`);
+  }
+  for (const step of ["Build CLI single-executable", "Build desktop artifact"]) {
+    const stepEnv = stepEnvOf(stepNamed(build, step));
+    for (const name of [...Object.keys(RIPARIAN_ENV), ...Object.keys(CLOUD_ENV)]) {
+      NodeAssert.ok(!(name in stepEnv), `${step} keeps the job's ${name}`);
+    }
+  }
+
+  const stepNames = steps(build).map((step) => /^name: (.*)$/m.exec(step)?.[1]);
+  NodeAssert.equal(
+    stepNames.indexOf("Validate edition configuration"),
+    stepNames.indexOf("Reject running an untrusted bundle") + 1,
+  );
+  NodeAssert.ok(
+    stepNames.indexOf("Validate edition configuration") < stepNames.indexOf("Checkout"),
+  );
+  const validate = stepNamed(build, "Validate edition configuration");
+  NodeAssert.doesNotMatch(validate, /^ {8}if:/m, "validation always runs");
+  NodeAssert.doesNotMatch(stepRun(validate), /\$\{\{/);
+
+  NodeAssert.match(
+    stepRun(stepNamed(build, "Build desktop artifact")),
+    /if \[\[ -n "\$\{RIPARIAN_EDITION:-\}" \]\]; then\n {12}args\+=\(--edition "\$RIPARIAN_EDITION"\)\n {10}fi\n/,
+  );
+  const launch = stepRun(stepNamed(build, "Launch check"));
+  NodeAssert.match(
+    launch,
+    /if \[\[ "\$\{RIPARIAN_EDITION:-\}" == onprem \]\]; then\n.*--executable "\$RUNNER_TEMP\/squashfs-root\/racode-onprem"\n.*else\n.*--executable "\$RUNNER_TEMP\/squashfs-root\/racode"\n/,
+  );
+
+  const verify = stepNamed(desktopJobs.verify, "Verify packaged natives");
+  NodeAssert.equal(stepEnvOf(verify).EDITION, "${{ inputs.riparian_edition || 'cloud' }}");
+  NodeAssert.match(stepRun(verify), /--edition "\$EDITION"/);
+});
+
+NodeTest.test("release-desktop.yml refuses a build whose settings don't match its edition", () => {
+  const script = stepRun(stepNamed(desktopJobs.build, "Validate edition configuration"));
+  const cloud = {
+    T3CODE_CLERK_PUBLISHABLE_KEY: "pk_test_x",
+    T3CODE_CLERK_JWT_TEMPLATE: "t3-relay",
+    T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "client",
+    T3CODE_RELAY_URL: "https://relay.example.com",
+  };
+  const stageCloud = {
+    ...cloud,
+    RIPARIAN_RELEASE: "1",
+    RIPARIAN_EDITION: "cloud",
+    RIPARIAN_KEY_SET: "stage",
+    T3CODE_HOSTED_APP_URL: "https://code.example.com",
+    VITE_RIPARIAN_INSTALL_BASE_URL: "https://app.example.com",
+  };
+  const onprem = {
+    RIPARIAN_RELEASE: "1",
+    RIPARIAN_EDITION: "onprem",
+    RIPARIAN_KEY_SET: "stage",
+    RIPARIAN_AUTH_MODE: "riparian",
+    T3CODE_SELF_HOSTED_RELAY: "1",
+  };
+  // A called job sets every env key, to "" when its input is empty.
+  const allKeys = [...Object.keys(RIPARIAN_ENV), ...Object.keys(CLOUD_ENV)];
+  const shells = ["bash", ...(NodeFS.existsSync("/bin/bash") ? ["/bin/bash"] : [])];
+  const run = (settings) =>
+    shells.map((shell) => {
+      const env = { PATH: process.env.PATH };
+      for (const key of allKeys) env[key] = "";
+      Object.assign(env, settings);
+      const result = NodeChildProcess.spawnSync(shell, ["-c", script], { encoding: "utf8", env });
+      if (result.status !== 0) NodeAssert.match(result.stdout, /^::error::/m, shell);
+      return result.status;
+    });
+  const accepts = (settings, label) =>
+    NodeAssert.ok(
+      run(settings).every((status) => status === 0),
+      `accepts ${label}`,
+    );
+  const refuses = (settings, label) =>
+    NodeAssert.ok(
+      run(settings).every((status) => status === 1),
+      `refuses ${label}`,
+    );
+
+  accepts(cloud, "upstream's Cloud build");
+  accepts({ ...cloud, RIPARIAN_EDITION: "cloud" }, "a Cloud build");
+  accepts(stageCloud, "a Stage nightly or stable build");
+  accepts(onprem, "an On-Prem release");
+
+  refuses({ ...onprem, RIPARIAN_RELEASE: "" }, "On-Prem without RIPARIAN_RELEASE=1");
+  refuses({ ...onprem, RIPARIAN_AUTH_MODE: "" }, "On-Prem without Riparian sign-in");
+  refuses({ ...onprem, RIPARIAN_AUTH_MODE: "clerk" }, "On-Prem with Clerk sign-in");
+  refuses({ ...onprem, T3CODE_SELF_HOSTED_RELAY: "" }, "On-Prem without the self-hosted relay");
+  for (const [name, value] of Object.entries(stageCloud)) {
+    if (name in onprem) continue;
+    refuses({ ...onprem, [name]: value }, `On-Prem with ${name}`);
+  }
+  for (const edition of ["", "cloud"]) {
+    for (const name of Object.keys(cloud)) {
+      refuses({ ...cloud, RIPARIAN_EDITION: edition, [name]: "" }, `${edition} without ${name}`);
+    }
+    refuses(
+      { ...cloud, RIPARIAN_EDITION: edition, RIPARIAN_AUTH_MODE: "riparian" },
+      `${edition} with Riparian sign-in`,
+    );
+    refuses(
+      { ...cloud, RIPARIAN_EDITION: edition, T3CODE_SELF_HOSTED_RELAY: "1" },
+      `${edition} with the self-hosted relay`,
+    );
+  }
+  for (const edition of ["OnPrem", "enterprise", " onprem"]) {
+    refuses({ ...onprem, RIPARIAN_EDITION: edition }, `edition ${JSON.stringify(edition)}`);
+  }
 });

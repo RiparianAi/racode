@@ -163,6 +163,39 @@ NodeTest.test("refuses upstream, other-edition and duplicated artifact names", (
   NodeAssert.throws(() => assemble(root), /Two build artifacts hold/);
 });
 
+NodeTest.test("assembles an On-Prem stable release and refuses Cloud artifacts in it", () => {
+  const onprem = () => {
+    const root = tempDir();
+    writeDownloadedArtifacts(root, { version: STABLE, channel: "stable", edition: "onprem" });
+    return root;
+  };
+  const options = { edition: "onprem", channel: "stable", version: STABLE };
+  const { out, files } = assemble(onprem(), options);
+  for (const name of REQUIRED_MANIFESTS) NodeAssert.ok(files.includes(name), name);
+  NodeAssert.ok(files.includes("RA-Code-On-Prem-0.1.16-arm64.dmg"));
+  NodeAssert.ok(files.includes("RA-Code-On-Prem-x86_64.AppImage"));
+  NodeAssert.ok(files.includes("RA-Code-On-Prem-0.1.16-x64.exe"));
+  NodeAssert.ok(!files.some((name) => /^RA-Code-(?!On-Prem-)/.test(name)));
+  for (const platform of PLATFORM_BUILDS) {
+    NodeAssert.deepEqual(
+      NodeFS.readFileSync(NodePath.join(out, cliAliasName(platform))),
+      NodeFS.readFileSync(NodePath.join(out, cliArchiveName(STABLE, platform))),
+    );
+  }
+  NodeAssert.doesNotThrow(() => verifyRelease({ dir: out, ...options, stage: "unsigned" }));
+
+  let root = onprem();
+  const cli = NodePath.join(root, "cli-linux-x64");
+  NodeFS.rmSync(cli, { recursive: true });
+  NodeFS.mkdirSync(cli);
+  writeCliArchive(cli, STABLE, build("cli-linux-x64"), { edition: "cloud" });
+  NodeAssert.throws(() => assemble(root, options), /names cloud, not onprem/);
+
+  root = onprem();
+  NodeFS.writeFileSync(NodePath.join(root, "desktop-mac-arm64", "RA-Code-0.1.16-arm64.dmg"), "x");
+  NodeAssert.throws(() => assemble(root, options), /isn't an RA Code onprem artifact/);
+});
+
 NodeTest.test("refuses a nightly AppImage in a stable release", () => {
   const root = tempDir();
   writeDownloadedArtifacts(root, { version: STABLE, channel: "stable" });
