@@ -114,10 +114,14 @@ const layerDesktopSshEnvironment = Layer.unwrap(
   Effect.gen(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const env = yield* HostProcess.Environment;
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
     return DesktopSshEnvironment.layer({
-      // Per connect: the login shell's environment is installed after this layer is built.
-      resolveCliRunner: Effect.sync(() =>
-        DesktopSshEnvironment.resolveDesktopSshCliRunner(environment, env),
+      // Per connect: the login shell's environment is installed after this layer is built, and
+      // the saved On-Prem server can change.
+      resolveCliRunner: settings.get.pipe(
+        Effect.map((saved) =>
+          DesktopSshEnvironment.resolveDesktopSshCliRunner(environment, env, saved),
+        ),
       ),
       resolveLauncherId: yield* Effect.cached(
         DesktopSshEnvironment.readOrCreateLauncherId(

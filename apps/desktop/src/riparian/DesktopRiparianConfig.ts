@@ -1,3 +1,4 @@
+import { RIPARIAN_T3CODE_RELEASES_PATH } from "@t3tools/shared/riparianUpdateFeed";
 import {
   getRiparianEditionIdentity,
   normalizeRiparianServerUrl,
@@ -16,6 +17,7 @@ export const RIPARIAN_ONPREM_OWNED_ENV_NAMES = [
   "RIPARIAN_AUTH_BASE_URL",
   "T3CODE_SELF_HOSTED_RELAY",
   "T3CODE_RELAY_URL",
+  "T3CODE_RELEASE_BASE_URL",
 ] as const;
 
 /** Cloud sign-in and hosted values an On-Prem backend must never inherit from the desktop process. */
@@ -67,6 +69,9 @@ export function riparianBackendEnvPatch(
     RIPARIAN_SERVER_URL: config.serverUrl ?? undefined,
     RIPARIAN_AUTH_BASE_URL: config.serverUrl ?? undefined,
     T3CODE_RELAY_URL: config.relayUrl ?? undefined,
+    // Backends update only from the configured server; without one they have no feed at all.
+    T3CODE_RELEASE_BASE_URL:
+      config.serverUrl === null ? undefined : `${config.serverUrl}${RIPARIAN_T3CODE_RELEASES_PATH}`,
   };
 }
 

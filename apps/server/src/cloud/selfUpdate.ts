@@ -8,7 +8,6 @@ import {
   type ServerSelfUpdateResult,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -20,11 +19,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 
-import {
-  CLI_RELEASE_BASE_URL_ENV,
-  cliReleaseChannelOf,
-  crossesReleaseTrack,
-} from "@t3tools/shared/cliRelease";
+import { cliReleaseChannelOf, crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
@@ -43,7 +38,16 @@ import {
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
-import { decodeServiceUnit, isExactServiceVersion } from "./serviceProtocol.ts";
+import {
+  compareExactServiceVersions,
+  decodeServiceUnit,
+  isExactServiceVersion,
+} from "./serviceProtocol.ts";
+import {
+  readOnPremServiceEnv,
+  resolveRuntimeReleaseSource,
+  RiparianServerUpdateBuild,
+} from "../riparian/updateFeed.ts";
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -145,9 +149,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const arch = yield* HostProcess.Architecture;
   const httpClient = yield* HttpClient.HttpClient;
   const mirror = managedUpdateMirror(policy.document);
-  const releaseBaseUrl =
-    mirror?.feedUrl ??
-    Option.getOrUndefined(yield* Config.String(CLI_RELEASE_BASE_URL_ENV).pipe(Config.option));
+  const environment = yield* HostProcess.Environment;
+  const updateBuild = yield* RiparianServerUpdateBuild;
   const inFlight = yield* Ref.make(false);
 
   yield* pruneRuntimesOnStart({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
@@ -208,6 +211,23 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (!isExactServiceVersion(targetVersion)) {
       return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
     }
+    // An older server can lack migrations this one ran, so a remote update never goes back.
+    if (compareExactServiceVersions(targetVersion, packageJson.version) < 0) {
+      return yield* failWith(
+        `t3@${targetVersion} is older than this server's t3@${packageJson.version}; RA Code never installs an older release.`,
+      );
+    }
+    // On-Prem without a server, or a channel this build doesn't offer, fails before any request.
+    const source = yield* resolveRuntimeReleaseSource({
+      env: environment,
+      serviceEnv: yield* readOnPremServiceEnv(serverConfig.baseDir),
+      version: targetVersion,
+      mirrorFeedUrl: mirror?.feedUrl,
+      build: updateBuild,
+    });
+    if (source.releaseFeedUrl === null) {
+      return yield* failWith(source.releaseUnavailableReason ?? "No update feed is configured.");
+    }
     if (yield* Ref.getAndSet(inFlight, true)) {
       return yield* failWith("A server update is already in progress.");
     }
@@ -223,7 +243,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         httpClient,
         platform,
         arch,
-        releaseBaseUrl,
+        ...source,
         requirePublishedRelease: mirror !== undefined,
         validate: (runtime) =>
           runStagedServicePreflight({

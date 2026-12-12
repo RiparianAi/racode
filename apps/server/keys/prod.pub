@@ -1,0 +1,2 @@
+# ECDSA P-256 SPKI PEM public keys trusted for RA Code prod SHA256SUMS.sig.
+# Empty until the prod signing key is created; builds without a key fail closed.

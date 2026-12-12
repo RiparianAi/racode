@@ -9016,10 +9016,15 @@
   "857a246a038cdef7": "The project did not appear in the desktop app.",
   "408c27891222a45e": [["organization"], " turned off product usage data."],
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
-  "32fc030f2962f0cf": "Connect to this server to check releases.",
-  "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
-  "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",
-  "86fc7cdafcf9b958": "Connect to a server to check releases.",
+  "ee41ab815322b1d2": "Updates come only from the Stable channel of this app's Riparian server.",
+  "e1256cd80064ed97": "This build updates only from the Stable channel.",
+  "d36d1f7bec935e28": ["Could not read the ", ["label"], " release from this app's update feed."],
+  "7c9637161b8f05af": [
+    "This app cannot switch: ",
+    ["version"],
+    " is not newer than this app, and RA Code never installs an older release."
+  ],
+  "f5acf326a7c58f2d": "it already runs this release or a newer one",
   "b7aedb07ed89a954": "Could not tell whether this environment runs on this computer.",
   "6f0b47519a5e3916": "Port forwarding needs the desktop app.",
   "e92a5ec017519378": [
@@ -20428,11 +20433,6 @@
   "aa30e856573729b0": "Code blocks, diffs, file previews, and the terminal.",
   "08b028810a47dcf4": "Typography",
   "a1fdf30827883729": [["title"], " family"],
-  "f185179de4cad4e1": [
-    "Could not find the latest ",
-    ["label"],
-    " release in this environment's npm registry."
-  ],
   "6809d46f90948c8f": "Checking releases…",
   "9009d3dd5fa62bb6": ["Could not switch to ", ["label"]],
   "c92ee2b4eb62994b": ["This app downloaded nothing, not ", ["version"], " or newer."],
@@ -21432,7 +21432,6 @@
     " has them."
   ],
   "95e8a42009e3e264": "This app cannot switch: its server is not connected, so its database cannot be checked.",
-  "87bfe43f232120be": ["run `", ["command"], "` there"],
   "57b3e781016d3dff": "runs a preview build",
   "c046472a4d7893f5": "change the update track on that machine",
   "a939bb5278f574b8": "switch the Mac app on that Mac",

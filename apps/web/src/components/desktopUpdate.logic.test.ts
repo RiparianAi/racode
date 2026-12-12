@@ -105,4 +105,10 @@ describe("desktop update release links", () => {
       "https://github.com/Example/fork/releases",
     );
   });
+
+  it("never links RA Code On-Prem to GitHub", () => {
+    expect(getDesktopUpdateReleaseUrl("1.2.3", undefined, true)).toBeNull();
+    expect(getDesktopUpdateReleaseHistoryUrl(undefined, true)).toBeNull();
+    expect(getDesktopUpdateReleaseUrl("1.2.3", undefined, false)).not.toMatch(/pingdotgg/);
+  });
 });

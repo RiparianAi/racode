@@ -10,24 +10,33 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientError,
+  HttpClientRequest,
+  HttpClientResponse,
+} from "effect/http";
 
 import {
-  CLI_RELEASE_CHECKSUMS_FILE,
   cliArchiveFileName,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
-  cliReleaseAssetUrl,
-  cliReleaseChannelOf,
-  cliReleaseIndexPageUrl,
   type CliArchivePlatformKey,
-  parseChecksums,
+  releaseAssetUrl,
 } from "@t3tools/shared/cliRelease";
+import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
+import { isAllowedUpdateFeedUrl } from "@t3tools/shared/riparianUpdateFeed";
+import type { ReleasePublicKey } from "@t3tools/shared/riparianUpdateSignature";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import * as ProcessRunner from "../processRunner.ts";
+import {
+  fetchVerifiedRiparianChecksums,
+  verifyRiparianRuntimeEdition,
+} from "../riparian/updateFeed.ts";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import {
   isExactServiceVersion,
@@ -129,8 +138,15 @@ interface PinnedRuntimeInstallInput {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
   readonly httpClient: HttpClient.HttpClient;
-  readonly releaseBaseUrl?: string | undefined;
-  readonly githubToken?: string | undefined;
+  /** The Riparian channel folder: `SHA256SUMS`, its signature and the archives, side by side.
+   * `null` when there is none, such as On-Prem without a server: only a cached runtime works. */
+  readonly releaseFeedUrl: string | null;
+  /** Why there is no feed, reported instead of downloading. */
+  readonly releaseUnavailableReason?: string | undefined;
+  /** Keys `SHA256SUMS.sig` must verify with; none fails closed. */
+  readonly releasePublicKeys: ReadonlyArray<ReleasePublicKey>;
+  /** The edition every runtime, fresh or cached, must be stamped with before it runs. */
+  readonly edition: RiparianEdition;
   /** Reuse a cached runtime only while the release source still lists it, as a policy mirror does. */
   readonly requirePublishedRelease?: boolean;
   readonly onProgress?: (progress: PinnedRuntimeProgress) => void;
@@ -169,79 +185,6 @@ const concatChunks = (chunks: ReadonlyArray<Uint8Array>, length: number): Uint8A
   return bytes;
 };
 
-const GITHUB_API_ORIGIN = "https://api.github.com";
-const GITHUB_RELEASE_INDEX_MAX_PAGES = 10;
-
-const GithubReleaseIndex = Schema.Array(
-  Schema.Struct({
-    tag_name: Schema.String,
-    assets: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          name: Schema.String,
-          url: Schema.String,
-        }),
-      ),
-    ),
-  }),
-);
-const decodeGithubReleaseIndex = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(GithubReleaseIndex),
-);
-
-const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_github_release_assets")(
-  function* (httpClient: HttpClient.HttpClient, version: string, githubToken: string) {
-    const tag = `v${version}`;
-    for (let page = 1; page <= GITHUB_RELEASE_INDEX_MAX_PAGES; page += 1) {
-      const url = cliReleaseIndexPageUrl(page);
-      const request = HttpClientRequest.get(url).pipe(
-        HttpClientRequest.setHeader("Accept", "application/vnd.github+json"),
-        HttpClientRequest.setHeader("Authorization", `Bearer ${githubToken}`),
-      );
-      const body = yield* httpClient.execute(request).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.text),
-        Effect.timeout(PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT),
-        Effect.retry({ ...DOWNLOAD_RETRY, while: isTransientDownloadFailure }),
-        Effect.mapError(
-          (cause) =>
-            new PinnedRuntimeInstallError({
-              step:
-                cause._tag === "TimeoutError"
-                  ? "listing t3 releases (timed out)"
-                  : "listing t3 releases",
-              httpStatus:
-                HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
-                  ? cause.reason.response.status
-                  : undefined,
-              downloadHost: URL.parse(
-                HttpClientError.isHttpClientError(cause) ? cause.request.url : url,
-              )?.host,
-              cause,
-            }),
-        ),
-      );
-      const releases = yield* decodeGithubReleaseIndex(body).pipe(
-        Effect.mapError(
-          (cause) =>
-            new PinnedRuntimeInstallError({
-              step: "decoding the t3 release index",
-              cause,
-            }),
-        ),
-      );
-      const release = releases.find((candidate) => candidate.tag_name === tag);
-      if (release !== undefined) {
-        return new Map((release.assets ?? []).map((asset) => [asset.name, asset.url] as const));
-      }
-      if (releases.length === 0) break;
-    }
-    return yield* new PinnedRuntimeInstallError({
-      step: `finding t3@${version} in GitHub releases`,
-    });
-  },
-);
-
 const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(function* (
   httpClient: HttpClient.HttpClient,
   url: string,
@@ -268,7 +211,10 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
     if (received > 0) {
       request = HttpClientRequest.setHeader(request, "range", `bytes=${received}-`);
     }
-    return httpClient.execute(request);
+    // A redirect could leave the feed, so it fails instead of being followed.
+    return httpClient
+      .execute(request)
+      .pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }));
   }).pipe(
     // A resume answered 416 has nothing after the held bytes to send; the archive
     // checksum decides whether they are the whole file.
@@ -394,42 +340,29 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   );
 });
 
+const requireFeed = (input: PinnedRuntimeInstallInput) =>
+  input.releaseFeedUrl === null
+    ? Effect.fail(
+        new PinnedRuntimeInstallError({
+          step: `finding an update feed: ${input.releaseUnavailableReason ?? "none is configured"}`,
+        }),
+      )
+    : Effect.succeed(input.releaseFeedUrl);
+
 const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_release_asset")(
   function* (
     input: PinnedRuntimeInstallInput,
     fileName: string,
     step: string,
     resume: boolean,
-    releaseAssets: ReadonlyMap<string, string> | undefined,
     onProgress?: (progress: PinnedRuntimeProgress) => void,
   ) {
-    if (releaseAssets !== undefined) {
-      const assetUrl = releaseAssets.get(fileName);
-      if (assetUrl === undefined) {
-        return yield* new PinnedRuntimeInstallError({
-          step: `finding ${fileName} in the t3 release assets`,
-        });
-      }
-      const headers: Record<string, string> = { Accept: "application/octet-stream" };
-      if (input.githubToken !== undefined && URL.parse(assetUrl)?.origin === GITHUB_API_ORIGIN) {
-        headers["Authorization"] = `Bearer ${input.githubToken}`;
-      }
-      return yield* fetchReleaseAsset(
-        input.httpClient,
-        assetUrl,
-        step,
-        resume,
-        onProgress,
-        headers,
-      );
+    const feedUrl = yield* requireFeed(input);
+    const url = releaseAssetUrl(feedUrl, fileName);
+    if (!isAllowedUpdateFeedUrl(url, feedUrl)) {
+      return yield* new PinnedRuntimeInstallError({ step: `${step} (outside the update feed)` });
     }
-    return yield* fetchReleaseAsset(
-      input.httpClient,
-      cliReleaseAssetUrl(input.version, fileName, input.releaseBaseUrl),
-      step,
-      resume,
-      onProgress,
-    );
+    return yield* fetchReleaseAsset(input.httpClient, url, step, resume, onProgress);
   },
 );
 
@@ -443,13 +376,12 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
     });
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
-  const { fileName, expected, releaseAssets } = yield* publishedArchive(input, platformKey);
+  const { fileName, expected } = yield* publishedArchive(input, platformKey);
   const archive = yield* fetchNamedReleaseAsset(
     input,
     fileName,
     "downloading the t3 release archive",
     true,
-    releaseAssets,
     input.onProgress,
   );
   input.onProgress?.({ stage: "verify" });
@@ -505,53 +437,52 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
   yield* fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
 });
 
-/** The release's archive for this machine and its checksum; fails when the release lists none. */
+/** The release's archive for this machine and its checksum, from the feed's signed checksums. */
 const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(function* (
   input: PinnedRuntimeInstallInput,
   platformKey: CliArchivePlatformKey,
 ) {
   const fileName = cliArchiveFileName(input.version, platformKey);
-  const canUseGithubApi = input.releaseBaseUrl === undefined && input.githubToken !== undefined;
-  let releaseAssets: ReadonlyMap<string, string> | undefined;
-  const fetchChecksumsFromApi = Effect.gen(function* () {
-    releaseAssets = yield* resolveGithubReleaseAssets(
-      input.httpClient,
-      input.version,
-      input.githubToken!,
-    );
-    return yield* fetchNamedReleaseAsset(
-      input,
-      CLI_RELEASE_CHECKSUMS_FILE,
-      "downloading the t3 release checksums",
-      false,
-      releaseAssets,
-    );
-  });
-  // Preview releases stay GitHub drafts, so their public download URLs always 404.
-  const checksumsBytes =
-    canUseGithubApi && cliReleaseChannelOf(input.version) === "preview"
-      ? yield* fetchChecksumsFromApi
-      : yield* fetchNamedReleaseAsset(
-          input,
-          CLI_RELEASE_CHECKSUMS_FILE,
-          "downloading the t3 release checksums",
-          false,
-          undefined,
-        ).pipe(
-          Effect.catchIf(
-            (error) => canUseGithubApi && isUnpublishedRelease(error),
-            () => fetchChecksumsFromApi,
-          ),
-        );
-  const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
+  const feedUrl = yield* requireFeed(input);
+  const checksums = yield* fetchVerifiedRiparianChecksums({
+    httpClient: input.httpClient,
+    feedUrl,
+    publicKeys: input.releasePublicKeys,
+  }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new PinnedRuntimeInstallError({
+          step:
+            cause.stage === "verify"
+              ? `verifying the t3 release checksums: ${cause.reason}`
+              : "downloading the t3 release checksums",
+          httpStatus: cause.httpStatus,
+          downloadHost: cause.downloadHost ?? URL.parse(feedUrl)?.host,
+          cause,
+        }),
+    ),
+  );
   const expected = checksums.get(fileName);
   if (expected === undefined) {
     return yield* new PinnedRuntimeInstallError({
       step: `finding ${fileName} in the t3 release checksums`,
     });
   }
-  return { fileName, expected, releaseAssets };
+  return { fileName, expected };
 });
+
+/** The runtime must be this edition's, executable and web client both, before it runs. */
+const verifyEdition = (input: PinnedRuntimeInstallInput, runtimeDir: string) =>
+  verifyRiparianRuntimeEdition({
+    fs: input.fs,
+    path: input.path,
+    runtimeDir,
+    expectedEdition: input.edition,
+  }).pipe(
+    Effect.mapError(
+      (cause) => new PinnedRuntimeInstallError({ step: `checking ${cause.reason}`, cause }),
+    ),
+  );
 
 const isPinnedRuntimeInstallError = Schema.is(PinnedRuntimeInstallError);
 
@@ -560,8 +491,8 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
   isPinnedRuntimeInstallError(error) &&
   (error.step.startsWith("finding ") ||
     (error.step.startsWith("downloading the t3 release") &&
-      HttpClientError.isHttpClientError(error.cause) &&
-      error.cause.response?.status === 404));
+      (error.httpStatus === 404 ||
+        (HttpClientError.isHttpClientError(error.cause) && error.cause.response?.status === 404))));
 
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,
@@ -590,6 +521,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
       yield* publishedArchive(input, platformKey);
     }
     input.onProgress?.({ stage: "cached" });
+    yield* verifyEdition(input, paths.versionDir);
     yield* input.validate(paths);
     return paths;
   }
@@ -642,6 +574,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
     yield* installFromArchive(input, stagingDir, archive);
 
     input.onProgress?.({ stage: "validate" });
+    yield* verifyEdition(input, stagingDir);
     yield* input.validate(stagingPaths);
     yield* fs
       .writeFileString(stagingPaths.sentinelPath, `${input.version}\n`)
@@ -680,7 +613,11 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         ),
       ),
     );
-    if (!published) yield* input.validate(paths);
+    if (!published) {
+      // Another process published this version first; its copy is checked like any other.
+      yield* verifyEdition(input, paths.versionDir);
+      yield* input.validate(paths);
+    }
     return paths;
   }).pipe(
     Effect.ensuring(fs.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)),
@@ -798,6 +735,10 @@ export const recordPinnedRuntimeLauncher = Effect.fn("cloud.pinned_runtime.recor
   },
 );
 
+/** The runtime Riparian's `/releases/t3code/install.{sh,ps1}` installs; `t3 update` repoints its launchers too. */
+export const riparianInstallRuntimeDir = (path: Path.Path, home: string) =>
+  path.join(home, ".riparian", "t3code", "runtime");
+
 /** Whether `candidate` is a version's own executable, `<versionsDir>/<version>/t3[.exe]`. */
 export function isVersionExecutable(
   path: Path.Path,
@@ -867,11 +808,16 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
       launchers.push(input.launchedAs);
     }
     const executable = yield* realPath(input.launchedAs);
-    if (
-      executable === undefined ||
-      realVersionsDir === undefined ||
-      !isVersionExecutable(path, realVersionsDir, executable)
-    ) {
+    const home = yield* HostProcess.HomeDirectory;
+    // Riparian's install script runs t3 from its own runtime directory, outside runtime/versions.
+    const installExecutable = yield* realPath(
+      path.join(riparianInstallRuntimeDir(path, home), "t3"),
+    );
+    const pinned =
+      executable !== undefined &&
+      realVersionsDir !== undefined &&
+      isVersionExecutable(path, realVersionsDir, executable);
+    if (executable === undefined || (!pinned && executable !== installExecutable)) {
       return launchers;
     }
     const recorded = yield* fs
@@ -885,11 +831,9 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
       ...(searchPath.length === 0 ? [] : searchPath.split(":")).map((directory) =>
         path.resolve(cwd, directory || ".", "t3"),
       ),
-      path.join(
-        environment["T3CODE_INSTALL_BIN_DIR"] ||
-          path.join(yield* HostProcess.HomeDirectory, ".local", "bin"),
-        "t3",
-      ),
+      path.join(environment["T3CODE_INSTALL_BIN_DIR"] || path.join(home, ".local", "bin"), "t3"),
+      // Riparian's install script's bin directory.
+      ...(environment["T3CODE_BIN_DIR"] ? [path.join(environment["T3CODE_BIN_DIR"], "t3")] : []),
       ...recorded.split(/\r?\n/),
     ].filter((candidate) => path.isAbsolute(candidate));
     for (const candidate of candidates) {

@@ -1,0 +1,7 @@
+# ECDSA P-256 SPKI PEM public key trusted for RA Code Stage SHA256SUMS.sig.
+# From RiparianAi/riparian internal/releasekeys/stage.pub (RIP-238, #305).
+# SPKI SHA-256: 6ef30e8ae64495c8b9fae080309e68251960bbc844e3a527efa11603873ea5fa
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfl1qmUfbdiRgkzSA7OZ/hjii7Fhm
+zM+yGr1d0hEeDoiPbfFATfeqbsLzkBSLdNfh6WY325oF/Ce7+99OTA3URg==
+-----END PUBLIC KEY-----

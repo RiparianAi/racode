@@ -270,8 +270,7 @@ export const listen: Effect.Effect<
             Effect.forkScoped,
           );
 
-        // A host leaving its build's track may need an older build, down to the checked release;
-        // the updater offers nothing below it.
+        // A switch is done only once the host runs a build of the requested track.
         const crossing = (state: DesktopUpdateState) =>
           request.channel !== undefined &&
           request.targetVersion !== undefined &&
@@ -285,7 +284,7 @@ export const listen: Effect.Effect<
               return false;
             case "check":
               attempts = { ...attempts, checks: attempts.checks + 1 };
-              yield* updates.check("remote-update", { allowDowngrade: crossing(state) }).pipe(
+              yield* updates.check("remote-update").pipe(
                 Effect.flatMap((result) => {
                   // A feed still offering the failed version emits no state change to step on.
                   if (result.checked) {

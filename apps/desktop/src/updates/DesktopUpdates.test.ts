@@ -18,6 +18,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import type { SignedUpdateOffer } from "../riparian/signedUpdateProvider.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
@@ -639,7 +640,7 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("offers older releases only to checks that leave the running build's track", () => {
+  it.effect("never lets a check offer an older release, on any track", () => {
     const harness = makeHarness({ beforeSetUpdateChannel: Effect.void });
 
     return Effect.scoped(
@@ -649,16 +650,22 @@ describe("DesktopUpdates", () => {
         const before = harness.checkAllowedDowngrade.length;
         yield* updates.setChannel("nightly");
         yield* updates.setChannel("latest");
-        yield* updates.check("remote-update", { allowDowngrade: true });
+        yield* updates.check("remote-update");
 
-        // Back on its own Stable track the build never needs an older release.
-        assert.deepEqual(harness.checkAllowedDowngrade.slice(before), [true, false, true]);
+        assert.deepEqual(harness.checkAllowedDowngrade.slice(before), [false, false, false]);
         assert.isFalse(harness.allowDowngrade());
+        // Riparian channel folders each hold latest*.yml, and no build downloads differentially.
+        assert.deepInclude(harness.updaterSettings, {
+          channel: "latest",
+          disableWebInstaller: true,
+          disableDifferentialDownload: true,
+        });
+        assert.isFalse(harness.fullChangelog());
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("offers nothing below a track switch's checked release", () => {
+  it.effect("offers nothing below a track switch's checked release or the running build", () => {
     const harness = makeHarness({
       appVersion: "1.2.4-nightly.20261027.1",
       beforeSetUpdateChannel: Effect.void,
@@ -677,9 +684,14 @@ describe("DesktopUpdates", () => {
         yield* flushCallbacks;
         assert.isNull((yield* updates.getState).downloadedVersion);
 
+        // The checked release is older than the running Nightly, so it is a downgrade too.
         harness.emit("update-available", { version: "1.2.3" });
         yield* flushCallbacks;
-        assert.equal((yield* updates.getState).availableVersion, "1.2.3");
+        assert.isNull((yield* updates.getState).availableVersion);
+
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        assert.equal((yield* updates.getState).availableVersion, "1.2.4");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -777,9 +789,12 @@ describe("DesktopUpdates under a managed policy", () => {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
         assert.equal((yield* updates.getState).status, "idle");
-        assert.deepEqual(harness.feedUrls(), [
-          { provider: "generic", url: "https://updates.example.com/t3code" },
-        ]);
+        // Through the signed provider, in the mirror's Stable folder.
+        assert.deepEqual(harness.feedFolders(), ["https://updates.example.com/t3code/stable"]);
+        assert.deepEqual(
+          harness.feedUrls().map((feed) => (feed as { provider: string }).provider),
+          ["custom"],
+        );
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -872,4 +887,267 @@ describe("DesktopUpdates under a managed policy", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+});
+
+describe("DesktopUpdates on Riparian feeds", () => {
+  const riparianFeed = { T3CODE_DESKTOP_MOCK_UPDATES: "false" };
+  const STAGE = "https://app.riparianai.dev/releases/t3code";
+
+  it.effect(
+    "switches Cloud Stage between Stable and Nightly folders through the signed provider",
+    () => {
+      const harness = makeHarness({ env: riparianFeed, beforeSetUpdateChannel: Effect.void });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.setChannel("nightly");
+          yield* updates.setChannel("latest");
+
+          assert.deepEqual(harness.feedFolders(), [
+            `${STAGE}/stable`,
+            `${STAGE}/nightly`,
+            `${STAGE}/stable`,
+          ]);
+          for (const feed of harness.feedUrls()) {
+            assert.deepInclude(feed as object, { provider: "custom", edition: "cloud" });
+          }
+          assert.deepEqual(
+            harness
+              .feedUrls()
+              .map((feed) => (feed as unknown as { expectedChannel: string }).expectedChannel),
+            ["latest", "nightly", "latest"],
+          );
+          // The session reaches only the current channel folder.
+          assert.deepEqual(harness.sessionLocks.at(-1), [`${STAGE}/stable`]);
+          assert.equal(harness.updaterSettings.channel, "latest");
+          assert.isFalse(harness.allowDowngrade());
+          // Each switch dropped the previous folder's downloads.
+          assert.isAtLeast(harness.clearedCaches(), 2);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect("keeps a Prod Cloud build on Stable", () => {
+    const harness = makeHarness({
+      env: riparianFeed,
+      updateBuild: { feedUrl: "https://app.riparian.ai/releases/t3code", allowNightly: false },
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const error = yield* updates.setChannel("nightly").pipe(Effect.flip);
+        assert.equal(error._tag, "DesktopUpdateChannelManagedError");
+        if (error._tag === "DesktopUpdateChannelManagedError") {
+          assert.equal(
+            error.policyMessage,
+            "This RA Code build updates only from the Stable channel.",
+          );
+        }
+        assert.deepEqual(harness.feedFolders(), ["https://app.riparian.ai/releases/t3code/stable"]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("makes no On-Prem update request until a Riparian server is configured", () => {
+    const harness = makeHarness({
+      riparianEdition: "onprem",
+      // Neither the mock flag nor an inherited mirror reaches an On-Prem app.
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "true" },
+      hostEnv: { T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/releases/t3code" },
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const state = yield* updates.getState;
+        assert.equal(state.status, "disabled");
+        assert.equal(
+          state.message,
+          "Automatic updates are not available until a Riparian server is configured.",
+        );
+        assert.deepEqual(harness.feedUrls(), []);
+        assert.deepEqual(harness.sessionLocks, [[]]);
+        assert.isFalse((yield* updates.check("poll")).checked);
+        assert.equal(harness.checkCount(), 0);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("updates On-Prem only from its server's Stable feed", () => {
+    const harness = makeHarness({
+      riparianEdition: "onprem",
+      env: riparianFeed,
+      hostEnv: { RIPARIAN_SERVER_URL: "https://riparian.example.com" },
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.equal((yield* updates.getState).status, "idle");
+        assert.deepEqual(harness.feedFolders(), ["https://riparian.example.com/releases/t3code"]);
+        assert.deepInclude(harness.feedUrls()[0] as object, { edition: "onprem" });
+        assert.deepEqual(harness.sessionLocks.at(-1), [
+          "https://riparian.example.com/releases/t3code",
+        ]);
+        const error = yield* updates.setChannel("nightly").pipe(Effect.flip);
+        assert.equal(error._tag, "DesktopUpdateChannelManagedError");
+        if (error._tag === "DesktopUpdateChannelManagedError") {
+          assert.equal(
+            error.policyMessage,
+            "RA Code On-Prem updates only from the Stable channel.",
+          );
+        }
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("turns On-Prem updates off for a managed feed on another origin", () => {
+    const harness = makeHarness({
+      riparianEdition: "onprem",
+      env: riparianFeed,
+      hostEnv: { RIPARIAN_SERVER_URL: "https://riparian.example.com" },
+      policy: {
+        ...DesktopUpdatePolicy.unmanagedUpdatePolicy,
+        feedUrl: "https://elsewhere.example.com/releases/t3code",
+        message: "Managed.",
+      },
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const state = yield* updates.getState;
+        assert.equal(state.status, "disabled");
+        assert.match(state.message ?? "", /not on the configured Riparian server/);
+        assert.deepEqual(harness.feedUrls(), []);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("reads a channel's signed release and migration head without leaving the feed", () => {
+    const inspected: string[] = [];
+    const harness = makeHarness({
+      env: riparianFeed,
+      appVersion: "0.1.15-nightly.20261212.1",
+      savedChannel: "nightly",
+      inspectSignedFeed: (options) =>
+        Effect.sync(() => {
+          inspected.push(`${options.url} ${options.expectedChannel}`);
+          return { version: "0.1.15", databaseMigration: 41 } as SignedUpdateOffer;
+        }),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const release = yield* updates.inspectChannel("latest");
+        assert.deepEqual(release, { version: "0.1.15", databaseMigration: 41 });
+        assert.deepEqual(inspected, [`${STAGE}/stable latest`]);
+        // Both folders only while reading, then back to the current one.
+        assert.deepEqual(harness.sessionLocks.slice(-2), [
+          [`${STAGE}/nightly`, `${STAGE}/stable`],
+          [`${STAGE}/nightly`],
+        ]);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("never crosses to a higher Stable after a restart without a database check", () => {
+    // A Nightly build whose saved switch to Stable outlived the app; Stable 0.1.15 may lack its
+    // Nightly migrations, so only a reviewed switch (which sets a floor) may offer it.
+    const harness = makeHarness({
+      env: riparianFeed,
+      appVersion: "0.1.15-nightly.20261212.1",
+      savedChannel: "latest",
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const state = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "0.1.15", databaseMigration: 41 }),
+        );
+        assert.isNull(state.availableVersion);
+        assert.deepEqual(state.trackMismatch, { buildChannel: "nightly" });
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("cancels, deletes and never installs a download when the server changes", () => {
+    const release = Deferred.makeUnsafe<void>();
+    const harness = makeHarness({
+      riparianEdition: "onprem",
+      env: riparianFeed,
+      hostEnv: { RIPARIAN_SERVER_URL: "https://riparian.example.com" },
+      downloadUpdate: Deferred.await(release),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* flushCallbacks;
+        const download = yield* updates.download.pipe(Effect.forkChild);
+        yield* flushCallbacks;
+        assert.equal(harness.downloadCount(), 1);
+        const clearedBefore = harness.clearedCaches();
+
+        yield* updates.invalidateFeed;
+        assert.equal(harness.cancelledDownloads(), 2);
+        assert.isAbove(harness.clearedCaches(), clearedBefore);
+        assert.deepEqual(harness.sessionLocks.at(-1), []);
+
+        // The cancelled download finishing late is never offered for install.
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+        yield* Deferred.succeed(release, undefined);
+        const result = yield* Fiber.join(download);
+        assert.isFalse(result.completed);
+        assert.isNull((yield* updates.getState).downloadedVersion);
+        assert.isFalse((yield* updates.install).accepted);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+});
+
+describe("DesktopUpdates Stable-only builds", () => {
+  it.effect.each([
+    { name: "On-Prem", riparianEdition: "onprem" as const, allowNightly: true, available: false },
+    {
+      name: "Prod Cloud",
+      riparianEdition: "cloud" as const,
+      allowNightly: false,
+      available: false,
+    },
+    { name: "Stage Cloud", riparianEdition: "cloud" as const, allowNightly: true, available: true },
+  ])(
+    "tells the settings whether $name offers Nightly",
+    ({ riparianEdition, allowNightly, available }) => {
+      const harness = makeHarness({
+        riparianEdition,
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        hostEnv: { RIPARIAN_SERVER_URL: "https://riparian.example.com" },
+        updateBuild: { allowNightly },
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          assert.equal((yield* updates.getState).nightlyAvailable !== false, available);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 });

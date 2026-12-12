@@ -1,7 +1,11 @@
+// @effect-diagnostics nodeBuiltinImport:off -- tests sign throwaway checksums.
+import * as NodeCrypto from "node:crypto";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { ManagedPolicyDocument } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { parseReleasePublicKeyList } from "@t3tools/shared/riparianUpdateSignature";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -19,6 +23,7 @@ import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { RiparianServerUpdateBuild } from "../riparian/updateFeed.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 import * as ServerSelfUpdate from "./selfUpdate.ts";
@@ -35,22 +40,34 @@ interface HarnessOptions {
   readonly requestUpdate?: ServiceLauncherClient.ServiceLauncherClient["Service"]["requestUpdate"];
   readonly desktopAppUpdate?: DesktopAppUpdate.DesktopAppUpdate["Service"];
   readonly policy?: ManagedPolicyDocument;
+  readonly updateBuild?: RiparianServerUpdateBuild;
 }
 
 const archiveBytes = new TextEncoder().encode("not really a tarball");
+const releaseKey = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+const updateBuild = {
+  edition: "cloud",
+  feedUrl: "https://app.riparianai.dev/releases/t3code",
+  allowNightly: true,
+  releasePublicKeys: parseReleasePublicKeyList([
+    releaseKey.publicKey.export({ format: "pem", type: "spki" }).toString(),
+  ]),
+} as const;
 const releaseHttpClient = (order: string[], urls: string[], beforeDownload?: Effect.Effect<void>) =>
   HttpClient.make((request) =>
     Effect.gen(function* () {
       urls.push(request.url);
+      const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", archiveBytes));
+      const hex = Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const checksums = `${hex}  t3-1.1.0-linux-x64.tar.gz\n`;
       if (request.url.endsWith("/SHA256SUMS")) {
-        const digest = yield* Effect.promise(() => crypto.subtle.digest("SHA-256", archiveBytes));
-        const hex = Array.from(new Uint8Array(digest), (byte) =>
-          byte.toString(16).padStart(2, "0"),
-        ).join("");
-        return HttpClientResponse.fromWeb(
-          request,
-          new Response(`${hex}  t3-1.1.0-linux-x64.tar.gz\n`),
-        );
+        return HttpClientResponse.fromWeb(request, new Response(checksums));
+      }
+      if (request.url.endsWith("/SHA256SUMS.sig")) {
+        const signature = NodeCrypto.sign("sha256", Buffer.from(checksums), releaseKey.privateKey);
+        return HttpClientResponse.fromWeb(request, new Response(signature.toString("base64")));
       }
       if (beforeDownload) yield* beforeDownload;
       order.push("download");
@@ -88,6 +105,12 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
           const stagingDir = input.args[input.args.indexOf("-C") + 1];
           if (stagingDir === undefined) return yield* Effect.die("missing tar target");
           yield* fs.writeFileString(path.join(stagingDir, "t3"), "#!/bin/sh\n").pipe(Effect.orDie);
+          yield* fs.makeDirectory(path.join(stagingDir, "client")).pipe(Effect.orDie);
+          for (const stamp of ["riparian-edition.json", "client/riparian-edition.json"]) {
+            yield* fs
+              .writeFileString(path.join(stagingDir, stamp), '{"edition":"cloud"}\n')
+              .pipe(Effect.orDie);
+          }
           return {
             stdout: "",
             stderr: "",
@@ -166,6 +189,8 @@ const makeHarness = Effect.fn("test.make_self_update_harness")(function* (
     ),
     Effect.provideService(HostProcess.Platform, "linux"),
     Effect.provideService(HostProcess.Architecture, "x64"),
+    Effect.provideService(HostProcess.Environment, {}),
+    Effect.provideService(RiparianServerUpdateBuild, options.updateBuild ?? updateBuild),
     Effect.provide(
       Layer.merge(
         ServerConfig.layer({ ...config, mode: options.mode ?? "web" }),
@@ -289,10 +314,10 @@ it.layer(NodeServices.layer)("server self update", (it) => {
         "Example Corp's update mirror has no t3@1.2.0 for this machine.",
       );
       expect((yield* selfUpdate.update({ targetVersion: "1.1.0" })).updateId).toBe("launcher-id");
-      // The release comes from the policy's mirror, not GitHub.
+      // The release comes from the policy's mirror, in its flat Stable folder, never GitHub.
       expect(urls.length).toBeGreaterThan(0);
       for (const url of urls)
-        expect(url).toMatch(/^https:\/\/updates\.example\.com\/t3code\/v1\.[12]\.0\//);
+        expect(url).toMatch(/^https:\/\/updates\.example\.com\/t3code\/stable\//);
     }),
   );
 
@@ -536,4 +561,52 @@ it("a host crosses tracks only to a release that knows its whole database", () =
       databaseMigration: () => undefined,
     }),
   ).toContain("Cannot confirm");
+});
+
+it.layer(NodeServices.layer)("server self update on Riparian feeds", (it) => {
+  it.effect("never moves a server to an older release", () =>
+    Effect.gen(function* () {
+      const { selfUpdate, urls } = yield* makeHarness();
+      expect((yield* selfUpdate.update({ targetVersion: "0.0.1" }).pipe(Effect.flip)).reason).toBe(
+        `t3@0.0.1 is older than this server's t3@${packageJson.version}; RA Code never installs an older release.`,
+      );
+      expect(urls).toEqual([]);
+    }),
+  );
+
+  it.effect("makes no request to update an On-Prem server without a configured server", () =>
+    Effect.gen(function* () {
+      const onprem = {
+        ...updateBuild,
+        edition: "onprem",
+        feedUrl: "",
+        allowNightly: false,
+      } as const;
+      const { selfUpdate, urls } = yield* makeHarness({ updateBuild: onprem });
+      expect(
+        (yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
+      ).toMatch(/none is configured/);
+      // A Nightly is refused too: the track check or the Stable-only feed, before any request.
+      yield* selfUpdate.update({ targetVersion: "1.2.0-nightly.20261028.1" }).pipe(Effect.flip);
+      expect(urls).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a release whose checksums no trusted key signed", () =>
+    Effect.gen(function* () {
+      const untrusted = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+      const { selfUpdate, order } = yield* makeHarness({
+        updateBuild: {
+          ...updateBuild,
+          releasePublicKeys: parseReleasePublicKeyList([
+            untrusted.publicKey.export({ format: "pem", type: "spki" }).toString(),
+          ]),
+        },
+      });
+      expect(
+        (yield* selfUpdate.update({ targetVersion: "1.1.0" }).pipe(Effect.flip)).reason,
+      ).toMatch(/not a valid signature from a trusted release key/);
+      expect(order).toEqual([]);
+    }),
+  );
 });

@@ -9,8 +9,10 @@ import {
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { errorTag } from "@t3tools/shared/observability";
 import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
+import { resolveRiparianDesktopFeedUrl } from "@t3tools/shared/riparianUpdateFeed";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -39,13 +41,16 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
+import { resolveRiparianServerConfig } from "../riparian/DesktopRiparianConfig.ts";
+import { RiparianDesktopUpdateBuild } from "../riparian/riparianUpdateConfig.ts";
+import {
+  SignedGenericProvider,
+  type SignedUpdateProviderOptions,
+} from "../riparian/signedUpdateProvider.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
-import {
-  normalizeDesktopUpdateReleaseNotes,
-  releaseNotesOfOfferedVersion,
-} from "./releaseNotes.ts";
+import { normalizeDesktopUpdateReleaseNotes } from "./releaseNotes.ts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
@@ -79,9 +84,6 @@ interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
   readonly failed: boolean;
 }
 
-const AppUpdateYmlConfig = Schema.Record(Schema.String, Schema.String);
-type AppUpdateYmlConfig = typeof AppUpdateYmlConfig.Type;
-
 const UpdateInfo = Schema.Struct({
   version: Schema.String,
   // Malformed notes must not block update-state decoding; normalizeDesktopUpdateReleaseNotes validates separately.
@@ -105,7 +107,6 @@ const DesktopUpdateInstallRecord = Schema.fromJsonString(
 const decodeInstallRecord = Schema.decodeUnknownEffect(DesktopUpdateInstallRecord);
 const encodeInstallRecord = Schema.encodeEffect(DesktopUpdateInstallRecord);
 
-const decodeAppUpdateYmlConfig = Schema.decodeUnknownEffect(AppUpdateYmlConfig);
 const decodeUpdateInfo = Schema.decodeUnknownEffect(UpdateInfo);
 const decodeDownloadProgressInfo = Schema.decodeUnknownEffect(DownloadProgressInfo);
 
@@ -195,6 +196,20 @@ export class DesktopUpdateChannelManagedError extends Schema.TaggedError<Desktop
   }
 }
 
+export class DesktopUpdateInspectError extends Schema.TaggedError<DesktopUpdateInspectError>()(
+  "DesktopUpdateInspectError",
+  { channel: DesktopUpdateChannelSchema, reason: Schema.String },
+) {
+  override get message(): string {
+    return `Could not read the ${this.channel === "nightly" ? "Nightly" : "Stable"} update feed: ${this.reason}`;
+  }
+}
+
+export interface DesktopUpdateChannelRelease {
+  readonly version: string;
+  readonly databaseMigration: number | null;
+}
+
 export const DesktopUpdateSetChannelError = Schema.Union([
   DesktopUpdateActionInProgressError,
   DesktopUpdateChannelPersistenceError,
@@ -224,11 +239,14 @@ export class DesktopUpdates extends Context.Service<
       channel: DesktopUpdateChannel,
       options?: { readonly minimumVersion?: string | undefined },
     ) => Effect.Effect<DesktopUpdateState, DesktopUpdateSetChannelError>;
-    /** `allowDowngrade` is for a guarded track switch, which checked that older release. */
-    readonly check: (
-      reason: string,
-      options?: { readonly allowDowngrade?: boolean },
-    ) => Effect.Effect<DesktopUpdateCheckResult>;
+    readonly check: (reason: string) => Effect.Effect<DesktopUpdateCheckResult>;
+    /** The version and database migration head a channel's signed manifest offers. */
+    readonly inspectChannel: (
+      channel: DesktopUpdateChannel,
+    ) => Effect.Effect<DesktopUpdateChannelRelease, DesktopUpdateInspectError>;
+    /** Drops the current feed before the Riparian server changes: cancels a check or download in
+     * flight, deletes downloaded files, and blocks the updater's session until the next launch. */
+    readonly invalidateFeed: Effect.Effect<void>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
@@ -301,21 +319,6 @@ export function describeUpdateErrorCause(cause: unknown): string {
   }
 }
 
-function parseAppUpdateYml(raw: string): Effect.Effect<Option.Option<AppUpdateYmlConfig>> {
-  const entries: Record<string, string> = {};
-  for (const line of raw.split("\n")) {
-    const match = line.match(/^(\w+):\s*(.+)$/);
-    if (match?.[1] && match[2]) {
-      entries[match[1]] = match[2].trim();
-    }
-  }
-
-  return decodeAppUpdateYmlConfig(entries).pipe(
-    Effect.map((config) => (config.provider ? Option.some(config) : Option.none())),
-    Effect.orElseSucceed(() => Option.none<AppUpdateYmlConfig>()),
-  );
-}
-
 function createBaseUpdateState(
   channel: DesktopUpdateChannel,
   disabledReason: Option.Option<string>,
@@ -364,14 +367,12 @@ function getAutoUpdateDisabledReason(args: {
   appImage?: string | undefined;
   isDebPackage: boolean;
   disabledByEnv: boolean;
-  hasUpdateFeedConfig: boolean;
+  feedUnavailableReason: string | null;
 }): string | null {
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
   }
-  if (!args.hasUpdateFeedConfig) {
-    return "Automatic updates are not available because no update feed is configured.";
-  }
+  if (args.feedUnavailableReason !== null) return args.feedUnavailableReason;
   if (args.isDevelopment || !args.isPackaged) {
     return "Automatic updates are only available in packaged production builds.";
   }
@@ -408,10 +409,35 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
-  // Any user can set the mock flag, so it never replaces an administrator's update source.
-  const mockUpdates = config.mockUpdates && policy.message === null;
+  const updateBuild = yield* RiparianDesktopUpdateBuild;
+  const hostEnv = yield* HostProcess.Environment;
+  const edition = environment.riparianEdition;
+  // Any user can set the mock flag, so it never replaces an administrator's update source, and an
+  // On-Prem app only ever updates from its Riparian server. A mock feed is still signature-checked.
+  const mockUpdates = config.mockUpdates && policy.message === null && edition === "cloud";
+  // On-Prem and Stable-only builds never offer Nightly, whatever the policy allows.
+  const allowNightly = policy.allowNightly && edition === "cloud" && updateBuild.allowNightly;
+  const nightlyBuildMessage =
+    edition === "onprem"
+      ? `${APP_BRAND_NAME} On-Prem updates only from the Stable channel.`
+      : updateBuild.allowNightly
+        ? null
+        : `This ${APP_BRAND_NAME} build updates only from the Stable channel.`;
 
-  const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
+  // The feed the updater may use, the generation it belongs to, and what is in flight on it. Any
+  // feed change bumps the generation, so a late check result, download or install from the old
+  // feed is dropped (plain variables: the signed provider reads them synchronously).
+  let currentFeedUrl: string | null = null;
+  let feedGeneration = 0;
+  let activeCheckAbort: AbortController | null = null;
+  let runningDownload: { readonly feedUrl: string; readonly generation: number } | null = null;
+  let downloadedUpdate: {
+    readonly version: string;
+    readonly feedUrl: string;
+    readonly generation: number;
+  } | null = null;
+  const isCurrentFeed = (feedUrl: string, generation: number) =>
+    currentFeedUrl === feedUrl && feedGeneration === generation;
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -431,6 +457,8 @@ export const make = Effect.gen(function* () {
       Effect.map(
         (floor) =>
           desktopUpdateChannelOf(version) === state.channel &&
+          // Never a downgrade, on any track: an older build can lack migrations this one ran.
+          compareSemverVersions(version, environment.appVersion) > 0 &&
           (Option.isSome(floor)
             ? compareSemverVersions(version, floor.value) >= 0
             : desktopUpdateChannelOf(environment.appVersion) === state.channel),
@@ -469,16 +497,6 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const readAppUpdateYml = fileSystem.readFileString(environment.appUpdateYmlPath, "utf-8").pipe(
-    Effect.option,
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed(Option.none<AppUpdateYmlConfig>()),
-        onSome: parseAppUpdateYml,
-      }),
-    ),
-  );
-
   // electron-updater uses this marker to install .deb updates with dpkg.
   const isDebPackage =
     environment.platform === "linux" && environment.isPackaged
@@ -490,15 +508,46 @@ export const make = Effect.gen(function* () {
           )
       : false;
 
-  const hasUpdateFeedConfig = Ref.get(appUpdateYmlConfigRef).pipe(
-    Effect.map(
-      (appUpdateYmlConfig) =>
-        Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+  /** The channel folder to update from, `null` without a configured On-Prem server, or why the
+   * configured feed can't be used (such as a managed feed off the On-Prem server's origin). */
+  const resolveFeed = (channel: DesktopUpdateChannel) =>
+    desktopSettings.get.pipe(
+      Effect.map((settings): { readonly feedUrl: string | null } | { readonly error: string } => {
+        try {
+          return {
+            feedUrl: resolveRiparianDesktopFeedUrl({
+              edition,
+              channel,
+              allowNightly: true,
+              serverUrl:
+                edition === "onprem"
+                  ? resolveRiparianServerConfig(settings, hostEnv).serverUrl
+                  : null,
+              bakedFeedUrl: mockUpdates
+                ? `http://localhost:${config.mockUpdateServerPort}`
+                : updateBuild.feedUrl,
+              policyFeedUrl: mockUpdates ? undefined : policy.feedUrl,
+            }),
+          };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message : String(error) };
+        }
+      }),
+    );
+
+  // Whether any feed is usable, judged on Stable so a blocked Nightly track can still switch back.
+  const feedUnavailableReason = resolveFeed("latest").pipe(
+    Effect.map((feed) =>
+      "error" in feed
+        ? `Updates are off: ${feed.error}`
+        : feed.feedUrl === null
+          ? "Automatic updates are not available until a Riparian server is configured."
+          : null,
     ),
   );
 
   const resolveDisabledReason = Effect.gen(function* () {
-    const hasFeedConfig = yield* hasUpdateFeedConfig;
+    const unavailable = yield* feedUnavailableReason;
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
         policy,
@@ -508,7 +557,7 @@ export const make = Effect.gen(function* () {
         appImage: Option.getOrUndefined(config.appImagePath),
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
-        hasUpdateFeedConfig: hasFeedConfig,
+        feedUnavailableReason: unavailable,
       }),
     );
   });
@@ -516,9 +565,9 @@ export const make = Effect.gen(function* () {
   // Without nightly, an install on that channel stays put until its user picks stable: moving it
   // silently would be a downgrade nobody asked for, and checking nightly would break the policy.
   const channelBlockedReason = (channel: DesktopUpdateChannel): Option.Option<string> =>
-    channel === "nightly" && !policy.allowNightly
+    channel === "nightly" && !allowNightly
       ? Option.some(
-          `${policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
+          `${nightlyBuildMessage ?? policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
         )
       : Option.none();
 
@@ -585,39 +634,87 @@ export const make = Effect.gen(function* () {
     return admission;
   });
 
+  /**
+   * Forgets the current feed's work: aborts a check, cancels a download with its own token, and
+   * deletes downloaded files, including ones an earlier run left.
+   */
+  const dropFeedWork = Effect.gen(function* () {
+    feedGeneration += 1;
+    activeCheckAbort?.abort();
+    activeCheckAbort = null;
+    downloadedUpdate = null;
+    yield* electronUpdater.cancelActiveDownload;
+    yield* electronUpdater.clearDownloadCache;
+    yield* Ref.set(downloadedFileRef, Option.none());
+  });
+
+  const providerOptions = (
+    feedUrl: string,
+    channel: DesktopUpdateChannel,
+    isFeedCurrent: () => boolean,
+  ): SignedUpdateProviderOptions => ({
+    provider: "custom",
+    url: feedUrl,
+    updateProvider: SignedGenericProvider,
+    edition,
+    expectedChannel: channel,
+    updatePublicKeys: updateBuild.updatePublicKeys,
+    isFeedCurrent,
+    getAbortSignal: () => activeCheckAbort?.signal ?? null,
+  });
+
+  // Points electron-updater at the channel's signed Riparian feed and locks its session to it.
+  const applyFeed = Effect.fn("desktop.updates.applyFeed")(function* (
+    channel: DesktopUpdateChannel,
+  ) {
+    const feed = yield* resolveFeed(channel);
+    const feedUrl = "error" in feed ? null : feed.feedUrl;
+    if (feedUrl !== currentFeedUrl) {
+      yield* dropFeedWork;
+      currentFeedUrl = feedUrl;
+    }
+    yield* electronUpdater.lockSessionToFeeds(feedUrl === null ? [] : [feedUrl]);
+    if (feedUrl === null) return false;
+    const generation = feedGeneration;
+    yield* electronUpdater.setFeedURL(
+      providerOptions(feedUrl, channel, () =>
+        isCurrentFeed(feedUrl, generation),
+      ) as unknown as ElectronUpdater.ElectronUpdaterFeedUrl,
+    );
+    return true;
+  });
+
   const applyAutoUpdaterChannel = Effect.fn("desktop.updates.applyAutoUpdaterChannel")(function* (
     channel: DesktopUpdateChannel,
   ) {
     yield* Effect.annotateCurrentSpan({ channel });
     const allowsPrerelease = channel === "nightly";
-    yield* electronUpdater.setChannel(channel);
+    // Riparian channel folders each hold latest*.yml; the folder, not the file name, is the track.
+    yield* electronUpdater.setChannel("latest");
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
-    // An older build can lack migrations this one ran. Only a guarded track switch's own check
-    // may offer one.
+    yield* applyFeed(channel);
+    // Setting electron-updater's channel turns downgrades on; nothing here ever installs one.
     yield* electronUpdater.setAllowDowngrade(false);
-    yield* electronUpdater.setFullChangelog(allowsPrerelease);
-    yield* logUpdaterInfo("using update channel", {
-      channel,
-      allowPrerelease: allowsPrerelease,
-      fullChangelog: allowsPrerelease,
-    });
+    yield* electronUpdater.setFullChangelog(false);
+    yield* logUpdaterInfo("using update channel", { channel, allowPrerelease: allowsPrerelease });
   });
 
-  // The flag is shared updater state, so callers flip it only while holding a reservation.
-  const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
-    allowDowngrade: boolean,
-  ) {
-    const restoreDowngrade = yield* electronUpdater.allowDowngrade;
-    if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
-    return yield* electronUpdater.checkForUpdates.pipe(
-      Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
+  // Every check runs under an abort signal the next feed change fires.
+  const runUpdaterCheck = Effect.suspend(() => {
+    const abort = new AbortController();
+    activeCheckAbort = abort;
+    return electronUpdater.checkForUpdates.pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          if (activeCheckAbort === abort) activeCheckAbort = null;
+        }),
+      ),
     );
   });
 
   const checkForUpdates = Effect.fn("desktop.updates.checkForUpdates")(function* (
     reason: string,
     actionReservation: "acquire" | "held" = "acquire",
-    allowDowngrade = false,
   ) {
     yield* Effect.annotateCurrentSpan({ reason });
     if (yield* Ref.get(desktopState.quitting)) return false;
@@ -646,7 +743,7 @@ export const make = Effect.gen(function* () {
       }
       yield* logUpdaterInfo("checking for updates", { reason });
 
-      return yield* runUpdaterCheck(allowDowngrade).pipe(
+      return yield* runUpdaterCheck.pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
         Effect.as(true),
         Effect.catchTags({
@@ -719,9 +816,7 @@ export const make = Effect.gen(function* () {
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
-        const checked = yield* runUpdaterCheck(
-          offered.channel !== desktopUpdateChannelOf(environment.appVersion),
-        ).pipe(
+        const checked = yield* runUpdaterCheck.pipe(
           Effect.as(true),
           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
           Effect.catchTags({
@@ -751,12 +846,23 @@ export const make = Effect.gen(function* () {
       if (state.status !== "available") {
         return { accepted: true, completed: false };
       }
+      if (currentFeedUrl === null) return { accepted: true, completed: false };
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
-      yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
-      );
+      // Blockmaps are untrusted input parsed before the sha512 check, so updates download whole.
+      yield* electronUpdater.setDisableDifferentialDownload(true);
       yield* logUpdaterInfo("downloading update");
-      yield* electronUpdater.downloadUpdate;
+      const download = { feedUrl: currentFeedUrl, generation: feedGeneration };
+      runningDownload = download;
+      yield* electronUpdater.downloadUpdate.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (runningDownload === download) runningDownload = null;
+          }),
+        ),
+      );
+      if (!isCurrentFeed(download.feedUrl, download.generation)) {
+        return { accepted: true, completed: false };
+      }
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
@@ -908,6 +1014,8 @@ export const make = Effect.gen(function* () {
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
           ? { channelBlockedByPolicy: true as const }
           : {}),
+        // The settings lock a Stable-only build's track instead of offering a switch it refuses.
+        ...(edition === "cloud" && updateBuild.allowNightly ? {} : { nightlyAvailable: false }),
         ...Option.match(notAppliedVersion, {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
@@ -969,8 +1077,12 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const state = yield* Ref.get(updateStateRef);
             const activeAction = yield* Ref.get(activeUpdateActionRef);
+            // Only an update downloaded from the current feed, in its current generation, installs.
             const hasExpectedDownload =
               state.downloadedVersion !== null &&
+              downloadedUpdate !== null &&
+              downloadedUpdate.version === state.downloadedVersion &&
+              isCurrentFeed(downloadedUpdate.feedUrl, downloadedUpdate.generation) &&
               (expectedVersion === undefined || state.downloadedVersion === expectedVersion);
             if (
               (yield* Ref.get(desktopState.quitting)) ||
@@ -1117,11 +1229,7 @@ export const make = Effect.gen(function* () {
     } else if (
       // A download can be hours old: a release published since replaces it before restarting.
       retainsExpectedDownload &&
-      (yield* checkForUpdates(
-        "install",
-        "acquire",
-        retained.channel !== desktopUpdateChannelOf(environment.appVersion),
-      )) &&
+      (yield* checkForUpdates("install", "acquire")) &&
       (yield* Ref.get(updateStateRef)).status === "available"
     ) {
       const refreshed = yield* Ref.get(updateStateRef);
@@ -1226,8 +1334,8 @@ export const make = Effect.gen(function* () {
 
           const checkedAt = yield* currentIsoTimestamp;
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
-            // A mirror's notes come from the offered version's own manifest, not a GitHub feed entry.
-            policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
+            // A Riparian feed's notes come from the offered version's own signed manifest.
+            info.releaseNotes,
             info.version,
             state.channel,
             info.releaseDate,
@@ -1366,6 +1474,31 @@ export const make = Effect.gen(function* () {
             }
             return;
           }
+          // A download that finishes after its feed changed is never offered, and its files go.
+          // electron-updater downloads only when asked, so an event outside a recorded download
+          // belongs to the current feed.
+          const download =
+            runningDownload ??
+            (currentFeedUrl === null
+              ? null
+              : { feedUrl: currentFeedUrl, generation: feedGeneration });
+          if (download === null || !isCurrentFeed(download.feedUrl, download.generation)) {
+            yield* logUpdaterInfo("dropping a download from a previous update feed", {
+              version: info.version,
+            });
+            yield* electronUpdater.clearDownloadCache;
+            if (state.status === "downloading") {
+              yield* setState(
+                reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp),
+              );
+            }
+            return;
+          }
+          downloadedUpdate = {
+            version: info.version,
+            feedUrl: download.feedUrl,
+            generation: download.generation,
+          };
           yield* Ref.set(downloadedFileRef, Option.fromNullishOr(info.downloadedFile));
           yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, info.version));
           yield* logUpdaterInfo("update downloaded", { version: info.version });
@@ -1410,9 +1543,6 @@ export const make = Effect.gen(function* () {
         void Effect.runPromiseWith(context)(effect);
       };
 
-      const appUpdateYmlConfig = yield* readAppUpdateYml;
-      yield* Ref.set(appUpdateYmlConfigRef, appUpdateYmlConfig);
-
       const notAppliedInstall = yield* readNotAppliedInstall;
       if (Option.isSome(notAppliedInstall.version)) {
         if (notAppliedInstall.pendingMs === 0) {
@@ -1435,18 +1565,8 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      if (mockUpdates) {
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: `http://localhost:${config.mockUpdateServerPort}`,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      } else if (policy.feedUrl !== undefined) {
-        // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: policy.feedUrl,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      }
+      // No request leaves the updater's session until a usable feed is applied.
+      yield* electronUpdater.lockSessionToFeeds([]);
 
       const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;
@@ -1465,9 +1585,13 @@ export const make = Effect.gen(function* () {
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
-      yield* applyAutoUpdaterChannel(settings.updateChannel);
-      yield* electronUpdater.setDisableDifferentialDownload(
-        isArm64HostRunningIntelBuild(environment.runtimeInfo),
+      // Web installers may skip signature checks, and blockmaps are parsed before the sha512 check.
+      yield* electronUpdater.setDisableWebInstaller(true);
+      yield* electronUpdater.setDisableDifferentialDownload(true);
+      yield* applyAutoUpdaterChannel(
+        Option.isSome(channelBlockedReason(settings.updateChannel))
+          ? "latest"
+          : settings.updateChannel,
       );
 
       if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
@@ -1509,7 +1633,10 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
-          policyMessage: policy.message ?? `Your administrator manages ${APP_BRAND_NAME} updates.`,
+          policyMessage:
+            nightlyBuildMessage ??
+            policy.message ??
+            `Your administrator manages ${APP_BRAND_NAME} updates.`,
         });
       }
       // A background check holds the updater only briefly, so wait it out instead of refusing.
@@ -1559,19 +1686,11 @@ export const make = Effect.gen(function* () {
         }
 
         yield* applyAutoUpdaterChannel(nextChannel);
-        // Only leaving the running build's track can need an older release.
-        yield* checkForUpdates(
-          "channel-change",
-          "held",
-          nextChannel !== desktopUpdateChannelOf(environment.appVersion),
-        );
+        yield* checkForUpdates("channel-change", "held");
         return yield* Ref.get(updateStateRef);
       }).pipe(Effect.ensuring(finishUpdateAction("channel")));
     }),
-    check: Effect.fn("desktop.updates.check")(function* (
-      reason: string,
-      options?: { readonly allowDowngrade?: boolean },
-    ) {
+    check: Effect.fn("desktop.updates.check")(function* (reason: string) {
       yield* Effect.annotateCurrentSpan({ reason });
       if (!(yield* Ref.get(updaterConfiguredRef))) {
         return {
@@ -1579,7 +1698,7 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
-      const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
+      const checked = yield* checkForUpdates(reason, "acquire");
       return {
         checked,
         state: yield* Ref.get(updateStateRef),
@@ -1599,6 +1718,44 @@ export const make = Effect.gen(function* () {
     installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
       return installWithExpectedVersion(expectedVersion);
     }),
+    inspectChannel: Effect.fn("desktop.updates.inspectChannel")(function* (
+      channel: DesktopUpdateChannel,
+    ) {
+      const fail = (reason: string) => new DesktopUpdateInspectError({ channel, reason });
+      const blocked = channelBlockedReason(channel);
+      if (Option.isSome(blocked)) return yield* fail(blocked.value);
+      const feed = yield* resolveFeed(channel);
+      if ("error" in feed) return yield* fail(feed.error);
+      if (feed.feedUrl === null) return yield* fail("no Riparian server is configured.");
+      const inspected = feed.feedUrl;
+      const generation = feedGeneration;
+      const current = currentFeedUrl;
+      // The session may reach the inspected folder only for this read.
+      yield* electronUpdater.lockSessionToFeeds(
+        current === null ? [inspected] : [current, inspected],
+      );
+      const release = yield* electronUpdater
+        .inspectSignedFeed(providerOptions(inspected, channel, () => feedGeneration === generation))
+        .pipe(
+          Effect.mapError((error) => fail(describeUpdateErrorCause(error.cause))),
+          Effect.ensuring(
+            Effect.suspend(() =>
+              electronUpdater.lockSessionToFeeds(currentFeedUrl === null ? [] : [currentFeedUrl]),
+            ),
+          ),
+        );
+      return {
+        version: release.version,
+        databaseMigration: release.databaseMigration ?? null,
+      };
+    }),
+    invalidateFeed: Effect.gen(function* () {
+      yield* Ref.set(updaterConfiguredRef, false);
+      currentFeedUrl = null;
+      yield* dropFeedWork;
+      yield* electronUpdater.lockSessionToFeeds([]);
+      yield* logUpdaterInfo("dropped the update feed for a Riparian server change");
+    }).pipe(Effect.withSpan("desktop.updates.invalidateFeed")),
   });
 });
 

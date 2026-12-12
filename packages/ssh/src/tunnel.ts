@@ -8,7 +8,6 @@ import type {
   DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
-import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NetService from "@t3tools/shared/Net";
@@ -114,7 +113,17 @@ export interface RemoteT3RunnerOptions {
   readonly nodeScriptPath?: string | null;
   readonly nodeEngineRange?: string | null;
   readonly archiveVersion?: string | null;
-  readonly releaseBaseUrl?: string | null;
+  /** The flat Riparian folder holding `SHA256SUMS`, its signature and the archives. Without one,
+   * the remote downloads nothing. */
+  readonly releaseFeedUrl?: string | null;
+  /** Why there is no feed, shown on the remote instead of downloading. */
+  readonly releaseUnavailableReason?: string | null;
+  /** SPKI PEM ECDSA P-256 keys `SHA256SUMS.sig` must verify with. None fails closed. */
+  readonly releasePublicKeys?: ReadonlyArray<string>;
+  /** The edition every runtime, downloaded or reused, must be stamped with. */
+  readonly riparianEdition?: "cloud" | "onprem";
+  /** Where a user installs `t3` by hand when the host can't reach the feed. */
+  readonly installScriptUrl?: string | null;
 }
 
 export interface SshEnvironmentManagerOptions {
@@ -497,19 +506,34 @@ if [ -z "$T3_ARCHIVE_VERSION" ]; then
   printf 'No t3 release version was provided for the remote runtime.\\n' >&2
   exit 1
 fi
+T3_EDITION_STAMP=@@T3_EDITION_STAMP@@
+# A runtime is this app's only when both its executable and its web client name this edition.
+t3_edition_matches() {
+  [ "$(cat "$1/riparian-edition.json" 2>/dev/null)" = "$T3_EDITION_STAMP" ] &&
+    [ "$(cat "$1/client/riparian-edition.json" 2>/dev/null)" = "$T3_EDITION_STAMP" ]
+}
 T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
-if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
-  # A matching host-provided runtime supports platforms such as musl Linux,
-  # where the portable release archive cannot run.
-  exec "$T3_SYSTEM_EXECUTABLE" "$@"
-fi
+T3_SYSTEM_DIR=""
+[ -z "$T3_SYSTEM_EXECUTABLE" ] || T3_SYSTEM_DIR="$(dirname "$T3_SYSTEM_EXECUTABLE")"
+# Riparian's install script puts the runtime and its stamps here and only a launcher on PATH.
+# The t3 that runs is always the one beside the stamps that matched.
+for T3_HOST_DIR in "$T3_SYSTEM_DIR" "$HOME/.riparian/t3code/runtime"; do
+  if [ -n "$T3_HOST_DIR" ] && [ -x "$T3_HOST_DIR/t3" ] && t3_edition_matches "$T3_HOST_DIR" && T3_SYSTEM_VERSION="$("$T3_HOST_DIR/t3" --version 2>/dev/null)" && [ "$T3_SYSTEM_VERSION" = "t3 v$T3_ARCHIVE_VERSION" ]; then
+    # A matching host-provided runtime supports platforms such as musl Linux,
+    # where the portable release archive cannot run.
+    exec "$T3_HOST_DIR/t3" "$@"
+  fi
+done
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
 T3_RELEASE_BASE_URL_SHOWN=@@T3_RELEASE_BASE_URL_SHOWN@@
+T3_RELEASE_UNAVAILABLE=@@T3_RELEASE_UNAVAILABLE@@
+T3_RELEASE_KEYS=@@T3_RELEASE_KEYS@@
+T3_INSTALL_SCRIPT_URL=@@T3_INSTALL_SCRIPT_URL@@
 T3_RUNTIME_DIR="$HOME/.t3/runtime/versions/$T3_ARCHIVE_VERSION"
 t3_runtime_ready() {
-  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ]
+  [ -x "$T3_RUNTIME_DIR/t3" ] && [ "$(cat "$T3_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$T3_ARCHIVE_VERSION" ] && t3_edition_matches "$T3_RUNTIME_DIR"
 }
 if ! t3_runtime_ready; then
   mkdir -p "$HOME/.t3/runtime/versions"
@@ -551,23 +575,54 @@ if ! t3_runtime_ready; then
     *) printf 'Remote host %s has no t3 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1 ;;
   esac
   T3_ARCHIVE="t3-$T3_ARCHIVE_VERSION-$T3_PLATFORM_KEY.tar.gz"
+  # Everything that could refuse the download refuses before the first request.
+  if [ -z "$T3_RELEASE_BASE_URL" ]; then
+    printf '%s\\n' "\${T3_RELEASE_UNAVAILABLE:-This app has no update feed to download t3 from.}" >&2
+    exit 1
+  fi
+  if [ -z "$T3_RELEASE_KEYS" ]; then
+    printf 'This app has no release signing key, so it cannot verify t3 %s for this host.\\n' "$T3_ARCHIVE_VERSION" >&2
+    exit 1
+  fi
+  if ! command -v openssl >/dev/null 2>&1; then
+    printf 'Remote host needs openssl to verify the signature on t3 %s. Install openssl on it and try again.\\n' "$T3_ARCHIVE_VERSION" >&2
+    exit 1
+  fi
   if ! command -v tar >/dev/null 2>&1; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$T3_ARCHIVE" >&2
     exit 1
   fi
   T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
   trap 'rm -rf "$T3_STAGING" "$T3_LOCK"' EXIT
+  # Redirects are never followed, so every byte comes from the feed's own origin and folder.
   t3_fetch() {
-    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
-    elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
+    if command -v curl >/dev/null 2>&1; then curl -fsS --max-redirs 0 --connect-timeout 30 --max-time "$3" "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then wget -q --max-redirect=0 --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with https://t3.codes/install.sh (T3CODE_VERSION=%s; T3CODE_RELEASE_BASE_URL selects a mirror).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "$T3_ARCHIVE_VERSION" >&2
+      printf 'Could not download t3 %s from %s. If this host cannot reach it, install t3 %s on it with %s (T3CODE_VERSION=%s).\\n' "$T3_ARCHIVE_VERSION" "$T3_RELEASE_BASE_URL_SHOWN" "$T3_ARCHIVE_VERSION" "\${T3_INSTALL_SCRIPT_URL:-the Riparian server install script}" "$T3_ARCHIVE_VERSION" >&2
       exit 1
     }
   }
-  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/SHA256SUMS" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
-  t3_fetch "$T3_RELEASE_BASE_URL/v$T3_ARCHIVE_VERSION/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
+  t3_fetch "$T3_RELEASE_BASE_URL/SHA256SUMS" "$T3_STAGING/SHA256SUMS" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
+  t3_fetch "$T3_RELEASE_BASE_URL/SHA256SUMS.sig" "$T3_STAGING/SHA256SUMS.sig" @@T3_ARCHIVE_CHECKSUMS_SECONDS@@
+  # The checksums are trusted only once a baked release key verifies their signature.
+  printf '%s\\n' "$T3_RELEASE_KEYS" |
+    awk -v dir="$T3_STAGING" '/-----BEGIN PUBLIC KEY-----/ { n++ } n { print > (dir "/release-key-" n ".pem") }'
+  tr -d '\\r\\n ' < "$T3_STAGING/SHA256SUMS.sig" | openssl base64 -d -A > "$T3_STAGING/SHA256SUMS.sig.bin" 2>/dev/null || true
+  T3_VERIFIED=0
+  for T3_KEY in "$T3_STAGING"/release-key-*.pem; do
+    if [ -s "$T3_STAGING/SHA256SUMS.sig.bin" ] && [ -f "$T3_KEY" ] &&
+      openssl dgst -sha256 -verify "$T3_KEY" -signature "$T3_STAGING/SHA256SUMS.sig.bin" "$T3_STAGING/SHA256SUMS" >/dev/null 2>&1; then
+      T3_VERIFIED=1
+      break
+    fi
+  done
+  if [ "$T3_VERIFIED" != "1" ]; then
+    printf 'The checksums for t3 %s are not signed by a trusted release key.\\n' "$T3_ARCHIVE_VERSION" >&2
+    exit 1
+  fi
+  t3_fetch "$T3_RELEASE_BASE_URL/$T3_ARCHIVE" "$T3_STAGING/$T3_ARCHIVE" @@T3_ARCHIVE_DOWNLOAD_SECONDS@@
   T3_EXPECTED="$(grep " \\*\\{0,1\\}$T3_ARCHIVE$" "$T3_STAGING/SHA256SUMS" | cut -d' ' -f1)"
   if command -v sha256sum >/dev/null 2>&1; then
     T3_ACTUAL="$(sha256sum < "$T3_STAGING/$T3_ARCHIVE" | cut -d' ' -f1)"
@@ -584,7 +639,10 @@ if ! t3_runtime_ready; then
     fi
     exit 1
   fi
-  rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING/SHA256SUMS"
+  rm -f "$T3_STAGING/$T3_ARCHIVE" "$T3_STAGING"/SHA256SUMS* "$T3_STAGING"/release-key-*.pem
+  if ! t3_edition_matches "$T3_STAGING"; then
+    printf 'The t3 %s archive is not a build of this app edition.\\n' "$T3_ARCHIVE_VERSION" >&2; exit 1
+  fi
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
   if ! "$T3_STAGING/t3" --version >/dev/null 2>&1; then
@@ -1239,10 +1297,9 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
   if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
   }
-  const releaseBaseUrl = cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined).replace(
-    /\/v$/u,
-    "",
-  );
+  const releaseBaseUrl = input?.releaseFeedUrl?.trim().replace(/\/+$/u, "") ?? "";
+  const keys = (input?.releasePublicKeys ?? []).map((pem) => pem.trim()).join("\n");
+  const edition = input?.riparianEdition ?? "cloud";
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
@@ -1250,7 +1307,13 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
       T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
-      T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
+      T3_RELEASE_BASE_URL_SHOWN: shellSingleQuote(
+        releaseBaseUrl === "" ? "" : redactConfiguredUrl(releaseBaseUrl),
+      ),
+      T3_RELEASE_UNAVAILABLE: shellSingleQuote(input?.releaseUnavailableReason?.trim() ?? ""),
+      T3_RELEASE_KEYS: shellSingleQuote(keys),
+      T3_INSTALL_SCRIPT_URL: shellSingleQuote(input?.installScriptUrl?.trim() ?? ""),
+      T3_EDITION_STAMP: shellSingleQuote(JSON.stringify({ edition })),
       T3_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
       T3_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
       T3_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),

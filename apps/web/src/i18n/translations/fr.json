@@ -9221,10 +9221,19 @@
   "857a246a038cdef7": "Le projet n’est pas apparu dans l’app desktop.",
   "408c27891222a45e": [["organization"], " a désactivé les données d’utilisation du produit."],
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
-  "32fc030f2962f0cf": "Connectez-vous à ce serveur pour vérifier les versions.",
-  "14cba9a2080ebbc9": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
-  "5d381e48fec89417": "Impossible de vérifier le registre npm de cet environnement. Vérifiez la connexion et les paramètres du registre.",
-  "86fc7cdafcf9b958": "Connectez-vous à un serveur pour vérifier les versions.",
+  "ee41ab815322b1d2": "Les mises à jour proviennent uniquement du canal Stable du serveur Riparian de cette app.",
+  "e1256cd80064ed97": "Cette version ne se met à jour que depuis le canal Stable.",
+  "d36d1f7bec935e28": [
+    "Impossible de lire la version ",
+    ["label"],
+    " depuis le flux de mises à jour de cette app."
+  ],
+  "7c9637161b8f05af": [
+    "Cette app ne peut pas changer : ",
+    ["version"],
+    " n'est pas plus récente que cette app, et RA Code n'installe jamais une version antérieure."
+  ],
+  "f5acf326a7c58f2d": "il exécute déjà cette version ou une plus récente",
   "b7aedb07ed89a954": "Impossible de savoir si cet environnement tourne sur cet ordinateur.",
   "6f0b47519a5e3916": "La redirection de ports nécessite l’app de bureau.",
   "e92a5ec017519378": [
@@ -20780,11 +20789,6 @@
   "aa30e856573729b0": "Blocs de code, diffs, aperçus de fichiers et terminal.",
   "08b028810a47dcf4": "Typographie",
   "a1fdf30827883729": ["Famille ", ["title"]],
-  "f185179de4cad4e1": [
-    "Impossible de trouver la dernière version ",
-    ["label"],
-    " dans le registre npm de cet environnement."
-  ],
   "6809d46f90948c8f": "Vérification des versions…",
   "9009d3dd5fa62bb6": ["Impossible de passer à ", ["label"]],
   "c92ee2b4eb62994b": ["Cette app n’a rien téléchargé, ni ", ["version"], " ni plus récent."],
@@ -21818,7 +21822,6 @@
     " les prenne en charge."
   ],
   "95e8a42009e3e264": "Cette app ne peut pas basculer : son serveur n’est pas connecté, sa base de données ne peut donc pas être vérifiée.",
-  "87bfe43f232120be": ["lancez `", ["command"], "` sur cette machine"],
   "57b3e781016d3dff": "exécute un build preview",
   "c046472a4d7893f5": "changez le canal de mise à jour sur cette machine",
   "a939bb5278f574b8": "changez l’app Mac sur ce Mac",

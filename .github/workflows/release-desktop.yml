@@ -121,6 +121,13 @@ on:
         required: false
         default: ""
         type: string
+      # Riparian release builds bake in only the committed update keys and fail
+      # without them (scripts/lib/riparian-update-config.ts). A called workflow
+      # does not inherit the caller's env, so the caller passes it here.
+      riparian_release:
+        required: false
+        default: false
+        type: boolean
 
 # electron-builder leaves the default arch (x64) out of the unpacked app's
 # directory name.
@@ -145,6 +152,7 @@ jobs:
       T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ inputs.clerk_cli_oauth_client_id }}
       T3CODE_RELAY_URL: ${{ inputs.relay_url }}
       T3CODE_HOSTED_APP_URL: ${{ inputs.hosted_app_url }}
+      RIPARIAN_RELEASE: ${{ inputs.riparian_release && '1' || '' }}
     steps:
       # The launch check and the CLI archive smoke test both run the bundle.
       - name: Reject running an untrusted bundle
