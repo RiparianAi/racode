@@ -239,7 +239,8 @@ export const fetchFeedFile = Effect.fn("riparian.update_feed.fetch_file")(functi
   }
   const attempt = Effect.gen(function* () {
     const response = yield* input.httpClient.execute(HttpClientRequest.get(url)).pipe(
-      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      // "manual" hands back the 3xx unfollowed, so it fails below once, without a retry.
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       Effect.mapError(
         (cause) =>
           new RiparianReleaseError({

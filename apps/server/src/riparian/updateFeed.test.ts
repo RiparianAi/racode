@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- tests sign throwaway checksums.
 import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
+import type * as NodeNet from "node:net";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -7,7 +9,7 @@ import { parseReleasePublicKeyList } from "@t3tools/shared/riparianUpdateSignatu
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   fetchFeedFile,
@@ -105,6 +107,37 @@ it.effect("never follows a feed redirect and caps what it reads", () =>
     const large = yield* fetch(respond(200, "x".repeat(2048)));
     assert.include(large.reason, "exceeds 1024 bytes");
   }),
+);
+
+it.live("refuses a real feed redirect once, without retrying it", () =>
+  Effect.gen(function* () {
+    let hits = 0;
+    const server = NodeHttp.createServer((_request, response) => {
+      hits += 1;
+      response.writeHead(302, { location: "http://127.0.0.1:1/SHA256SUMS" }).end();
+    });
+    yield* Effect.acquireRelease(
+      Effect.promise(() => new Promise<void>((done) => server.listen(0, "127.0.0.1", done))),
+      () =>
+        Effect.promise(
+          () =>
+            new Promise<void>((done) => {
+              server.close(() => done());
+              server.closeAllConnections();
+            }),
+        ),
+    );
+    const port = (server.address() as NodeNet.AddressInfo).port;
+    const httpClient = yield* HttpClient.HttpClient;
+    const error = yield* fetchFeedFile({
+      httpClient,
+      feedUrl: `http://127.0.0.1:${port}/releases/t3code/stable`,
+      fileName: "SHA256SUMS",
+      maxBytes: 1024,
+    }).pipe(Effect.flip);
+    assert.include(error.reason, "never follows");
+    assert.equal(hits, 1);
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer)),
 );
 
 it.effect("trusts checksums only with a valid signature from a baked key", () =>
