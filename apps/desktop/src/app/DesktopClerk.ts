@@ -84,6 +84,8 @@ export const desktopClerkFrontendApiHostname = resolveDesktopClerkFrontendApiHos
     : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
 );
 
+// Matches devSupervisedLaunchFlag in apps/desktop/scripts/dev-electron.mjs.
+const DEV_SUPERVISED_LAUNCH_FLAG = "--t3code-dev-supervised";
 /** @public */
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -237,6 +239,9 @@ export const make = Effect.gen(function* () {
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
       });
       handleSecondInstance = (argv) => {
+        // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
+        // window still running must not pull that window forward.
+        if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
         if (
           argv?.some(
             (value) =>

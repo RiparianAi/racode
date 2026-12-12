@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off -- Poll TCC only while the native permission helper is open.
+// oxlint-disable effecttsgo/global-timers -- Poll TCC only while the native permission helper is open.
 import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";

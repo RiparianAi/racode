@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag, GlobalFlag, Prompt } from "effect/cli";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -116,7 +116,8 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   const remember = (launcher: string) =>
     recordPinnedRuntimeLauncher({ baseDir: input.baseDir, launcher }).pipe(
       Effect.mapError(
-        () => new CliUpdateError({ reason: `Could not record the t3 launcher at ${launcher}.` }),
+        (cause) =>
+          new CliUpdateError({ reason: `Could not record the t3 launcher at ${launcher}.`, cause }),
       ),
     );
 
@@ -137,14 +138,15 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
       const quoted = Option.isSome(current) ? generatedWindowsShimTarget(current.value) : undefined;
       if (quoted === undefined || !ownsTarget(quoted)) continue;
       yield* remember(shimPath);
-      yield* fs
-        .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-        .pipe(
-          Effect.mapError(
-            () =>
-              new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
-          ),
-        );
+      yield* fs.writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`).pipe(
+        Effect.mapError(
+          (cause) =>
+            new CliUpdateError({
+              reason: `Could not rewrite the t3 launcher at ${shimPath}.`,
+              cause,
+            }),
+        ),
+      );
       repointed.push(shimPath);
     }
     return Option.fromNullishOr(repointed[0]);
@@ -279,12 +281,7 @@ export const updateCommand = Command.make("update", {
         githubToken: Option.getOrUndefined(flags.githubToken),
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            CliService.layer(config),
-            ProcessRunner.layer,
-            FetchHttpClient.layer,
-            ManagedPolicy.layer,
-          ),
+          Layer.mergeAll(CliService.layer(config), ProcessRunner.layer, ManagedPolicy.layer),
         ),
       );
     }),
