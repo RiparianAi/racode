@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- runs the remote runner against a real local HTTP feed.
+// oxlint-disable effecttsgo/node-builtin-import -- runs the remote runner against a real local HTTP feed.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

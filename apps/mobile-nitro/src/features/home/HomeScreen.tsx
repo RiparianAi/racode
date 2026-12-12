@@ -174,6 +174,7 @@ import {
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
 type ShelfKind = "working" | "snoozed" | "settled";
 
@@ -1593,7 +1594,7 @@ function ChatsContent() {
     <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
       <NavigationBar
         title={{
-          text: "RA Code",
+          text: APP_BRAND_NAME,
           brand: true,
           ...(connectionStatus === null
             ? {}

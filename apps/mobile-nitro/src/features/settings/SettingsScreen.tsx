@@ -37,6 +37,7 @@ import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -555,7 +556,9 @@ export function SettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
-        title={showsBrandHeader ? { text: "RA Code", brand: true } : { text: m(msg("Settings")) }}
+        title={
+          showsBrandHeader ? { text: APP_BRAND_NAME, brand: true } : { text: m(msg("Settings")) }
+        }
         railCompose
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}

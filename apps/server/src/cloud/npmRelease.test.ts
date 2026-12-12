@@ -22,6 +22,7 @@ it.effect("never runs npm or reaches registry.npmjs.org", () =>
               HttpClient.HttpClient,
               HttpClient.make(() => Effect.die("a lookup must not reach the npm registry")),
             ),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- RA Code lookups must fail loudly if they ever spawn npm.
             Layer.mock(ProcessRunner.ProcessRunner, {
               run: () => Effect.die("a lookup must not spawn npm"),
             }),

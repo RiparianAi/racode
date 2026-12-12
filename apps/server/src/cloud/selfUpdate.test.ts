@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests sign throwaway checksums.
+// oxlint-disable effecttsgo/node-builtin-import -- tests sign throwaway checksums.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

@@ -705,7 +705,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     Layer.provideMerge(ServerConfig.layer(config)),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
-  return yield* run.pipe(Effect.provide(layerRuntime), Effect.provide(serviceEnvOnPrem));
+  return yield* run.pipe(Effect.provide(layerRuntime.pipe(Layer.provideMerge(serviceEnvOnPrem))));
 });
 
 /** Status, unlink, and logout stay available so a machine can leave Connect the policy turned off. */

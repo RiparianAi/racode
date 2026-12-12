@@ -21,7 +21,9 @@ function isPrivateOrLoopbackHostname(rawHostname: string): boolean {
     return false;
   }
   const [a, b] = octets;
-  return a === 10 || (a === 192 && b === 168) || (a === 172 && b !== undefined && b >= 16 && b <= 31);
+  return (
+    a === 10 || (a === 192 && b === 168) || (a === 172 && b !== undefined && b >= 16 && b <= 31)
+  );
 }
 
 export function normalizeSecureRelayUrl(value: string): string | null {

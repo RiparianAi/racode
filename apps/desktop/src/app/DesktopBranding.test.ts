@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the committed translation catalogs.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads the committed translation catalogs.
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian fork test stubbing Electron to read the branding seams
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

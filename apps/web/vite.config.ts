@@ -1,5 +1,5 @@
 import * as NodeModule from "node:module";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config resolves build-time aliases before Effect runs.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Vite config resolves build-time aliases before Effect runs.
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
