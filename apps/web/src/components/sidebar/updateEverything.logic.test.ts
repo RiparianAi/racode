@@ -172,7 +172,7 @@ describe("collectChannelSwitchTargets", () => {
     ]);
     expect(targets.every((target) => target.targetDatabaseMigration === 69)).toBe(true);
     expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
-      ["newer-service", "run `t3 update --channel stable --allow-downgrade` there"],
+      ["newer-service", "it already runs this release or a newer one"],
       [
         "new-service",
         "its database has changes 0.1.3 does not support yet; stay on Nightly until Stable has them",
@@ -232,7 +232,7 @@ describe("collectChannelSwitchTargets", () => {
 
 describe("localSwitchBlockReason", () => {
   it("checks every server this app hosts, and only while connected", () => {
-    const stable = { channel: "latest" as const, version: "0.1.3", databaseMigration: 69 };
+    const stable = { channel: "latest" as const, version: "0.1.4", databaseMigration: 69 };
     const nightly = "0.1.4-nightly.20261027.3796";
 
     const windows = { connected: true, databaseMigration: 69 };
@@ -269,6 +269,35 @@ describe("localSwitchBlockReason", () => {
       "This app cannot switch: its server is not connected, so its database cannot be checked.",
     );
     expect(localSwitchBlockReason(nightly, stable, [], 0, false)).toBeNull();
+  });
+
+  it("never switches this app to a release that is not newer than it", () => {
+    // A higher-numbered Stable can still lack a Nightly's migrations, but an older one never installs.
+    const older = { channel: "latest" as const, version: "0.1.3", databaseMigration: 99 };
+    const windows = { connected: true, databaseMigration: 69 };
+    for (const localEnvironmentEnabled of [true, false]) {
+      expect(
+        localSwitchBlockReason(
+          "0.1.4-nightly.20261027.3796",
+          older,
+          [windows],
+          1,
+          localEnvironmentEnabled,
+        ),
+      ).toBe(
+        "This app cannot switch: 0.1.3 is not newer than this app, and RA Code never installs an older release.",
+      );
+    }
+    // A higher Stable without the Nightly's migration is refused by its database check.
+    expect(
+      localSwitchBlockReason(
+        "0.1.15-nightly.20261212.1",
+        { channel: "latest", version: "0.1.15", databaseMigration: 41 },
+        [{ connected: true, databaseMigration: 42 }],
+        1,
+        true,
+      ),
+    ).toContain("does not support yet");
   });
 });
 

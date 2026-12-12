@@ -9199,10 +9199,19 @@
   "857a246a038cdef7": "O projeto não apareceu no app para desktop.",
   "408c27891222a45e": [["organization"], " desativou os dados de uso do produto."],
   "004b2b37fbbf025e": ["Gerenciado por ", ["organization"], "."],
-  "32fc030f2962f0cf": "Conecte-se a este servidor para verificar as versões.",
-  "14cba9a2080ebbc9": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
-  "5d381e48fec89417": "Não foi possível verificar o registro npm deste ambiente. Verifique a conexão e as configurações do registro.",
-  "86fc7cdafcf9b958": "Conecte-se a um servidor para verificar as versões.",
+  "ee41ab815322b1d2": "As atualizações vêm apenas do canal Stable do servidor Riparian deste app.",
+  "e1256cd80064ed97": "Esta build só é atualizada pelo canal Stable.",
+  "d36d1f7bec935e28": [
+    "Não foi possível ler a versão ",
+    ["label"],
+    " do feed de atualizações deste app."
+  ],
+  "7c9637161b8f05af": [
+    "Este app não pode mudar: ",
+    ["version"],
+    " não é mais recente que este app, e o RA Code nunca instala uma versão anterior."
+  ],
+  "f5acf326a7c58f2d": "já executa esta versão ou uma mais recente",
   "b7aedb07ed89a954": "Não foi possível saber se este ambiente roda neste computador.",
   "6f0b47519a5e3916": "O encaminhamento de portas precisa do app para desktop.",
   "e92a5ec017519378": [
@@ -20690,11 +20699,6 @@
   "aa30e856573729b0": "Blocos de código, diffs, pré-visualizações de arquivos e o terminal.",
   "08b028810a47dcf4": "Tipografia",
   "a1fdf30827883729": ["Família de ", ["title"]],
-  "f185179de4cad4e1": [
-    "Não foi possível encontrar a versão mais recente de ",
-    ["label"],
-    " no registro npm deste ambiente."
-  ],
   "6809d46f90948c8f": "Verificando versões…",
   "9009d3dd5fa62bb6": ["Não foi possível mudar para ", ["label"]],
   "c92ee2b4eb62994b": ["Este app não baixou nada, nem ", ["version"], " nem mais recente."],
@@ -21727,7 +21731,6 @@
     " as tenha."
   ],
   "95e8a42009e3e264": "Este app não pode mudar: o servidor dele não está conectado, então o banco de dados não pode ser verificado.",
-  "87bfe43f232120be": ["execute `", ["command"], "` lá"],
   "57b3e781016d3dff": "roda uma build de pré-visualização",
   "c046472a4d7893f5": "mude o canal de atualização nessa máquina",
   "a939bb5278f574b8": "mude o app para Mac naquele Mac",

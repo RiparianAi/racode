@@ -1014,6 +1014,8 @@ export const make = Effect.gen(function* () {
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
           ? { channelBlockedByPolicy: true as const }
           : {}),
+        // The settings lock a Stable-only build's track instead of offering a switch it refuses.
+        ...(edition === "cloud" && updateBuild.allowNightly ? {} : { nightlyAvailable: false }),
         ...Option.match(notAppliedVersion, {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),

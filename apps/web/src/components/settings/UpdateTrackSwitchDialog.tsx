@@ -1,19 +1,21 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
-import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { DesktopUpdateChannel } from "@t3tools/contracts";
 import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
-import { AsyncResult } from "effect/reactivity";
 
 import { APP_VERSION } from "~/branding";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
-import { npmReleaseAtom, npmReleaseFailureMessage } from "~/state/npmRelease";
 import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { UpdateEverythingDialog } from "../sidebar/UpdateEverythingDialog";
 import {
@@ -39,6 +41,25 @@ import {
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
+/** The channel's release and migration head, from the signed manifest on this app's own update
+ * feed: never from npm or another server's registry. */
+const channelReleaseAtom = Atom.family((channel: DesktopUpdateChannel) =>
+  Atom.make(
+    Effect.tryPromise({
+      try: () =>
+        window.desktopBridge
+          ? window.desktopBridge.inspectUpdateChannel(channel)
+          : Promise.reject(new Error("")),
+      catch: (cause) => (cause instanceof Error ? cause.message : ""),
+    }).pipe(
+      Effect.map((release): Omit<ChannelSwitchRelease, "channel"> => ({
+        version: release.version,
+        databaseMigration: release.databaseMigration ?? undefined,
+      })),
+    ),
+  ),
+);
+
 /** Moves this app and every connected machine to `channel`. */
 export function UpdateTrackSwitchDialog({
   channel,
@@ -49,9 +70,8 @@ export function UpdateTrackSwitchDialog({
 }) {
   const gt = useGT();
   const m = useMessages();
-  // npm dist-tags match the desktop channel names.
-  const release = useAtomValue(npmReleaseAtom(channel));
-  if (AsyncResult.isSuccess(release) && release.value !== null) {
+  const release = useAtomValue(channelReleaseAtom(channel));
+  if (AsyncResult.isSuccess(release)) {
     return <SwitchPlan release={{ channel, ...release.value }} onClose={onClose} />;
   }
   const label = channelSwitchLabel(channel, m);
@@ -66,10 +86,13 @@ export function UpdateTrackSwitchDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             {AsyncResult.isFailure(release)
-              ? npmReleaseFailureMessage(release.cause, m)
-              : AsyncResult.isSuccess(release)
-                ? gt`Could not find the latest ${{ label }} release in this environment's npm registry.`
-                : gt`Checking releases…`}
+              ? [
+                  gt`Could not read the ${{ label }} release from this app's update feed.`,
+                  Option.getOrUndefined(Cause.findErrorOption(release.cause)),
+                ]
+                  .filter(Boolean)
+                  .join(" ")
+              : gt`Checking releases…`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

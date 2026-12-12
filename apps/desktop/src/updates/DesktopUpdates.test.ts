@@ -1121,3 +1121,33 @@ describe("DesktopUpdates on Riparian feeds", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 });
+
+describe("DesktopUpdates Stable-only builds", () => {
+  it.effect.each([
+    { name: "On-Prem", riparianEdition: "onprem" as const, allowNightly: true, available: false },
+    {
+      name: "Prod Cloud",
+      riparianEdition: "cloud" as const,
+      allowNightly: false,
+      available: false,
+    },
+    { name: "Stage Cloud", riparianEdition: "cloud" as const, allowNightly: true, available: true },
+  ])(
+    "tells the settings whether $name offers Nightly",
+    ({ riparianEdition, allowNightly, available }) => {
+      const harness = makeHarness({
+        riparianEdition,
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+        hostEnv: { RIPARIAN_SERVER_URL: "https://riparian.example.com" },
+        updateBuild: { allowNightly },
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          assert.equal((yield* updates.getState).nightlyAvailable !== false, available);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+});
