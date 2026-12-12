@@ -7,7 +7,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as Schema from "effect/Schema";
-import { parse as parseYaml } from "yaml";
+import { parseDocument, visit } from "yaml";
 
 import {
   type CliArchivePlatformKey,
@@ -270,20 +270,28 @@ function validateSignedUpdateInfo(
   return candidate as unknown as SignedUpdateInfo;
 }
 
-/** Parses verified manifest bytes as plain YAML: core schema, no merge keys and no aliases. */
+/** Parses verified manifest bytes as plain YAML: core schema, no merge keys, anchors, aliases or tags. */
 function parseVerifiedUpdateManifest(rawManifest: Uint8Array, channelFile: string): unknown {
   if (rawManifest.byteLength > MAX_MANIFEST_BYTES) {
     fail(`${channelFile} exceeds ${MAX_MANIFEST_BYTES} bytes.`);
   }
   const text = decodeUtf8(rawManifest, channelFile);
   try {
-    return parseYaml(text, {
+    const document = parseDocument(text, {
       schema: "core",
       merge: false,
-      maxAliasCount: 0,
       uniqueKeys: true,
       strict: true,
     });
+    const [parseError] = document.errors;
+    if (parseError !== undefined) throw parseError;
+    visit(document, {
+      Node(_key, node) {
+        if ("anchor" in node && node.anchor) throw new Error("it uses a YAML anchor.");
+        if (node.tag) throw new Error("it uses an explicit YAML tag.");
+      },
+    });
+    return document.toJS({ maxAliasCount: 0 });
   } catch (error) {
     return fail(
       `${channelFile} is not valid update YAML: ${error instanceof Error ? error.message : String(error)}`,

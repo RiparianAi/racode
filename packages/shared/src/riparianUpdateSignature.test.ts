@@ -198,7 +198,7 @@ describe("Ed25519 desktop manifests", () => {
     );
   });
 
-  it("refuses a missing or malformed sha512 and YAML aliases", () => {
+  it("refuses a missing or malformed sha512 and YAML aliases, anchors and tags", () => {
     const missing = Buffer.from("version: 1.2.3\nfiles:\n  - url: RA-Code-1.2.3.zip\n");
     expect(() => read(missing, signFor("cloud", "latest-mac.yml", missing))).toThrow(/sha512/);
     const short = Buffer.from(
@@ -211,6 +211,14 @@ describe("Ed25519 desktop manifests", () => {
     expect(() => read(aliased, signFor("cloud", "latest-mac.yml", aliased))).toThrow(
       /not valid update YAML/,
     );
+    for (const version of ["&v 1.2.3", "!!str 1.2.3"]) {
+      const marked = Buffer.from(
+        `version: ${version}\nfiles:\n  - url: RA-Code-1.2.3.zip\n    sha512: ${sha512("x")}\n`,
+      );
+      expect(() => read(marked, signFor("cloud", "latest-mac.yml", marked))).toThrow(
+        /not valid update YAML: it uses an? (YAML anchor|explicit YAML tag)/,
+      );
+    }
     const onpremNightly = manifest("1.2.3", "RA-Code-On-Prem-1.2.3.exe");
     expect(() =>
       read(onpremNightly, signFor("onprem", "latest.yml", onpremNightly), {
