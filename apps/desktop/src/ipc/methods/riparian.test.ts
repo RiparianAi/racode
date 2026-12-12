@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian fork tests using Layer.mock
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";

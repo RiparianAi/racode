@@ -5,7 +5,7 @@
  *
  * @module source-control-riparian/server/RiparianConfig
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Shared with the Git credential helper, which runs before Effect loads.
+// oxlint-disable effecttsgo/node-builtin-import -- Shared with the Git credential helper, which runs before Effect loads.
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

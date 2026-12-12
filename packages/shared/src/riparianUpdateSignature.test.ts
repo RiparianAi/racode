@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no key generation or signing.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no key generation or signing.
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "vite-plus/test";

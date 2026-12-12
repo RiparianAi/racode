@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Build configs read key files before an Effect runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Build configs read key files before an Effect runtime exists.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
