@@ -155,8 +155,6 @@ The last command must return `401` with `cache-control: no-store` and `"reason":
 3. Watch `<cli> connect status --base-dir "$STAGE_HOST_DIR" --json` until it reports `revoked: true` (T1). Watch RA Code until the session drops (T2).
 4. Both T1 − T0 and T2 − T0 must be at most 30 seconds. Hosts poll the link status every 15 seconds while a cloud-connect session is active, and the relay checks the credential uncached. A probe with the old credential must return `401`.
 
-Deregistering a machine that is still online currently shows "Could not deregister environment" (`upstream_unavailable`), because Cloudflare won't delete a tunnel with live connectors. The link is still revoked, so time T0 from the click (RIP-279).
-
 ### Cleanup
 
 Stop the `serve` process. Run `<cli> connect logout --base-dir "$STAGE_HOST_DIR"`, plus `<cli> service uninstall --base-dir "$STAGE_HOST_DIR"` if a service was installed. Then remove `$STAGE_HOST_DIR`, quit RA Code, and restore the moved `~/.racode` and `racode-v2` folders.
