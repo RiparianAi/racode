@@ -38,13 +38,16 @@ import {
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
 import { runStagedServicePreflight } from "./servicePreflight.ts";
 import * as ServiceLauncherClient from "./serviceLauncherClient.ts";
-import { readServiceEnvOnPremEntries } from "./riparianCliAuth.ts";
 import {
   compareExactServiceVersions,
   decodeServiceUnit,
   isExactServiceVersion,
 } from "./serviceProtocol.ts";
-import { resolveRuntimeReleaseSource, RiparianServerUpdateBuild } from "../riparian/updateFeed.ts";
+import {
+  readOnPremServiceEnv,
+  resolveRuntimeReleaseSource,
+  RiparianServerUpdateBuild,
+} from "../riparian/updateFeed.ts";
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -217,9 +220,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     // On-Prem without a server, or a channel this build doesn't offer, fails before any request.
     const source = yield* resolveRuntimeReleaseSource({
       env: environment,
-      serviceEnv: yield* Effect.try(() => readServiceEnvOnPremEntries(serverConfig.baseDir)).pipe(
-        Effect.orElseSucceed(() => ({})),
-      ),
+      serviceEnv: yield* readOnPremServiceEnv(serverConfig.baseDir),
       version: targetVersion,
       mirrorFeedUrl: mirror?.feedUrl,
       build: updateBuild,

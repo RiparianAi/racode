@@ -16,8 +16,11 @@ import { HttpClient } from "effect/http";
 import * as Schema from "effect/Schema";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { resolveRuntimeReleaseSource, RiparianServerUpdateBuild } from "../riparian/updateFeed.ts";
-import { readServiceEnvOnPremEntries } from "./riparianCliAuth.ts";
+import {
+  readOnPremServiceEnv,
+  resolveRuntimeReleaseSource,
+  RiparianServerUpdateBuild,
+} from "../riparian/updateFeed.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 import {
@@ -825,9 +828,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const httpClient = yield* HttpClient.HttpClient;
   const releaseSource = yield* resolveRuntimeReleaseSource({
     env: yield* HostProcess.Environment,
-    serviceEnv: yield* Effect.try(() => readServiceEnvOnPremEntries(input.baseDir)).pipe(
-      Effect.orElseSucceed(() => ({})),
-    ),
+    serviceEnv: yield* readOnPremServiceEnv(input.baseDir),
     version: input.cliVersion,
     build: yield* RiparianServerUpdateBuild,
   });

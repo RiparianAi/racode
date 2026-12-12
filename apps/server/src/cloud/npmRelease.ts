@@ -22,12 +22,13 @@ export class NpmRelease extends Context.Service<
  * still asks gets a refusal and no request leaves the server.
  */
 export const make = NpmRelease.of({
-  get: () =>
+  get: Effect.fn("NpmRelease.get")(() =>
     Effect.fail(
       new ServerNpmReleaseError({
         reason: "RA Code reads releases only from its signed Riparian update feed, never npm.",
       }),
     ),
+  ),
 });
 
 export const layer = Layer.succeed(NpmRelease, make);

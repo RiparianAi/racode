@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
@@ -31,7 +32,7 @@ import {
   type ReleasePublicKey,
 } from "@t3tools/shared/riparianUpdateSignature";
 
-import { effectiveOnPremEnv } from "../cloud/riparianCliAuth.ts";
+import { effectiveOnPremEnv, readServiceEnvOnPremEntries } from "../cloud/riparianCliAuth.ts";
 
 declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
 declare const __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: string | undefined;
@@ -97,6 +98,18 @@ export class RiparianReleaseError extends Schema.TaggedError<RiparianReleaseErro
     return this.reason;
   }
 }
+
+const isRiparianReleaseError = Schema.is(RiparianReleaseError);
+
+/** service.env's On-Prem settings under `baseDir`; an unreadable file counts as none. */
+export const readOnPremServiceEnv = (baseDir: string) =>
+  Effect.sync((): Environment => {
+    try {
+      return readServiceEnvOnPremEntries(baseDir);
+    } catch {
+      return {};
+    }
+  });
 
 /** The edition in effect: an On-Prem build, shell or service.env stays On-Prem. */
 export const effectiveServerEdition = (
@@ -267,7 +280,7 @@ export const fetchFeedFile = Effect.fn("riparian.update_feed.fetch_file")(functi
         return Effect.void;
       }),
       Effect.mapError((cause) =>
-        cause instanceof RiparianReleaseError
+        isRiparianReleaseError(cause)
           ? cause
           : new RiparianReleaseError({
               reason: `Could not read ${input.fileName}.`,
@@ -341,6 +354,9 @@ export const fetchVerifiedRiparianChecksums = Effect.fn("riparian.update_feed.ve
 );
 
 const EDITION_STAMPS = ["riparian-edition.json", "client/riparian-edition.json"] as const;
+const decodeEditionStamp = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ edition: Schema.String })),
+);
 
 /**
  * Both of a runtime's edition stamps, the executable's and its web client's, must name the
@@ -357,13 +373,8 @@ export const verifyRiparianRuntimeEdition = Effect.fn("riparian.update_feed.veri
       const text = yield* input.fs
         .readFileString(input.path.join(input.runtimeDir, ...stamp.split("/")))
         .pipe(Effect.orElseSucceed(() => undefined));
-      let edition: unknown;
-      try {
-        edition =
-          text === undefined ? undefined : (JSON.parse(text) as { edition?: unknown }).edition;
-      } catch {
-        edition = undefined;
-      }
+      const edition =
+        text === undefined ? undefined : Option.getOrUndefined(decodeEditionStamp(text))?.edition;
       if (edition !== input.expectedEdition) {
         return yield* new RiparianReleaseError({
           reason:
