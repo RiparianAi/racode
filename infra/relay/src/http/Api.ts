@@ -39,6 +39,7 @@ import {
   type RelayAuthInvalidReason,
   type RelayDpopFailureReason,
   RelayEnvironmentAuth,
+  RelayEnvironmentUncachedAuth,
   RelayEnvironmentConnectNotAuthorizedError,
   RelayEnvironmentEndpointTimedOutError,
   RelayEnvironmentEndpointUnavailableError,
@@ -349,37 +350,51 @@ export const layerClientAuth = Layer.effect(
   }),
 );
 
+const makeEnvironmentAuthMiddleware = Effect.fnUntraced(function* (options: {
+  readonly bypassCache: boolean;
+}) {
+  const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+  const environmentBearer: RelayEnvironmentAuth["Service"]["environmentBearer"] = Effect.fn(
+    "relay.auth.environment.bearer",
+  )(function* (httpEffect, { credential }) {
+    if (options.bypassCache) {
+      // Set before authenticating so 401 and 500 responses are not cached either.
+      yield* appendRelayCredentialResponseHeaders;
+    }
+    const token = readHttpAuthorizationCredential(credential);
+    const principal = yield* credentials
+      .authenticate(token, options.bypassCache ? { bypassCache: true } : undefined)
+      .pipe(
+        Effect.catchTags({
+          EnvironmentCredentialAuthenticatePersistenceError: () =>
+            relayInternalErrorResponse("persistence_failed"),
+        }),
+      );
+    if (principal._tag === "None") {
+      return yield* relayAuthInvalidError("not_authorized");
+    }
+    yield* Effect.annotateCurrentSpan({
+      "relay.auth.mode": "environment_credential",
+      "relay.auth.credential_cache_bypassed": options.bypassCache,
+    });
+    return yield* httpEffect.pipe(
+      withSpanAttributes({
+        "relay.environment_id": principal.value.environmentId,
+      }),
+      Effect.provideService(RelayEnvironmentPrincipal, principal.value),
+    );
+  });
+  return { environmentBearer };
+});
+
 export const layerEnvironmentAuth = Layer.effect(
   RelayEnvironmentAuth,
-  Effect.gen(function* () {
-    const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
-    return {
-      environmentBearer: Effect.fn("relay.auth.environment.bearer")(function* (
-        httpEffect,
-        { credential },
-      ) {
-        const token = readHttpAuthorizationCredential(credential);
-        const principal = yield* credentials.authenticate(token).pipe(
-          Effect.catchTags({
-            EnvironmentCredentialAuthenticatePersistenceError: () =>
-              relayInternalErrorResponse("persistence_failed"),
-          }),
-        );
-        if (principal._tag === "None") {
-          return yield* relayAuthInvalidError("not_authorized");
-        }
-        yield* Effect.annotateCurrentSpan({
-          "relay.auth.mode": "environment_credential",
-        });
-        return yield* httpEffect.pipe(
-          withSpanAttributes({
-            "relay.environment_id": principal.value.environmentId,
-          }),
-          Effect.provideService(RelayEnvironmentPrincipal, principal.value),
-        );
-      }),
-    };
-  }),
+  makeEnvironmentAuthMiddleware({ bypassCache: false }),
+);
+
+export const layerEnvironmentUncachedAuth = Layer.effect(
+  RelayEnvironmentUncachedAuth,
+  makeEnvironmentAuthMiddleware({ bypassCache: true }),
 );
 
 export const layerDpopClientAuth = Layer.effect(
@@ -1707,6 +1722,22 @@ export const layerServerApi = HttpApiBuilder.group(
         }, mapRelayCommonApiErrors("not_authorized")),
       );
   }),
+);
+
+export const layerServerLinkStatusApi = HttpApiBuilder.group(
+  RelayApi,
+  "serverLinkStatus",
+  (handlers) =>
+    handlers.handle(
+      "getLinkStatus",
+      Effect.fn("relay.api.server.getLinkStatus")(function* ({ params }) {
+        const principal = yield* RelayEnvironmentPrincipal;
+        if (principal.environmentId !== params.environmentId) {
+          return yield* relayAuthInvalidError("not_authorized");
+        }
+        return { ok: true };
+      }),
+    ),
 );
 
 class ClerkTokenVerificationFailed extends Schema.TaggedError<ClerkTokenVerificationFailed>()(

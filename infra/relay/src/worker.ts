@@ -110,6 +110,7 @@ const layerRelayApi = Layer.mergeAll(
   RelayHttpApi.layerTokenApi,
   RelayHttpApi.layerDpopClientApi,
   RelayHttpApi.layerServerApi,
+  RelayHttpApi.layerServerLinkStatusApi,
   RelayHttpApi.layerHostEnrollmentApi,
 );
 
@@ -547,6 +548,7 @@ export const layer = Api.make(
       Layer.provideMerge(RelayHttpApi.layerClientAuth),
       Layer.provideMerge(RelayHttpApi.layerDpopClientAuth),
       Layer.provideMerge(RelayHttpApi.layerEnvironmentAuth),
+      Layer.provideMerge(RelayHttpApi.layerEnvironmentUncachedAuth),
       Layer.provide(layerRuntime),
     );
 

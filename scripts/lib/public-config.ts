@@ -15,6 +15,7 @@ export interface T3CodePublicConfig {
   readonly clerkJwtTemplate: string | undefined;
   readonly clerkCliOAuthClientId: string | undefined;
   readonly relayUrl: string | undefined;
+  readonly hostedAppUrl: string | undefined;
   readonly mobileOtlpTracesUrl: string | undefined;
   readonly mobileOtlpTracesDataset: string | undefined;
   readonly mobileOtlpTracesToken: string | undefined;
@@ -48,7 +49,7 @@ const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../.
 
 /** Cloud-only build inputs (Clerk, the hosted app, the Cloud relay and its tracing) On-Prem drops. */
 const CLOUD_ONLY_ENV_NAME =
-  /^(?:(?:T3CODE|VITE|EXPO_PUBLIC)_CLERK_|VITE_HOSTED_APP_URL$|(?:T3CODE|VITE)_(?:T3CODE_)?RELAY_URL$|VITE_RELAY_OTLP_TRACES_|T3CODE_RELAY_CLIENT_OTLP_TRACES_)/u;
+  /^(?:(?:T3CODE|VITE|EXPO_PUBLIC)_CLERK_|(?:T3CODE|VITE)_HOSTED_APP_URL$|(?:T3CODE|VITE)_(?:T3CODE_)?RELAY_URL$|VITE_RELAY_OTLP_TRACES_|T3CODE_RELAY_CLIENT_OTLP_TRACES_)/u;
 
 /**
  * Root env files and the process environment for a build. The result always names the edition in
@@ -138,6 +139,12 @@ function mergePublicConfig(
           VITE_T3CODE_RELAY_URL: config.relayUrl,
         }
       : {}),
+    ...(config.hostedAppUrl
+      ? {
+          T3CODE_HOSTED_APP_URL: config.hostedAppUrl,
+          VITE_HOSTED_APP_URL: config.hostedAppUrl,
+        }
+      : {}),
     ...(config.mobileOtlpTracesUrl
       ? {
           T3CODE_MOBILE_OTLP_TRACES_URL: config.mobileOtlpTracesUrl,
@@ -197,6 +204,7 @@ function resolvePublicConfig(...sources: readonly Environment[]): T3CodePublicCo
       "VITE_CLERK_CLI_OAUTH_CLIENT_ID",
     ),
     relayUrl: firstNonEmpty(sources, "T3CODE_RELAY_URL", "VITE_T3CODE_RELAY_URL"),
+    hostedAppUrl: firstNonEmpty(sources, "T3CODE_HOSTED_APP_URL", "VITE_HOSTED_APP_URL"),
     mobileOtlpTracesUrl: firstNonEmpty(
       sources,
       "T3CODE_MOBILE_OTLP_TRACES_URL",

@@ -190,6 +190,97 @@ describe("EnvironmentCredentials", () => {
     );
   });
 
+  it.effect("bypassCache sees a revocation made in another isolate at once", () => {
+    const lookups: Array<string> = [];
+    let linked = true;
+    const fakeDb = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => {
+              lookups.push(linked ? "linked" : "revoked");
+              return Effect.succeed(
+                linked
+                  ? [{ credentialId: "c1", environmentId: "env-1", environmentPublicKey: "key-1" }]
+                  : [],
+              );
+            },
+          }),
+        }),
+      }),
+    } as unknown as RelayDb.RelayDb["Service"];
+
+    return Effect.gen(function* () {
+      EnvironmentCredentials.__resetCredentialCachesForTest();
+      const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+
+      expect(yield* credentials.authenticate("t3env_live", { bypassCache: true })).toEqual(
+        Option.some({ credentialId: "c1", environmentId: "env-1", environmentPublicKey: "key-1" }),
+      );
+      expect(Option.isSome(yield* credentials.authenticate("t3env_live"))).toBe(true);
+
+      linked = false;
+      expect(Option.isSome(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      expect(
+        Option.isNone(yield* credentials.authenticate("t3env_live", { bypassCache: true })),
+      ).toBe(true);
+      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
+
+      expect(lookups).toEqual(["linked", "revoked"]);
+    }).pipe(
+      Effect.provide(
+        EnvironmentCredentials.layer.pipe(
+          Layer.provide(NodeCryptoLayer.layer),
+          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
+        ),
+      ),
+    );
+  });
+
+  it.effect("revoking credentials drops them from this isolate's accepted cache", () =>
+    Effect.gen(function* () {
+      EnvironmentCredentials.__resetCredentialCachesForTest();
+      const lookups: Array<string> = [];
+      const fakeDb = {
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: () => {
+                lookups.push("lookup");
+                return Effect.succeed([
+                  { credentialId: "c1", environmentId: "env-1", environmentPublicKey: "key-1" },
+                ]);
+              },
+            }),
+          }),
+        }),
+        update: () => ({
+          set: () => ({
+            where: () => ({ returning: () => Effect.succeed([{ credentialId: "c1" }]) }),
+          }),
+        }),
+      } as unknown as RelayDb.RelayDb["Service"];
+      const credentials = yield* Effect.service(EnvironmentCredentials.EnvironmentCredentials).pipe(
+        Effect.provide(
+          EnvironmentCredentials.layer.pipe(
+            Layer.provide(NodeCryptoLayer.layer),
+            Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
+          ),
+        ),
+      );
+
+      yield* credentials.authenticate("t3env_live");
+      yield* credentials.authenticate("t3env_live");
+      expect(lookups).toHaveLength(1);
+      yield* credentials.revokeForEnvironmentPublicKey({
+        environmentId: "env-1",
+        environmentPublicKey: "key-1",
+      });
+      yield* credentials.authenticate("t3env_live");
+      expect(lookups).toHaveLength(2);
+    }),
+  );
+
   it.effect("prunes credentials revoked over 30 days ago", () =>
     Effect.gen(function* () {
       const now = Date.parse("2026-06-01T00:00:00.000Z");
