@@ -192,6 +192,25 @@ NodeTest.test(
   },
 );
 
+NodeTest.test("validate_release_tooling checks out every file its tests read", () => {
+  const [checkout] = steps(jobs.validate_release_tooling).filter((s) =>
+    /uses: actions\/checkout@/.test(s),
+  );
+  const sparse = /sparse-checkout: \|\n((?: {12}.*\n)+)/.exec(checkout)[1].trim().split(/\s+/);
+  const covered = (path) => sparse.some((entry) => path === entry || path.startsWith(`${entry}/`));
+  const credentialsTest = NodeFS.readFileSync(
+    NodePath.join(__dirname, "workflow-credentials.test.cjs"),
+    "utf8",
+  );
+  NodeAssert.match(runBlocks(jobs.validate_release_tooling)[0], /workflow-credentials\.test\.cjs/);
+  const read = [
+    ...Array.from(credentialsTest.matchAll(/read\("\.\.\/([^"]+)"\)/g), (m) => m[1]),
+    ...require("./set-release-version.cjs").RELEASE_PACKAGE_FILES,
+  ];
+  NodeAssert.ok(read.length > 2);
+  for (const path of read) NodeAssert.ok(covered(path), `sparse checkout includes ${path}`);
+});
+
 NodeTest.test(
   "secrets reach only the job whose environment holds them, and never by inherit",
   () => {

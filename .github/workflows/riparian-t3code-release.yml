@@ -75,6 +75,12 @@ jobs:
             scripts/riparian
             apps/desktop/keys
             apps/server/keys
+            apps/mobile/app.config.ts
+            scripts/lib/tagged-source-version.ts
+            apps/server/package.json
+            apps/desktop/package.json
+            apps/web/package.json
+            packages/contracts/package.json
           sparse-checkout-cone-mode: false
 
       - name: Test release tooling
