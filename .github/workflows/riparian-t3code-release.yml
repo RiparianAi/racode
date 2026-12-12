@@ -891,8 +891,12 @@ jobs:
           if [[ "$KEY_SET" != prod || "$TAG" == *-* ]]; then
             flags+=(--prerelease)
           fi
-          if existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>/dev/null)"; then
+          lookup_err="$(mktemp)"
+          if existing="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha 2>"$lookup_err")"; then
             [[ "$existing" == "$TARGET" ]] || { echo "::error::Tag $TAG already names $existing, not $TARGET."; exit 1; }
+          elif ! grep -q '(HTTP 404)' "$lookup_err"; then
+            echo "::error::Could not look up tag $TAG: $(cat "$lookup_err")"
+            exit 1
           fi
           if draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)"; then
             [[ "$draft" == true ]] || { echo "::error::$TAG is already published; publish a new tag instead of changing it."; exit 1; }

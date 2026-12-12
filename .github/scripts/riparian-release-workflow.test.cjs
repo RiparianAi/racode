@@ -503,7 +503,13 @@ NodeTest.test(
   () => {
     const [, publish] = runBlocks(jobs.publish_onprem_release);
     NodeAssert.match(publish, /gh release create/);
-    const run = ({ keySet, tag = "v0.1.16-onprem.1", release = "none", tagSha = "" }) => {
+    const run = ({
+      keySet,
+      tag = "v0.1.16-onprem.1",
+      release = "none",
+      tagSha = "",
+      tagLookupError = "Not Found (HTTP 404)",
+    }) => {
       const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "onprem-publish-"));
       try {
         NodeFS.mkdirSync(NodePath.join(dir, "bin"));
@@ -514,7 +520,10 @@ NodeTest.test(
           `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${dir}/calls"
 case "$1 $2" in
-  "api repos/RiparianAi/racode/git/ref/tags/"*) [[ -n "$FAKE_TAG_SHA" ]] && echo "$FAKE_TAG_SHA" || exit 1 ;;
+  "api repos/RiparianAi/racode/git/ref/tags/"*)
+    [[ -n "$FAKE_TAG_SHA" ]] && { echo "$FAKE_TAG_SHA"; exit 0; }
+    echo "gh: $FAKE_TAG_LOOKUP_ERROR" >&2
+    exit 1 ;;
   "release view") case "$FAKE_RELEASE" in draft) echo true ;; published) echo false ;; *) exit 1 ;; esac ;;
 esac
 `,
@@ -533,6 +542,7 @@ esac
             NOTES: "On-Prem edition of RA Code.",
             FAKE_RELEASE: release,
             FAKE_TAG_SHA: tagSha,
+            FAKE_TAG_LOOKUP_ERROR: tagLookupError,
           },
         });
         const callsFile = NodePath.join(dir, "calls");
@@ -553,6 +563,11 @@ esac
 
     r = run({ keySet: "stage", tagSha: "c".repeat(40) });
     NodeAssert.equal(r.status, 1);
+    NodeAssert.deepEqual(writes(r.calls), []);
+
+    r = run({ keySet: "stage", tagLookupError: "Server Error (HTTP 502)" });
+    NodeAssert.equal(r.status, 1);
+    NodeAssert.match(r.stdout, /Could not look up tag/);
     NodeAssert.deepEqual(writes(r.calls), []);
 
     r = run({ keySet: "dev" });
