@@ -219,6 +219,16 @@ describe("Ed25519 desktop manifests", () => {
         /not valid update YAML: it uses an? (YAML anchor|explicit YAML tag)/,
       );
     }
+    const file = `  - url: RA-Code-1.2.3.zip\n    sha512: ${sha512("x")}\n`;
+    for (const merged of [
+      `version: 1.2.3\n<<: {stagingPercentage: 10}\nfiles:\n${file}`,
+      `version: 1.2.3\nfiles:\n${file}    "<<": {size: 1}\n`,
+    ]) {
+      const raw = Buffer.from(merged);
+      expect(() => read(raw, signFor("cloud", "latest-mac.yml", raw))).toThrow(
+        /not valid update YAML: it uses a YAML merge key/,
+      );
+    }
     const onpremNightly = manifest("1.2.3", "RA-Code-On-Prem-1.2.3.exe");
     expect(() =>
       read(onpremNightly, signFor("onprem", "latest.yml", onpremNightly), {

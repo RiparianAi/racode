@@ -7,7 +7,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as Schema from "effect/Schema";
-import { parseDocument, visit } from "yaml";
+import { isScalar, parseDocument, visit } from "yaml";
 
 import {
   type CliArchivePlatformKey,
@@ -286,6 +286,12 @@ function parseVerifiedUpdateManifest(rawManifest: Uint8Array, channelFile: strin
     const [parseError] = document.errors;
     if (parseError !== undefined) throw parseError;
     visit(document, {
+      // `merge: false` reads `<<` as a plain key, but electron-updater's parser merges it.
+      Pair(_key, pair) {
+        if (isScalar(pair.key) && pair.key.value === "<<") {
+          throw new Error("it uses a YAML merge key.");
+        }
+      },
       Node(_key, node) {
         if ("anchor" in node && node.anchor) throw new Error("it uses a YAML anchor.");
         if (node.tag) throw new Error("it uses an explicit YAML tag.");
