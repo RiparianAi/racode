@@ -1,5 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - tests generate throwaway signing keys.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
@@ -26,6 +29,24 @@ const placeholder = "# Empty until the key is created.\n";
 
 describe("resolveRiparianUpdateBuildConfig", () => {
   const repoRoot = "/repo";
+
+  it("runs the release workflow as a release build that the committed Stage keys pass", () => {
+    const root = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
+    const workflow = NodeFS.readFileSync(
+      NodePath.join(root, ".github/workflows/riparian-t3code-release.yml"),
+      "utf8",
+    );
+    expect(workflow).toMatch(/^env:\n(?: {2}.*\n)*? {2}RIPARIAN_RELEASE: "1"$/mu);
+    for (const edition of ["cloud", "onprem"] as const) {
+      const config = resolveRiparianUpdateBuildConfig({
+        env: { RIPARIAN_RELEASE: "1" },
+        edition,
+        repoRoot: root,
+      });
+      expect(config.updatePublicKeys.length).toBeGreaterThan(0);
+      expect(config.releasePublicKeys.length).toBeGreaterThan(0);
+    }
+  });
 
   it("fails a release build closed on empty committed key files", () => {
     const readFile = files({

@@ -27,6 +27,10 @@ permissions:
   actions: read
   contents: write
 
+env:
+  # Bakes in only the committed update keys, and fails the build without them.
+  RIPARIAN_RELEASE: "1"
+
 jobs:
   build_bundle:
     name: Build JS bundle
