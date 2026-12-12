@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian fork tests using Layer.mock
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -357,6 +358,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             Layer.mergeAll(
               ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
               Layer.fresh(TestConsole.layer),
+              FetchHttpClient.layer,
             ),
           ),
         ),

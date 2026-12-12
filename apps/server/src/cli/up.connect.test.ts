@@ -186,6 +186,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               Layer.mergeAll(
                 ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
                 Layer.fresh(TestConsole.layer),
+                FetchHttpClient.layer,
               ),
             ),
           );
@@ -247,6 +248,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               Layer.mergeAll(
                 ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
                 Layer.fresh(TestConsole.layer),
+                FetchHttpClient.layer,
               ),
             ),
           );
@@ -314,6 +316,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
                   ConfigProvider.fromEnv({ env: { T3CODE_DEV_MANAGED_POLICY_PATH: policyPath } }),
                 ),
                 Layer.fresh(TestConsole.layer),
+                FetchHttpClient.layer,
               ),
             ),
             Effect.exit,
@@ -380,6 +383,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               Layer.mergeAll(
                 ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
                 Layer.fresh(TestConsole.layer),
+                FetchHttpClient.layer,
               ),
             ),
             Effect.ensuring(Effect.sync(() => writeSpy.mockRestore())),
@@ -455,6 +459,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               Layer.mergeAll(
                 ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
                 Layer.fresh(TestConsole.layer),
+                FetchHttpClient.layer,
               ),
             ),
             Effect.ensuring(Effect.sync(() => writeSpy.mockRestore())),
@@ -550,6 +555,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             Layer.mergeAll(
               ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
               Layer.fresh(TestConsole.layer),
+              FetchHttpClient.layer,
             ),
           ),
           Effect.exit,
