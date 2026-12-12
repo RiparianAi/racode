@@ -48,6 +48,26 @@ describe("resolveRiparianUpdateBuildConfig", () => {
     }
   });
 
+  it("runs every desktop and CLI build the release workflow calls as a release build", () => {
+    const root = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../../..");
+    const read = (name: string) =>
+      NodeFS.readFileSync(NodePath.join(root, ".github/workflows", name), "utf8");
+    const desktop = read("release-desktop.yml");
+    expect(desktop).toMatch(
+      /^ {6}riparian_release:\n {8}required: false\n {8}default: false\n {8}type: boolean$/mu,
+    );
+    expect(desktop).toMatch(
+      /^ {2}build:\n(?: {4}.*\n)*? {4}env:\n(?: {6}.*\n)*? {6}RIPARIAN_RELEASE: \$\{\{ inputs\.riparian_release && '1' \|\| '' \}\}$/mu,
+    );
+    const calls = read("riparian-t3code-release.yml")
+      .split(/^ {4}uses: \.\/\.github\/workflows\/release-desktop\.yml\n/mu)
+      .slice(1);
+    expect(calls).toHaveLength(4);
+    for (const call of calls) {
+      expect(call).toMatch(/^ {4}with:\n(?: {6}.*\n)*? {6}riparian_release: true$/mu);
+    }
+  });
+
   it("fails a release build closed on empty committed key files", () => {
     const readFile = files({
       [desktopUpdateKeyPath(repoRoot, "stage")]: placeholder,
