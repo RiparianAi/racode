@@ -345,7 +345,7 @@ bad_release "a SHA256SUMS signature from another key is refused" "doesn't verify
 bad_release "a tampered SHA256SUMS is refused" "doesn't verify" "printf '%064d  extra\n' 0 >> SHA256SUMS"
 bad_release "an empty signature is refused" "isn't a base64 signature" ": > SHA256SUMS.sig"
 bad_release "a missing signature is refused" "has no SHA256SUMS.sig" "rm SHA256SUMS.sig"
-bad_release "a tampered asset is refused" "doesn't match its SHA256SUMS" "printf x >> RA-Code-Nightly-x86_64.AppImage"
+bad_release "a tampered asset is refused" "doesn't match its SHA256SUMS" "printf x >> RA-Code-x86_64.AppImage"
 bad_release "an unlisted file is refused" "1-to-1" "printf x > RA-Code-extra.bin"
 bad_release "a dot file is refused" "dot file" "printf x > .hidden"
 bad_release "an install script is refused" "install.sh" "printf x > install.sh"
