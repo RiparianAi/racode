@@ -338,8 +338,8 @@ const REQUIRED_SCOPES = "actions:read,repo:write";
 export function installHint(policy: RiparianEndpointPolicy): string {
   const origin = policy.onPrem ? policyOrigin(policy) : null;
   return policy.onPrem
-    ? `Install the Riparian CLI (\`ra\`) from ${origin ?? "your Riparian server"}/releases/cli/, then sign in with \`ra auth login${origin ? ` --host ${origin}` : ""} --with-token\`.`
-    : "Install the Riparian CLI (`ra`) from https://app.riparian.ai/releases/cli/, then sign in with `ra auth login --with-token`.";
+    ? `Install the RiparianAi CLI (\`ra\`) from ${origin ?? "your Riparian server"}/releases/cli/, then sign in with \`ra auth login${origin ? ` --host ${origin}` : ""} --with-token\`.`
+    : "Install the RiparianAi CLI (`ra`) from https://app.riparian.ai/releases/cli/, then sign in with `ra auth login --with-token`.";
 }
 
 /** How to sign in for this edition, naming the token scopes RA Code needs. */

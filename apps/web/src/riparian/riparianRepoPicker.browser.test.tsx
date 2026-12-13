@@ -138,7 +138,7 @@ vi.mock("../state/query", async (original) => ({
         sourceControlProviders: [
           {
             kind: "riparian",
-            label: "Riparian",
+            label: "RiparianAi",
             executable: "ra",
             status: "available",
             version: Option.none(),
@@ -166,7 +166,7 @@ const listed = (repositories = REPOSITORIES) => ({ provider: "riparian", reposit
 
 async function openRiparianStep() {
   await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("Riparian repository", { exact: true }).click();
+  await page.getByText("RiparianAi repository", { exact: true }).click();
 }
 
 function setup(listing: unknown = listed()) {
@@ -239,6 +239,6 @@ it("shows no rows while the list loads, and none after going back", async () => 
   await page.getByRole("combobox").fill("");
   await userEvent.keyboard("{Backspace}");
   state.listing = listed();
-  await expect.element(page.getByText("Riparian repository", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("RiparianAi repository", { exact: true })).toBeVisible();
   await expect.element(page.getByText("acme/web", { exact: true })).not.toBeInTheDocument();
 });

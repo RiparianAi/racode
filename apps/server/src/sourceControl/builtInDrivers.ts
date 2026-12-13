@@ -23,7 +23,7 @@ import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 export class SourceControlDrivers extends Context.Service<
   SourceControlDrivers,
   {
-    /** In the shared registry's order, which is the order hosts are listed and probed in. */
+    /** In the shared registry's order, except RiparianAi first: the order hosts are listed and probed in. */
     readonly kinds: ReadonlyArray<SourceControlProviderKind>;
     /** Null for a kind this server has no driver for. */
     readonly get: (
@@ -60,6 +60,12 @@ const DRIVERS: Readonly<Record<string, DriverImport>> = {
   bitbucket: () => import("@t3tools/source-control-bitbucket/server/driver"),
   "azure-devops": () => import("@t3tools/source-control-azure-devops/server/driver"),
 };
+
+/**
+ * RA Code lists RiparianAi first. Only the listing moves: the registry's own order still makes
+ * GitHub the fallback for a repository with an unknown host.
+ */
+const LISTED_FIRST = "riparian";
 
 /** Drivers offered only while their feature flag is on. */
 const FLAGGED_DRIVERS: Readonly<Record<string, "tanstackSource">> = {
@@ -109,7 +115,11 @@ export const make = Effect.gen(function* () {
         : [[kind, { kind, load }] as const];
     }),
   );
-  const kinds = [...drivers.keys()];
+  const registered = [...drivers.keys()];
+  const kinds = [
+    ...registered.filter((kind) => kind === LISTED_FIRST),
+    ...registered.filter((kind) => kind !== LISTED_FIRST),
+  ];
 
   return SourceControlDrivers.of({
     kinds,

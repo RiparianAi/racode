@@ -20,7 +20,7 @@ const state = vi.hoisted(() => ({
 }));
 
 const ON_PREM_INSTALL =
-  "Install the Riparian CLI (`ra`) from https://git.corp.example/releases/cli/, then sign in with `ra auth login --host https://git.corp.example --with-token`.";
+  "Install the RiparianAi CLI (`ra`) from https://git.corp.example/releases/cli/, then sign in with `ra auth login --host https://git.corp.example --with-token`.";
 
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -57,7 +57,7 @@ vi.mock(import("../../state/query"), async (original) => ({
             : [
                 {
                   kind: "riparian",
-                  label: "Riparian",
+                  label: "RiparianAi",
                   executable: "ra",
                   status: riparian.status,
                   version: Option.none(),
@@ -143,12 +143,12 @@ it("shows the verified tenant once signed in, and no token field", async () => {
     status: "available",
     auth: { status: "authenticated", account: "corp" },
   });
-  await expect.element(screen.getByText("Riparian", { exact: true })).toBeVisible();
+  await expect.element(screen.getByText("RiparianAi", { exact: true })).toBeVisible();
   await expect.element(screen.getByText(/Authenticated as/u)).toBeVisible();
   await expect.element(screen.getByLabelText(/token/iu)).not.toBeInTheDocument();
 });
 
-it("offers Riparian by default and turns it off from its switch", async () => {
+it("offers RiparianAi by default and turns it off from its switch", async () => {
   const mutate = vi.fn(async () => ({ _tag: "Success", value: {} }));
   await vi.mocked(atomCommands.useAtomCommand).withImplementation(
     () => mutate as never,
@@ -158,7 +158,7 @@ it("offers Riparian by default and turns it off from its switch", async () => {
         auth: { status: "authenticated", account: "corp" },
       });
       const toggle = screen.getByRole("switch", {
-        name: "Offer Riparian when adding or publishing a project",
+        name: "Offer RiparianAi when adding or publishing a project",
       });
       await expect.element(toggle).toBeChecked();
       await toggle.click();

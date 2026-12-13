@@ -75,12 +75,15 @@ it.effect(
     return Effect.gen(function* () {
       const scope = yield* Scope.make();
       const drivers = yield* BuiltInDrivers.make.pipe(Effect.provideService(Scope.Scope, scope));
-      assert.deepStrictEqual(
-        drivers.kinds,
-        sourceControlDefinitions.definitions
+      // RiparianAi is listed first; every other host keeps the shared registry's order.
+      assert.deepStrictEqual(drivers.kinds, [
+        kind("riparian"),
+        ...sourceControlDefinitions.definitions
           .map(({ kind }) => kind)
-          .filter((kind) => kind !== "tanstack-source"),
-      );
+          .filter((kind) => kind !== "tanstack-source" && kind !== "riparian"),
+      ]);
+      assert.strictEqual(drivers.kinds[1], kind("github"));
+      assert.strictEqual(sourceControlDefinitions.get(undefined).kind, kind("github"));
       assert.deepStrictEqual(drivers.loaded(), []);
       assert.strictEqual(yield* drivers.get(kind("tanstack-source")), null);
       assert.strictEqual(yield* drivers.get(kind("missing")), null);

@@ -154,7 +154,7 @@ describe("Riparian discovery", () => {
         refine("https://other.example/corp/api.git"),
       ]).pipe(harness.provide);
       assert.deepStrictEqual(results, [
-        { kind: RIPARIAN_KIND, name: "Riparian", baseUrl: "https://git.corp.example" },
+        { kind: RIPARIAN_KIND, name: "RiparianAi", baseUrl: "https://git.corp.example" },
         null,
         null,
       ]);
@@ -293,7 +293,7 @@ describe("Riparian source control provider", () => {
             context: {
               provider: {
                 kind: RIPARIAN_KIND,
-                name: "Riparian",
+                name: "RiparianAi",
                 baseUrl: "https://app.riparian.ai",
               },
               remoteName: "origin",

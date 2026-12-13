@@ -31,10 +31,10 @@ import {
 import * as RiparianCli from "./RiparianCli.ts";
 
 const isRiparianCliError = Schema.is(RiparianCli.RiparianCliError);
-const LABEL = "Riparian";
+const LABEL = "RiparianAi";
 const DISCOVERY_TIMEOUT = "10 seconds";
 
-const PULL_REQUESTS_UNSUPPORTED = "Riparian pull requests are not available in RA Code yet.";
+const PULL_REQUESTS_UNSUPPORTED = "RiparianAi pull requests are not available in RA Code yet.";
 
 const FAILURE_REASONS: Partial<
   Record<RiparianCli.RiparianCliError["reason"], SourceControlFailureReason>
@@ -254,7 +254,7 @@ export const make = Effect.gen(function* () {
           ...(isRiparianCliError(cause) && FAILURE_REASONS[cause.reason]
             ? { reason: FAILURE_REASONS[cause.reason] }
             : {}),
-          detail: isRiparianCliError(cause) ? cause.detail : "Riparian operation failed.",
+          detail: isRiparianCliError(cause) ? cause.detail : "RiparianAi operation failed.",
           cause,
         }),
     );
@@ -269,7 +269,7 @@ export const make = Effect.gen(function* () {
       return yield* invalidInput(
         operation,
         cwd,
-        "Enter a Riparian repository as `name`, `tenant/name`, or its clone URL.",
+        "Enter a RiparianAi repository as `name`, `tenant/name`, or its clone URL.",
       );
     }
     const { host, repositories } = yield* cli.listRepositories({ cwd });
@@ -355,7 +355,7 @@ export const make = Effect.gen(function* () {
           return yield* invalidInput(
             "createRepository",
             input.cwd,
-            "Riparian repositories are private to your workspace. Choose private visibility.",
+            "RiparianAi repositories are private to your workspace. Choose private visibility.",
           );
         }
         const parsed = parseRepositoryInput(input.repository);
@@ -377,8 +377,8 @@ export const make = Effect.gen(function* () {
               "createRepository",
               input.cwd,
               tenant === null
-                ? "RA Code could not verify your Riparian workspace. Enter only the repository name."
-                : `Riparian repositories belong to your workspace, ${tenant}. Enter only the repository name.`,
+                ? "RA Code could not verify your RiparianAi workspace. Enter only the repository name."
+                : `RiparianAi repositories belong to your workspace, ${tenant}. Enter only the repository name.`,
             );
           }
         }
