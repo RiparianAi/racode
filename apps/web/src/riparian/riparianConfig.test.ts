@@ -92,9 +92,9 @@ describe("riparianConfig", () => {
 
   it("falls back to Riparian install scripts and RA Code releases without a configured host", () => {
     expect(resolveRiparianInstallCommands("t3 connect")).toEqual({
-      unixInstall: "curl -fsSL https://app.riparianai.dev/releases/t3code/install.sh | sh",
-      windowsInstall: "irm https://app.riparianai.dev/releases/t3code/install.ps1 | iex",
-      command: "t3 connect",
+      unixInstall: "curl -fsSL https://app.riparianai.dev/releases/racode/install.sh | sh",
+      windowsInstall: "irm https://app.riparianai.dev/releases/racode/install.ps1 | iex",
+      command: "racode connect",
     });
     expect(resolveRiparianDesktopDownloadUrl()).toBe(
       "https://github.com/RiparianAi/racode/releases",
@@ -111,9 +111,9 @@ describe("riparianConfig", () => {
     });
 
     expect(resolveRiparianInstallCommands("t3 serve")).toEqual({
-      unixInstall: "curl -fsSL https://riparian.customer.internal/releases/t3code/install.sh | sh",
-      windowsInstall: "irm https://riparian.customer.internal/releases/t3code/install.ps1 | iex",
-      command: "t3 serve",
+      unixInstall: "curl -fsSL https://riparian.customer.internal/releases/racode/install.sh | sh",
+      windowsInstall: "irm https://riparian.customer.internal/releases/racode/install.ps1 | iex",
+      command: "racode serve",
     });
     expect(resolveRiparianDesktopDownloadUrl()).toBe("https://downloads.customer.internal/racode");
   });
@@ -123,9 +123,9 @@ describe("riparianConfig", () => {
     vi.stubEnv("VITE_RIPARIAN_INSTALL_BASE_URL", "https://app.riparianai.dev/");
 
     expect(resolveRiparianInstallCommands("t3 connect")).toEqual({
-      unixInstall: "curl -fsSL https://app.riparianai.dev/releases/t3code/install.sh | sh",
-      windowsInstall: "irm https://app.riparianai.dev/releases/t3code/install.ps1 | iex",
-      command: "T3CODE_RELAY_URL=https://relay.riparianai.dev t3 connect",
+      unixInstall: "curl -fsSL https://app.riparianai.dev/releases/racode/install.sh | sh",
+      windowsInstall: "irm https://app.riparianai.dev/releases/racode/install.ps1 | iex",
+      command: "T3CODE_RELAY_URL=https://relay.riparianai.dev racode connect",
     });
     expect(resolveRiparianDesktopDownloadUrl()).toBe("https://app.riparianai.dev/");
   });
@@ -180,7 +180,7 @@ describe("riparianConfig", () => {
     expect(resolveCloudPublicConfig().clerkPublishableKey).toBeNull();
   });
 
-  it("gives an On-Prem t3 connect command that signs in to Riparian and pairs over the LAN", () => {
+  it("gives an On-Prem racode connect command that signs in to Riparian and pairs over the LAN", () => {
     vi.stubGlobal("window", {
       location: new URL("http://192.168.1.50:8080/"),
       __RIPARIAN_CONFIG__: {
@@ -193,7 +193,7 @@ describe("riparianConfig", () => {
     expect(resolveRiparianInstallCommands("t3 connect").command).toBe(
       "RIPARIAN_AUTH_MODE=riparian RIPARIAN_AUTH_BASE_URL=http://192.168.1.50:8080 " +
         "T3CODE_RELAY_URL=http://192.168.1.50:8091 T3CODE_SELF_HOSTED_RELAY=1 " +
-        "T3CODE_CONNECT_ENDPOINT_URL=http://<this-machine-ip>:3773 t3 up --connect --lan",
+        "T3CODE_CONNECT_ENDPOINT_URL=http://<this-machine-ip>:3773 racode up --connect --lan",
     );
   });
 });

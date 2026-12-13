@@ -141,8 +141,8 @@ export function resolveRiparianInstallCommands(baseCommand: string): RiparianIns
   const cfg = resolveRiparianConfig();
   const installBaseUrl = resolveInstallBaseUrl(cfg);
 
-  let command = baseCommand;
-  if (baseCommand.trim() === "t3 connect" && cfg.relayUrl) {
+  let command = baseCommand.trim().replace(/^t3(?=\s|$)/u, "racode");
+  if (command === "racode connect" && cfg.relayUrl) {
     if (cfg.authMode === "riparian") {
       // Signs in to this Riparian server and pairs over a LAN/VPN address other devices can reach.
       command = [
@@ -151,23 +151,23 @@ export function resolveRiparianInstallCommands(baseCommand: string): RiparianIns
         `T3CODE_RELAY_URL=${cfg.relayUrl}`,
         "T3CODE_SELF_HOSTED_RELAY=1",
         `T3CODE_CONNECT_ENDPOINT_URL=${ON_PREM_ENDPOINT_PLACEHOLDER}`,
-        "t3 up --connect --lan",
+        "racode up --connect --lan",
       ].join(" ");
     } else if (cfg.relayUrl !== "https://relay.t3.codes") {
-      command = `T3CODE_RELAY_URL=${cfg.relayUrl} t3 connect`;
+      command = `T3CODE_RELAY_URL=${cfg.relayUrl} racode connect`;
     }
   }
 
   if (!installBaseUrl) {
     return {
-      unixInstall: `curl -fsSL ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/t3code/install.sh | sh`,
-      windowsInstall: `irm ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/t3code/install.ps1 | iex`,
+      unixInstall: `curl -fsSL ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/racode/install.sh | sh`,
+      windowsInstall: `irm ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/racode/install.ps1 | iex`,
       command,
     };
   }
   return {
-    unixInstall: `curl -fsSL ${installBaseUrl}/releases/t3code/install.sh | sh`,
-    windowsInstall: `irm ${installBaseUrl}/releases/t3code/install.ps1 | iex`,
+    unixInstall: `curl -fsSL ${installBaseUrl}/releases/racode/install.sh | sh`,
+    windowsInstall: `irm ${installBaseUrl}/releases/racode/install.ps1 | iex`,
     command,
   };
 }

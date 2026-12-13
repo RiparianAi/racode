@@ -5,7 +5,7 @@ export const RIPARIAN_PRIVACY_POLICY_URL = "https://riparian.ai/privacy";
 export const RIPARIAN_TERMS_URL = "https://riparian.ai/terms";
 export const RIPARIAN_MOBILE_APP_URL = "https://riparian.ai";
 export const RIPARIAN_SUPPORT_URL = "https://riparian.ai/#contact";
-// Serves /releases/t3code/install.{sh,ps1}; switch to app.riparian.ai at the V2 production cutover.
+// Serves /releases/racode/install.{sh,ps1}; switch to app.riparian.ai at the V2 production cutover.
 export const RIPARIAN_DEFAULT_INSTALL_BASE_URL = "https://app.riparianai.dev";
 export const RIPARIAN_RELEASE_REPOSITORY = "RiparianAi/racode";
 export const RIPARIAN_REPO_URL = `https://github.com/${RIPARIAN_RELEASE_REPOSITORY}`;
@@ -48,8 +48,9 @@ const BRAND_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 export function rebrandCustomerText(text: string): string {
-  if (!text.includes("T3")) return text;
-  let result = text;
+  if (text === "t3") return "racode";
+  if (!text.includes("T3") && !text.includes("`t3 ")) return text;
+  let result = text.replace(/`t3 (?=connect\b|serve\b|up\b|pair\b)/g, "`racode ");
   for (const [pattern, replacement] of BRAND_REPLACEMENTS) {
     result = result.replace(pattern, replacement);
   }

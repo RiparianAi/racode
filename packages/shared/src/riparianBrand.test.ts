@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { rebrandCustomerText, rebrandTranslationCatalog } from "./riparianBrand.ts";
 
 describe("riparianBrand", () => {
-  it("rebrands customer-facing T3 product names to RA while preserving CLI/env identifiers", () => {
+  it("rebrands customer-facing T3 product names to RA while preserving environment variables", () => {
     expect(rebrandCustomerText("Start T3 Code on your computer.")).toBe(
       "Start RA Code on your computer.",
     );
@@ -17,7 +17,7 @@ describe("riparianBrand", () => {
       "RiparianAi’ liability is limited.",
     );
     expect(rebrandCustomerText("Run `t3 connect` with T3CODE_RELAY_URL set.")).toBe(
-      "Run `t3 connect` with T3CODE_RELAY_URL set.",
+      "Run `racode connect` with T3CODE_RELAY_URL set.",
     );
   });
 
@@ -85,9 +85,11 @@ describe("riparianBrand", () => {
     }
   });
 
-  it("leaves T3 Chat, the t3 CLI, T3CODE_* variables and t3.json untouched", () => {
+  it("preserves T3 Chat, T3CODE_* variables and t3.json in CLI instructions", () => {
     const preserved = "Link T3 Chat, run `t3 serve` with T3CODE_HOME and edit t3.json.";
-    expect(rebrandCustomerText(preserved)).toBe(preserved);
+    expect(rebrandCustomerText(preserved)).toBe(
+      "Link T3 Chat, run `racode serve` with T3CODE_HOME and edit t3.json.",
+    );
   });
 
   it("rebrands nested translation catalog entries without mutating unrelated branches", () => {

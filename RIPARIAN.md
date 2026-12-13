@@ -16,7 +16,7 @@ This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — Ripar
    - Riparian's self-hosted / air-gapped relay is implemented in Go + Postgres inside the companion `RiparianAi/riparian` repository (`internal/relay/`, `internal/ripariancmd/relay.go`).
 4. **Support both Cloud and On-Prem / Air-Gapped modes.**
    - **Cloud mode (`authMode: "clerk"`)**: upstream Clerk + relay flow must continue working unchanged.
-   - **On-Prem mode (`authMode: "riparian"`)**: runtime `window.__RIPARIAN_CONFIG__` (injected by `docker/t3code-web-entrypoint.sh` into `/config.js`) switches web/mobile/server to Riparian local auth (`GET /api/v1/auth/relay-token`), private-network Go On-Prem Relay URLs, and customer-hosted `/releases/t3code/install.{sh,ps1}` + `/releases/` download links with zero Clerk/Cloudflare/PlanetScale calls.
+   - **On-Prem mode (`authMode: "riparian"`)**: runtime `window.__RIPARIAN_CONFIG__` (injected by `docker/t3code-web-entrypoint.sh` into `/config.js`) switches web/mobile/server to Riparian local auth (`GET /api/v1/auth/relay-token`), private-network Go On-Prem Relay URLs, and customer-hosted `/releases/racode/install.{sh,ps1}` + `/releases/` download links with zero Clerk/Cloudflare/PlanetScale calls.
    - **On-Prem `t3 connect` (any On-Prem edition signal in `packages/shared/src/riparianEdition.ts`, such as `RIPARIAN_AUTH_MODE=riparian`)**: the CLI signs in with Riparian's device flow (`POST /api/v1/auth/device/{start,token}`, approved at `<server>/auth/device`), keeps a relay-only `rip_drt_` refresh token bound to that server and relay, and pairs with the Go relay over a LAN/VPN endpoint instead of a Cloudflare tunnel. Riparian logic lives in `apps/server/src/cloud/riparianCliAuth.ts`, with small seams in `publicConfig.ts`, `CliTokenManager.ts`, `CloudLink.ts`, `cli/connect.ts` and `cli/up.ts`:
 
      ```sh
@@ -107,10 +107,12 @@ Stage serves `/releases/t3code/stable/` from `t3code/stable/CURRENT.json` once `
 
 ### Verify Stage
 
+Customers install and run `racode`. Riparian maps public `/releases/racode/racode-*` archives to the original `t3-*` names in signed checksum lists. The `t3code` storage prefix, original URLs and executable remain compatible with earlier installations.
+
 After a nightly run, deploy Stage from `RiparianAi/riparian` (`./scripts/deploy.sh --env stage`), then:
 
 ```sh
-base=https://app.riparianai.dev/releases/t3code/nightly
+base=https://app.riparianai.dev/releases/racode/nightly
 tmp="$(mktemp -d)"; cd "$tmp"
 for f in latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml SHA256SUMS; do
   curl -fsS "$base/$f" -o "$f" && curl -fsS "$base/$f.sig" -o "$f.sig"
@@ -120,10 +122,10 @@ node "$REPO/scripts/riparian/sign-update-manifests.mjs" verify --dir . --edition
 tr -d '\r\n ' < SHA256SUMS.sig | openssl base64 -d -A > SHA256SUMS.sig.bin
 openssl dgst -sha256 -verify "$REPO/apps/server/keys/stage.pub" -signature SHA256SUMS.sig.bin SHA256SUMS
 bin="$(mktemp -d)"
-curl -fsSL "$base/install.sh" | HOME="$(mktemp -d)" T3CODE_BIN_DIR="$bin" sh && "$bin/t3" --version
+curl -fsSL "$base/install.sh" | HOME="$(mktemp -d)" RACODE_BIN_DIR="$bin" sh && "$bin/racode" --version
 ```
 
-`$REPO` is this repository's checkout. Check `https://app.riparianai.dev/releases/t3code/install.sh` and both `install.ps1` the same way.
+`$REPO` is this repository's checkout. Check `https://app.riparianai.dev/releases/racode/install.sh` and both `install.ps1` the same way.
 
 ### Roll back
 
@@ -133,7 +135,7 @@ curl -fsSL "$base/install.sh" | HOME="$(mktemp -d)" T3CODE_BIN_DIR="$bin" sh && 
 
 ## Companion Repository & Container Build
 
-- **Companion repo**: `RiparianAi/riparian` (hosts Riparian local auth, `/api/v1/auth/relay-token`, Go On-Prem Relay, `/releases/t3code/install.{sh,ps1}`, and `deploy/onprem/compose.yaml` / `deploy/airgap/compose.yaml`).
+- **Companion repo**: `RiparianAi/riparian` (hosts Riparian local auth, `/api/v1/auth/relay-token`, Go On-Prem Relay, `/releases/racode/install.{sh,ps1}`, and `deploy/onprem/compose.yaml` / `deploy/airgap/compose.yaml`).
 - **Web container**: `docker build -f docker/t3code-web.Dockerfile -t riparian/t3code-web:dev .` serves the static web bundle via Caddy on port `80` and generates `/config.js` at startup from `RIPARIAN_AUTH_MODE`, `RIPARIAN_AUTH_BASE_URL`, and `RIPARIAN_RELAY_URL`.
 - **CI runner note**: Upstream workflows in `.github/workflows/ci.yml` target `blacksmith-*` self-hosted runners that are not provisioned on `RiparianAi/racode`, so those jobs will remain queued on fork PRs until replaced or supplemented by a fork workflow on `ubuntu-latest`. Verify typecheck and tests locally (or via the `builder` stage of `docker/t3code-web.Dockerfile`) before merging.
 
