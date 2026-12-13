@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
+import { InstallT3Commands } from "../components/InstallT3Commands";
 import { showBootError } from "../lib/bootError";
 import { LabsSettingsPanel } from "../components/settings/LabsSettingsPanel";
 import { SettingsScopeProvider } from "../components/settings/SettingsScopeContext";
@@ -21,6 +22,15 @@ function renderedCopy(root: ParentNode): string {
 }
 
 describe("RA Code branding in the rendered UI", () => {
+  it.each(["en", "de", "ja"])("uses racode for setup and PATH guidance in %s", async (locale) => {
+    await using screen = await render(<InstallT3Commands command="t3 connect" />, { locale });
+    const copy = renderedCopy(screen.container);
+    expect(copy).toContain("/releases/racode/install.sh");
+    expect(copy).toContain("/releases/racode/install.ps1");
+    expect(copy).toContain("racode connect");
+    expect(copy).not.toMatch(/\bt3\b/u);
+  });
+
   it.each(["en", "sv", "de", "ja"])("names Riparian in Labs settings in %s", async (locale) => {
     await using screen = await render(
       <SettingsScopeProvider search={{}} onChange={() => {}}>

@@ -653,6 +653,15 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     version: input.version,
   });
 
+  // Retain the executable used by existing installations and their signed updates.
+  const launcher = path.join(contentDir, input.platform === "win" ? "racode.cmd" : "racode");
+  if (input.platform === "win") {
+    yield* fs.writeFileString(launcher, '@echo off\r\n"%~dp0t3.exe" %*\r\n');
+  } else {
+    yield* fs.writeFileString(launcher, '#!/bin/sh\nexec "$(dirname "$0")/t3" "$@"\n');
+    yield* fs.chmod(launcher, 0o755);
+  }
+
   const executablePath = path.join(contentDir, executableName);
   if (input.platform === "linux") {
     yield* bundleLinuxLibatomic({ repoRoot, contentDir, executablePath });
