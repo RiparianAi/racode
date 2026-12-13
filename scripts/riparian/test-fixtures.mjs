@@ -95,9 +95,8 @@ export function writeCliArchive(
 }
 
 /** The installers each platform build writes, by electron-builder's names for an edition. */
-export function installersFor(build, version, channel, prefix = "RA-Code") {
-  const appImage = (arch) =>
-    channel === "nightly" ? `${prefix}-Nightly-${arch}.AppImage` : `${prefix}-${arch}.AppImage`;
+export function installersFor(build, version, _channel, prefix = "RA-Code") {
+  const appImage = (arch) => `${prefix}-${arch}.AppImage`;
   switch (build.desktop) {
     case "desktop-mac-arm64":
       return {

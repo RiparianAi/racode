@@ -120,6 +120,7 @@
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
         "src/riparian/clerkCompat.tsx!",
+        "src/riparian/gtCompat.tsx!",
         "src/riparian/clerkCompat.onprem.tsx!",
         "src/riparian/clerkElectronStub.ts!",
       ],

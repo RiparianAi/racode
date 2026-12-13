@@ -367,7 +367,13 @@ function AboutVersionSection() {
     <>
       <SettingsRow
         id={setting("app-version").id}
-        title={<AboutVersionTitle />}
+        title={
+          <AboutVersionTitle
+            channel={
+              hasDesktopBridge ? channelSwitchLabel(selectedUpdateChannel, messages) : undefined
+            }
+          />
+        }
         description={description}
         managed={updatesDenial}
         control={

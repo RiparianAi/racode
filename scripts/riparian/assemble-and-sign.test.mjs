@@ -71,7 +71,7 @@ NodeTest.test(
     NodeAssert.ok(!files.includes("latest-win-x64.yml"));
     NodeAssert.ok(!files.some((name) => name.startsWith("nightly")));
     NodeAssert.ok(files.includes("RA-Code-0.1.16-nightly.20261212.3-x64.exe.blockmap"));
-    NodeAssert.ok(files.includes("RA-Code-Nightly-x86_64.AppImage"));
+    NodeAssert.ok(files.includes("RA-Code-x86_64.AppImage"));
     NodeAssert.ok(!files.includes("ignored.js"));
     NodeAssert.equal(databaseMigration, TEST_DATABASE_MIGRATION);
     for (const platform of PLATFORM_BUILDS) {
@@ -266,16 +266,14 @@ NodeTest.test(
     );
     const root = downloaded();
     NodeFS.appendFileSync(
-      NodePath.join(root, "desktop-linux-x64", "RA-Code-Nightly-x86_64.AppImage"),
+      NodePath.join(root, "desktop-linux-x64", "RA-Code-x86_64.AppImage"),
       "tampered",
     );
     NodeAssert.throws(() => assemble(root), /doesn't match the sha512 latest-linux.yml gives it/);
     NodeAssert.throws(
       () =>
         assemble(
-          rewrite((text) =>
-            text.replaceAll("RA-Code-Nightly-x86_64.AppImage", "RA-Code-missing.AppImage"),
-          ),
+          rewrite((text) => text.replaceAll("RA-Code-x86_64.AppImage", "RA-Code-missing.AppImage")),
         ),
       /isn't an installer in the release/,
     );

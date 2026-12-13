@@ -76,7 +76,7 @@ export function normalizeRiparianServerUrl(raw: string): string | null {
 export interface RiparianEditionIdentity {
   readonly edition: RiparianEdition;
   readonly authMode: "clerk" | "riparian";
-  /** Product name before any stage label, such as `RA Code On-Prem (Nightly)`. */
+  /** Installed product name, shared across update channels. */
   readonly baseName: string;
   readonly appId: string;
   readonly devAppId: string;

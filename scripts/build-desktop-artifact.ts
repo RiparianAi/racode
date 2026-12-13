@@ -2668,12 +2668,11 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
   yield* generateMacIconSet(sourcePng, iconIcnsPath, tmpRoot, path, verbose);
 });
 
-export type DesktopDmgBackgroundVariant = `${"" | "onprem-"}${"latest" | "nightly"}`;
+export type DesktopDmgBackgroundVariant = "latest" | "onprem-latest";
 
-export const resolveDesktopDmgBackgroundVariant = (
-  channel: "latest" | "nightly",
+const resolveDesktopDmgBackgroundVariant = (
   edition: RiparianEdition,
-): DesktopDmgBackgroundVariant => (edition === "onprem" ? `onprem-${channel}` : channel);
+): DesktopDmgBackgroundVariant => (edition === "onprem" ? "onprem-latest" : "latest");
 
 export const stageDesktopDmgBackground = Effect.fn("stageDesktopDmgBackground")(function* (
   stageResourcesDir: string,
@@ -2908,22 +2907,6 @@ export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
   return resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
 }
 
-export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
-  if (resolveDesktopUpdateChannel(version) === "nightly") {
-    return {
-      macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
-      linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
-    };
-  }
-
-  return {
-    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
-    linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
-    windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
-  };
-}
-
 export function resolveMockUpdateServerUrl(mockUpdateServerPort: number | undefined): string {
   return `http://localhost:${mockUpdateServerPort ?? 3000}`;
 }
@@ -2939,20 +2922,12 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
-export function resolveDesktopProductName(
-  version: string,
-  edition: RiparianEdition = "cloud",
-): string {
-  const baseName = getRiparianEditionIdentity(edition).baseName;
-  return resolveDesktopUpdateChannel(version) === "nightly" ? `${baseName} (Nightly)` : baseName;
-}
-
 /** The primary executable electron-builder names after `productName` on Windows. */
 export function resolveWindowsAppExecutableName(
-  version: string,
+  _version: string,
   edition: RiparianEdition = "cloud",
 ): string {
-  return `${resolveDesktopProductName(version, edition)}.exe`;
+  return `${getRiparianEditionIdentity(edition).baseName}.exe`;
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2977,7 +2952,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: identity.appId,
-    productName: resolveDesktopProductName(version, edition),
+    productName: appName,
     artifactName: `${identity.artifactPrefix}-\${version}-\${arch}.\${ext}`,
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
@@ -3085,8 +3060,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac" && target === "dmg") {
     buildConfig.dmg = {
       // Finder caches DMG backgrounds by volume name; give each installer its own.
-      title: `${resolveDesktopProductName(version, edition)} ${version} Installer`,
-      background: `dmg/dmg-background-${resolveDesktopDmgBackgroundVariant(updateChannel, edition)}.png`,
+      title: `${appName} ${version.split("-")[0]} Installer`,
+      background: `dmg/dmg-background-${resolveDesktopDmgBackgroundVariant(edition)}.png`,
       window: {
         width: 640,
         // DMG bounds include Finder's 32px title bar; keep that artwork strip clear.
@@ -3130,10 +3105,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     // electron-updater replaces an installed AppImage in place only when its name has no x.y.z version.
     if (buildConfig.publish) {
       buildConfig.appImage = {
-        artifactName:
-          updateChannel === "nightly"
-            ? `${identity.artifactPrefix}-Nightly-\${arch}.\${ext}`
-            : `${identity.artifactPrefix}-\${arch}.\${ext}`,
+        artifactName: `${identity.artifactPrefix}-\${arch}.\${ext}`,
       };
     }
     buildConfig.deb = {
@@ -4128,7 +4100,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
 
   const appVersion =
     options.version ?? resolveTaggedSourceVersion(repoRoot, serverPackageJson.version);
-  const iconAssets = resolveDesktopBuildIconAssets(appVersion);
   const commitHash = yield* resolveGitCommitHash(repoRoot);
   const mkdir = options.keepStage ? fs.makeTempDirectory : fs.makeTempDirectoryScoped;
   const stageRoot = yield* mkdir({
@@ -4257,7 +4228,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform === "mac" && options.target === "dmg") {
     yield* stageDesktopDmgBackground(
       stageResourcesDir,
-      resolveDesktopDmgBackgroundVariant(resolveDesktopUpdateChannel(appVersion), options.edition),
+      resolveDesktopDmgBackgroundVariant(options.edition),
       options.verbose,
     );
   }
@@ -4300,9 +4271,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.platform,
     stageResourcesDir,
     {
-      macIconPng: path.join(repoRoot, iconAssets.macIconPng),
-      linuxIconPng: path.join(repoRoot, iconAssets.linuxIconPng),
-      windowsIconIco: path.join(repoRoot, iconAssets.windowsIconIco),
+      macIconPng: path.join(repoRoot, BRAND_ASSET_PATHS.productionMacIconPng),
+      linuxIconPng: path.join(repoRoot, BRAND_ASSET_PATHS.productionLinuxIconPng),
+      windowsIconIco: path.join(repoRoot, BRAND_ASSET_PATHS.productionWindowsIconIco),
     },
     options.verbose,
   );

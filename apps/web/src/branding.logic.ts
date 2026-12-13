@@ -5,7 +5,7 @@ export function formatAppDisplayName(input: {
   readonly stageLabel: string;
 }): string {
   const normalized = input.stageLabel.trim().toLowerCase();
-  if (normalized === "latest" || normalized === "beta") {
+  if (normalized === "latest" || normalized === "beta" || normalized === "nightly") {
     return input.baseName;
   }
 

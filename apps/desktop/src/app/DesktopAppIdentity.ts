@@ -94,13 +94,15 @@ export const make = Effect.gen(function* () {
     const commitHash = yield* resolveAboutCommitHash;
     // Electron strips spaces but keeps parentheses in its User-Agent token, breaking Turnstile in preview sessions.
     yield* electronApp.setName(
-      environment.branding.stageLabel === "Beta"
-        ? environment.branding.baseName
-        : `${environment.branding.baseName} ${environment.branding.stageLabel}`,
+      environment.isDevelopment
+        ? `${environment.branding.baseName} Dev`
+        : environment.branding.baseName,
     );
     yield* electronApp.setAboutPanelOptions({
       applicationName: environment.displayName,
-      applicationVersion: environment.appVersion,
+      applicationVersion: environment.isDevelopment
+        ? environment.appVersion
+        : `${environment.appVersion} · ${environment.branding.stageLabel === "Nightly" ? "Nightly" : "Stable"}`,
       version: Option.getOrElse(commitHash, () => "unknown"),
     });
 

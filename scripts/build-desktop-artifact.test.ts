@@ -425,7 +425,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const dir = yield* fs.makeTempDirectoryScoped({ prefix: "racode-manifests-" });
-      const url = "RA-Code-Nightly-x86_64.AppImage";
+      const url = "RA-Code-x86_64.AppImage";
       const sha512 = NodeCrypto.createHash("sha512").update(url).digest("base64");
       const manifest = `version: 0.0.38-nightly.20261026.3740\nfiles:\n  - url: ${url}\n    sha512: ${sha512}\n    size: 1\npath: ${url}\nsha512: ${sha512}\n`;
       yield* fs.writeFileString(path.join(dir, "latest-linux.yml"), manifest);
@@ -496,7 +496,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("names updatable AppImages without a version and apart per channel", () =>
+  it.effect("keeps one updatable AppImage filename across channels", () =>
     Effect.gen(function* () {
       const appImageName = (version: string) =>
         createBuildConfig("linux", "AppImage", version, false, false, undefined, undefined).pipe(
@@ -508,9 +508,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       assert.notInclude(stable, "${version}");
       assert.notInclude(nightly, "${version}");
-      assert.notEqual(stable, nightly);
+      assert.equal(stable, nightly);
       assert.equal(stable, "RA-Code-${arch}.${ext}");
-      assert.equal(nightly, "RA-Code-Nightly-${arch}.${ext}");
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(
@@ -531,7 +530,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ] as const) {
         for (const [version, productName] of [
           ["0.0.37", "RA Code"],
-          ["0.0.38-nightly.20261026.3740", "RA Code (Nightly)"],
+          ["0.0.38-nightly.20261026.3740", "RA Code"],
         ] as const) {
           const config = yield* createBuildConfig(
             platform,
@@ -544,6 +543,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           );
           assert.equal(config.appId, "ai.riparian.racode");
           assert.equal(config.productName, productName);
+          if (platform === "mac") {
+            const dmg = config.dmg as { title: string; background: string };
+            assert.notInclude(dmg.title.toLowerCase(), "nightly");
+            assert.equal(dmg.background, "dmg/dmg-background-latest.png");
+          }
           assert.equal(config.artifactName, "RA-Code-${version}-${arch}.${ext}");
           if (platform !== "linux") continue;
           // Riparian-published AppImages drop the version so electron-updater replaces them in place.
@@ -1297,7 +1301,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           assert.equal(resolveWindowsAppExecutableName("0.0.37", "cloud"), "RA Code.exe");
           assert.equal(
             resolveWindowsAppExecutableName("0.0.38-nightly.20261026.3740", "cloud"),
-            "RA Code (Nightly).exe",
+            "RA Code.exe",
           );
           assert.equal(
             resolveWindowsAppExecutableName("0.0.37", "onprem"),

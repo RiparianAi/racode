@@ -165,30 +165,34 @@ describe("DesktopAppIdentity", () => {
     ),
   );
 
-  it.effect.each([{ stage: "Beta", environment: {} }])(
-    "uses a valid native User-Agent product name for $stage",
-    ({ environment }) => {
-      const calls: ElectronAppCalls = {
-        setAboutPanelOptions: [],
-        setDockIcon: [],
-        setName: [],
-      };
+  it.effect.each([
+    { stage: "Stable", environment: { appVersion: "1.2.3" } },
+    { stage: "Nightly", environment: { appVersion: "1.2.4-nightly.20261213.1" } },
+  ])("uses a valid native User-Agent product name for $stage", ({ environment, stage }) => {
+    const calls: ElectronAppCalls = {
+      setAboutPanelOptions: [],
+      setDockIcon: [],
+      setName: [],
+    };
 
-      return withIdentity(
-        Effect.gen(function* () {
-          const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
-          yield* identity.configure;
+    return withIdentity(
+      Effect.gen(function* () {
+        const identity = yield* DesktopAppIdentity.DesktopAppIdentity;
+        yield* identity.configure;
 
-          const runtimeName = calls.setName[0];
-          assert.isDefined(runtimeName);
-          assert.equal(runtimeName, "RA Code");
-          assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
-          assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "RA Code");
-        }),
-        { calls, environment },
-      );
-    },
-  );
+        const runtimeName = calls.setName[0];
+        assert.isDefined(runtimeName);
+        assert.equal(runtimeName, "RA Code");
+        assert.match(runtimeName.replaceAll(" ", ""), /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/);
+        assert.equal(calls.setAboutPanelOptions[0]?.applicationName, "RA Code");
+        assert.equal(
+          calls.setAboutPanelOptions[0]?.applicationVersion,
+          `${environment.appVersion} · ${stage}`,
+        );
+      }),
+      { calls, environment },
+    );
+  });
 
   it.effect("gives On-Prem its own profile and never adopts a Cloud or V1 profile", () =>
     withIdentity(
