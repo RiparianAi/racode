@@ -37,7 +37,7 @@ import {
 } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
 import {
-  BRAND_ASSET_PATHS,
+  DESKTOP_ICON_PATHS,
   resolveWebAssetBrandForChannel,
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
@@ -4267,13 +4267,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
 
+  const icons = DESKTOP_ICON_PATHS[options.edition];
   yield* assertPlatformBuildResources(
     options.platform,
     stageResourcesDir,
     {
-      macIconPng: path.join(repoRoot, BRAND_ASSET_PATHS.productionMacIconPng),
-      linuxIconPng: path.join(repoRoot, BRAND_ASSET_PATHS.productionLinuxIconPng),
-      windowsIconIco: path.join(repoRoot, BRAND_ASSET_PATHS.productionWindowsIconIco),
+      macIconPng: path.join(repoRoot, icons.macIconPng),
+      linuxIconPng: path.join(repoRoot, icons.linuxIconPng),
+      windowsIconIco: path.join(repoRoot, icons.windowsIconIco),
     },
     options.verbose,
   );
