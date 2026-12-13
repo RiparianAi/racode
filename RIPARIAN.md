@@ -245,3 +245,9 @@ The last command must return `401` with `cache-control: no-store` and `"reason":
 ### Cleanup
 
 Stop the `serve` process. Run `<cli> connect logout --base-dir "$STAGE_HOST_DIR"`, plus `<cli> service uninstall --base-dir "$STAGE_HOST_DIR"` if a service was installed. Then remove `$STAGE_HOST_DIR`, quit RA Code, and restore the moved `~/.racode` and `racode-v2` folders.
+
+## Upstream sync notes
+
+- `apps/desktop/src/app/DesktopClerk.ts` checks `appSchemePrefix` on `second-instance` to avoid prompting for a channel switch on Clerk OAuth callbacks — keep passing `environment.riparianEdition` to `ElectronProtocol.getDesktopScheme(...)` there and keep `racode://` in `DesktopClerk.test.ts`.
+- RA Code's `BootService.install` intentionally omits `allowDowngrade` (never downgrades); when upstream adds `service.install({ allowDowngrade: true })` in `apps/server/src/cloud/bootService.test.ts` for non-downgrade cases (e.g. preflight checks), drop the option.
+- On macOS, pristine `upstream/main` currently has 4 `apps/server` `effect-tsgo` errors (`WorkflowStore.ts:1128`, 3 in `packages/source-control-tanstack-source`) and 3 CLI test failures (`invocation.test.ts`, `triage.test.ts` `/var` vs `/private/var` paths) — verify against a pristine `upstream/main` worktree if still present.

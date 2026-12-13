@@ -213,7 +213,6 @@ it.effect("names RA Code in the recovery page, copied details and release links"
       yield* listen.pipe(
         Effect.provide(
           Layer.mergeAll(
-            FileSystem.layerNoop({ readFileString: () => Effect.succeed("0.1.2") }),
             Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
               appVersion: "0.1.3",
               platform: "darwin",
@@ -230,9 +229,7 @@ it.effect("names RA Code in the recovery page, copied details and release links"
               openExternal: (url: string) =>
                 Effect.suspend(() => {
                   openedUrls.push(url);
-                  return openedUrls.length === 2
-                    ? Deferred.succeed(opened, openedUrls).pipe(Effect.asVoid)
-                    : Effect.void;
+                  return Deferred.succeed(opened, openedUrls).pipe(Effect.asVoid);
                 }),
             } as unknown as ElectronShell.ElectronShell["Service"]),
             Layer.succeed(ElectronTheme.ElectronTheme, {
@@ -255,7 +252,7 @@ it.effect("names RA Code in the recovery page, copied details and release links"
       yield* SubscriptionRef.set(state.primaryBackendStartup, {
         _tag: "Failing",
         reason: "Server failed before readiness",
-        managedPolicy: false,
+        kind: "generic",
         output: "Failure details",
       });
       yield* Deferred.await(shown);
@@ -265,10 +262,8 @@ it.effect("names RA Code in the recovery page, copied details and release links"
       navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/copy");
       const details = yield* Deferred.await(copied);
       expect(details).toMatch(/^RA Code 0\.1\.3 \(darwin arm64\) could not start\./);
-      navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/reinstall");
       navigate!({ preventDefault: () => {} }, "https://startup-recovery.invalid/releases");
       expect(yield* Deferred.await(opened)).toEqual([
-        "https://github.com/RiparianAi/racode/releases",
         "https://github.com/RiparianAi/racode/releases",
       ]);
     }),

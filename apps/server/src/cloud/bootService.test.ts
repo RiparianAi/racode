@@ -388,7 +388,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       );
       db.close();
 
-      const failure = yield* Effect.flip(service.install({ allowDowngrade: true }));
+      const failure = yield* Effect.flip(service.install());
       expect(failure.message).toContain("FutureLayout");
       expect(markersAtStop).toEqual([]);
       expect(yield* fs.readFileString(statePath)).toBe(state);
