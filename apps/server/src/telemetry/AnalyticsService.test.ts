@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Tests serve requests from a real local HTTP listener.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 

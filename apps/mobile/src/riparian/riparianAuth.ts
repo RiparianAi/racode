@@ -36,13 +36,16 @@ function normalizeBaseUrl(value: string): string {
   return value.trim().replace(/\/+$/u, "");
 }
 
-function normalizeProfile(profile: Partial<RiparianMobileProfile> | null | undefined): RiparianMobileProfile {
+function normalizeProfile(
+  profile: Partial<RiparianMobileProfile> | null | undefined,
+): RiparianMobileProfile {
   if (!profile || profile.mode !== "riparian") {
     return DEFAULT_RIPARIAN_MOBILE_PROFILE;
   }
   return {
     mode: "riparian",
-    authBaseUrl: typeof profile.authBaseUrl === "string" ? normalizeBaseUrl(profile.authBaseUrl) : "",
+    authBaseUrl:
+      typeof profile.authBaseUrl === "string" ? normalizeBaseUrl(profile.authBaseUrl) : "",
     relayUrl: typeof profile.relayUrl === "string" ? normalizeBaseUrl(profile.relayUrl) : "",
     sessionToken:
       typeof profile.sessionToken === "string" && profile.sessionToken.trim()
@@ -168,7 +171,8 @@ export async function loginRiparian(input: RiparianLoginInput): Promise<Riparian
     try {
       const body = (await response.json()) as Record<string, unknown>;
       if (typeof body.error === "string" && body.error.trim()) message = body.error.trim();
-      else if (typeof body.message === "string" && body.message.trim()) message = body.message.trim();
+      else if (typeof body.message === "string" && body.message.trim())
+        message = body.message.trim();
     } catch {
       // Ignore non-JSON error body.
     }
@@ -240,10 +244,13 @@ export function createRiparianRelayTokenProvider(
 
     const request = (async () => {
       try {
-        const response = await fetch(`${normalizeBaseUrl(source.authBaseUrl)}/api/v1/auth/relay-token`, {
-          method: "GET",
-          headers: { Authorization: `Bearer ${source.sessionToken}` },
-        });
+        const response = await fetch(
+          `${normalizeBaseUrl(source.authBaseUrl)}/api/v1/auth/relay-token`,
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${source.sessionToken}` },
+          },
+        );
         if (!response.ok) {
           if (response.status === 401) {
             cached = null;
@@ -251,7 +258,8 @@ export function createRiparianRelayTokenProvider(
           return null;
         }
         const data = (await response.json()) as Record<string, unknown>;
-        const token = typeof data.token === "string" && data.token.trim() ? data.token.trim() : null;
+        const token =
+          typeof data.token === "string" && data.token.trim() ? data.token.trim() : null;
         if (!token) return null;
         cached = {
           token,

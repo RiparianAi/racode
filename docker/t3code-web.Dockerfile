@@ -19,6 +19,7 @@ COPY third-party-licenses ./third-party-licenses
 COPY packages ./packages
 COPY scripts ./scripts
 COPY infra/task-cache ./infra/task-cache
+COPY oxlint-plugin-t3code/legacy-mock-soup-allowlist.json ./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json
 COPY assets ./assets
 COPY apps/web ./apps/web
 COPY apps/server/package.json ./apps/server/package.json

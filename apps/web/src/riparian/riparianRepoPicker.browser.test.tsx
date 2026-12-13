@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- RIP-260 provider UI tests stub the query and scope modules; migrate to e2e scenarios later.
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";

@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian On-Prem test stubbing env, settings and public config
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";

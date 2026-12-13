@@ -37,6 +37,7 @@ import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -317,6 +318,13 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`queue`,
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
+            msg({ context: "settings search keyword" })`attachments`,
+            msg({ context: "settings search keyword" })`resize image attachments`,
+            msg({ context: "settings search keyword" })`image resizing`,
+            msg({ context: "settings search keyword" })`downscale`,
+            msg({ context: "settings search keyword" })`2000px`,
+            msg({ context: "settings search keyword" })`full resolution`,
+            msg({ context: "settings search keyword" })`original size`,
             msg({ context: "settings search keyword" })`haptics`,
             msg({ context: "settings search keyword" })`streaming haptics`,
             msg({ context: "settings search keyword" })`vibration`,
@@ -474,6 +482,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`project folders`,
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
+            msg({ context: "settings search keyword" })`background compaction`,
             msg({ context: "settings search keyword" })`agent feedback`,
           ],
           open: openPage("Labs"),
@@ -554,7 +563,9 @@ export function SettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
-        title={showsBrandHeader ? { text: "RA Code", brand: true } : { text: m(msg("Settings")) }}
+        title={
+          showsBrandHeader ? { text: APP_BRAND_NAME, brand: true } : { text: m(msg("Settings")) }
+        }
         railCompose
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs the release CLIs on throwaway files and keys.
+// oxlint-disable effecttsgo/node-builtin-import -- runs the release CLIs on throwaway files and keys.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

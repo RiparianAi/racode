@@ -743,9 +743,10 @@ it.live("serializes rotation across processes with a file lock, so only one refr
       assert.equal(Option.getOrThrow(secondToken).refreshToken, "rip_drt_1");
     }).pipe(
       Effect.provide(
-        ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "cli-token-lock-" }),
+        ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "cli-token-lock-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
       ),
-      Effect.provide(NodeServices.layer),
     ),
   ),
 );

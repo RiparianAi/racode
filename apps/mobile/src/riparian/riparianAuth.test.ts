@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian fork test stubbing expo-constants
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../features/cloud/publicConfig";
@@ -43,14 +44,15 @@ describe("riparianAuth mobile seam", () => {
   });
 
   it("fetches and caches short-lived relay tokens from /api/v1/auth/relay-token", async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          token: "jwt-relay-token",
-          expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            token: "jwt-relay-token",
+            expires_at: new Date(Date.now() + 5 * 60_000).toISOString(),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
     );
     vi.stubGlobal("fetch", fetchMock);
 

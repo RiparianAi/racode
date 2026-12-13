@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- RIP-260 provider UI tests stub the query and scope modules; migrate to e2e scenarios later.
 import "~/index.css";
 
 import * as Option from "effect/Option";

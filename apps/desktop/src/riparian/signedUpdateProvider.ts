@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- electron-updater providers speak Node's HTTP types.
+// oxlint-disable effecttsgo/node-builtin-import -- electron-updater providers speak Node's HTTP types.
 import type * as NodeHttp from "node:http";
 
 import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
@@ -357,7 +357,7 @@ export class SignedGenericProvider extends GenericProvider {
       request.on("error", (error) => {
         if (!redirecting) finish(error);
       });
-      // @effect-diagnostics-next-line globalTimers:off -- electron-updater providers are promise-based.
+      // oxlint-disable-next-line effecttsgo/global-timers -- electron-updater providers are promise-based.
       timer = setTimeout(() => {
         finish(codedError(`Request timed out for ${url.pathname}.`, "ERR_UPDATER_TIMEOUT"));
         close();

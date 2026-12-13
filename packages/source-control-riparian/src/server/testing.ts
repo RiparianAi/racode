@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Test fixtures write a real `hosts.json`.
+// oxlint-disable effecttsgo/node-builtin-import -- Test fixtures write a real `hosts.json`.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

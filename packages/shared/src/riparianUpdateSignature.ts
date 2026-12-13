@@ -3,7 +3,7 @@
  * desktop manifests bound to app, edition and file name, and ECDSA P-256 `SHA256SUMS` signatures in
  * V2's `internal/releasekeys` format. Both fail closed without a trusted key.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no Ed25519 or ECDSA verify.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no Ed25519 or ECDSA verify.
 import * as NodeCrypto from "node:crypto";
 
 import * as Schema from "effect/Schema";

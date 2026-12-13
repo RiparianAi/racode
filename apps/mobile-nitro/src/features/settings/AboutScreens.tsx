@@ -32,6 +32,7 @@ import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from 
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
 import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./licenses.ts";
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -104,7 +105,7 @@ export function AboutScreen() {
               detail={
                 presentation.serverConfig === null
                   ? m(msg("Not connected"))
-                  : `RA Code ${presentation.serverConfig.environment.serverVersion}`
+                  : `${APP_BRAND_NAME} ${presentation.serverConfig.environment.serverVersion}`
               }
             />
           ))}

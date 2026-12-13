@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- drives the provider against a real local HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- drives the provider against a real local HTTP server.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

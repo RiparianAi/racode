@@ -53,6 +53,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ActionRow, ConfirmRow, Note, TextBlock } from "./controls.tsx";
 import { checkEnvironmentUpdate } from "./environmentUpdate.ts";
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 
 function failureText(
   result: AtomCommandResult<unknown, unknown>,
@@ -300,7 +301,7 @@ export function ServerUpdateSection(props: {
           : m(msg`Version ${{ version: release.targetVersion }} is available.`);
 
   return (
-    <GroupedSection title="RA Code">
+    <GroupedSection title={APP_BRAND_NAME}>
       <TextBlock
         title={version === null ? m(msg("Update required")) : m(msg`Version ${{ version }}`)}
         lines={[

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Runs a real Git smart-HTTP server and `git` itself.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs a real Git smart-HTTP server and `git` itself.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

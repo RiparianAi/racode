@@ -5,7 +5,6 @@
  *
  * @module source-control-riparian/server/credentialHelper
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Git runs this before any Effect runtime exists.
 /* oxlint-disable t3code/no-global-process-runtime -- A standalone process: these are its own streams. */
 import { answerGitCredential } from "./RiparianGitCredential.ts";
 import type { RiparianEndpointPolicy } from "./RiparianConfig.ts";

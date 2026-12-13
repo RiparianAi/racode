@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Reads service.env synchronously before the CLI's Effect runtime starts.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads service.env synchronously before the CLI's Effect runtime starts.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";

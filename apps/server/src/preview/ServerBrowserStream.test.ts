@@ -624,7 +624,7 @@ it.effect.each(["relay-revoke", "cli-out-of-band-disconnect"] as const)(
       const cloudLinkLayer = CloudLink.layer.pipe(
         Layer.provide(EnvironmentKeys.layer),
         Layer.provide(
-          Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
+          Layer.mock(ConnectReachability.ConnectReachability)({ latest: () => Effect.succeedNone }),
         ),
         Layer.provide(Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({})),
         Layer.provide(Layer.mock(CliTokenManager.CloudCliTokenManager)({})),

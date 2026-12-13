@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- tests sign throwaway checksums.
+// oxlint-disable effecttsgo/node-builtin-import -- tests sign throwaway checksums.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";

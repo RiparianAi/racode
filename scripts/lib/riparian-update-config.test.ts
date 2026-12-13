@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - tests generate throwaway signing keys.
+// oxlint-disable effecttsgo/node-builtin-import -- tests generate throwaway signing keys.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
