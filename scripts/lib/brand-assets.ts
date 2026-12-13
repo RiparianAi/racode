@@ -37,6 +37,19 @@ export const BRAND_ASSET_PATHS = {
   developmentWebIcon512Png: "assets/dev/blueprint-web-icon-512x512.png",
 } as const;
 
+export const DESKTOP_ICON_PATHS = {
+  cloud: {
+    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
+    linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
+    windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
+  },
+  onprem: {
+    macIconPng: "assets/onprem/icon.png",
+    linuxIconPng: "assets/onprem/icon.png",
+    windowsIconIco: "assets/onprem/icon.ico",
+  },
+} as const;
+
 export type WebAssetBrand = "development" | "nightly" | "production";
 
 export const WEB_ASSET_CHANNELS = ["latest", "nightly"] as const;

@@ -1,5 +1,7 @@
 # Brand icons
 
+RA Code On-Prem desktop packages use `onprem/icon.png` for macOS and Linux and `onprem/icon.ico` for Windows. These exports add the silver server badge to the production mark. Keep them separate from the Cloud and mobile exports below.
+
 The three Icon Composer projects are the source of truth for full application icons:
 
 - `dev/app-icon.icon`
