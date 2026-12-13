@@ -21,8 +21,8 @@ export const RIPARIAN_CLOUD_HOSTS: ReadonlySet<string> = new Set([
 
 export const definition = defineSourceControl({
   kind: RIPARIAN_KIND,
-  label: "Riparian",
-  pickerLabel: "Riparian",
+  label: "RiparianAi",
+  pickerLabel: "RiparianAi",
   icon,
   searchKeywords: ["riparian", "riparianai", "ra"],
   changeRequest: {
@@ -33,8 +33,8 @@ export const definition = defineSourceControl({
   },
   repositoryPathHint: "repo",
   publicHost: null,
-  publishDescription: "Your Riparian workspace",
-  publishHost: (signedInHost) => signedInHost ?? "Riparian",
+  publishDescription: "Your RiparianAi workspace",
+  publishHost: (signedInHost) => signedInHost ?? "RiparianAi",
   // The account is the verified tenant slug, which owns every repository; null until it is known.
   newRepositoryOwner: (account) => (account ? { owner: account } : null),
   defaultCloneTransport: "https",
@@ -53,7 +53,7 @@ export const definition = defineSourceControl({
     RIPARIAN_CLOUD_HOSTS.has(hostname)
       ? {
           kind: RIPARIAN_KIND,
-          name: "Riparian",
+          name: "RiparianAi",
           baseUrl: /^https?:/iu.test(remoteUrl) ? new URL(remoteUrl).origin : `https://${host}`,
         }
       : null,

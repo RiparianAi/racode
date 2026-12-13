@@ -14,10 +14,20 @@ const remote = (remoteUrl: string) => {
 };
 
 describe("Riparian definition", () => {
+  it("is named RiparianAi and keeps its stored kind", () => {
+    expect(definition.kind).toBe("riparian");
+    expect(definition.label).toBe("RiparianAi");
+    expect(definition.pickerLabel).toBe("RiparianAi");
+  });
+
+  it("draws the On-Prem app icon in its own colours, so clients do not tint it", () => {
+    expect(definition.icon !== null && isMonochromeSourceControlIcon(definition.icon)).toBe(false);
+  });
+
   it("claims Riparian Cloud remotes on the API origin", () => {
     expect(definition.recognizeRemote(remote("https://app.riparian.ai/acme/web.git"))).toEqual({
       kind: "riparian",
-      name: "Riparian",
+      name: "RiparianAi",
       baseUrl: "https://app.riparian.ai",
     });
     expect(
@@ -44,7 +54,6 @@ describe("Riparian definition", () => {
     expect(definition.parseChangeRequestUrl(new URL("https://app.riparian.ai/a/b/pull/1"))).toBe(
       null,
     );
-    expect(definition.icon !== null && isMonochromeSourceControlIcon(definition.icon)).toBe(true);
   });
 
   it("places new repositories under the verified tenant only", () => {

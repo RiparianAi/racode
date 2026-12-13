@@ -171,7 +171,7 @@ function classifyRaFailure(input: {
     );
   }
   if (httpStatus === 404) {
-    return fixed("not-found", `${input.host} does not serve Riparian repositories yet.`);
+    return fixed("not-found", `${input.host} does not serve RiparianAi repositories yet.`);
   }
   if (httpStatus === 409) {
     return fixed("invalid-input", "A repository with that name already exists.");
@@ -289,7 +289,7 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => {
           const missing = isMissingExecutable(cause);
           const detail = missing
-            ? "The Riparian CLI (`ra`) is not installed."
+            ? "The RiparianAi CLI (`ra`) is not installed."
             : "`ra` could not be run.";
           return new RiparianCliError({
             operation: input.operation,

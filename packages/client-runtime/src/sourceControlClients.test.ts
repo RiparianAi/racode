@@ -185,10 +185,10 @@ describe("sourceControlClients.recognizeRemote", () => {
     }
   });
 
-  it("reads a Riparian Cloud remote as Riparian, and keeps GitHub the default host", () => {
+  it("reads a Riparian Cloud remote as RiparianAi, and keeps GitHub the default host", () => {
     expect(sourceControlClients.recognizeRemote("https://app.riparian.ai/acme/web.git")).toEqual({
       kind: "riparian",
-      name: "Riparian",
+      name: "RiparianAi",
       baseUrl: "https://app.riparian.ai",
     });
     expect(sourceControlClients.get(undefined).kind).toBe("github");
