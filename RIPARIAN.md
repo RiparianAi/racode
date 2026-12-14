@@ -46,7 +46,7 @@ This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — Ripar
 
 ## Stage Publishing
 
-`.github/workflows/riparian-t3code-release.yml` publishes RA Code into Riparian's Stage release bucket, following the shared R2 contract in V2's `docs/runbooks/stage-client-releases.md` (ADR-0115). Stage deploys from `RiparianAi/riparian` then sync it to `https://app.riparianai.dev/releases/t3code/stable/`.
+`.github/workflows/riparian-t3code-release.yml` publishes RA Code into Riparian's Stage release bucket, following the shared R2 contract in V2's `docs/runbooks/stage-client-releases.md` (ADR-0129). Stage deploys from `RiparianAi/riparian` then sync it to `https://app.riparianai.dev/releases/t3code/stable/`.
 
 - **Stage Stable** builds the selected `main` commit as `X.Y.Z` on manual dispatch after approval. It publishes both clients to `t3code/stable/` and tags that commit `riparian-stage-vX.Y.Z`.
 - **On-Prem:** a manual `onprem-release` run (with `version` and a `tag` of `v<version>` or `v<version>-<suffix>`) publishes a GitHub Release, with no signing keys or R2 access. `key_set` picks the keys the build trusts: `prod` (the default) fails in `plan` until `apps/desktop/keys/prod.pub` and `apps/server/keys/prod.pub` hold Riparian V2's `desktop/keys/prod.pub` and `internal/releasekeys/release.pub`, and `stage` builds a prerelease labeled as not for production. Riparian V2 signs the release's `latest*.yml` and `SHA256SUMS` itself (V2 ADR-0121) and pins only a `prod` one; a Stage-keyed build trusts only Stage keys, so pinning it would ship clients that reject production updates. The job creates the release as a draft and publishes it once every asset is up, refuses to change a published release or a tag on another commit, never marks it GitHub's Latest, and prints the `SHA256SUMS` digest for V2's `pin.json` in the run summary. With `draft_only`, the run stops at the draft: GitHub creates no tag until someone publishes it, and the run's `release-unsigned` artifact expires after a day instead of seven.
@@ -65,14 +65,14 @@ Desktop builds are not OS code signed on Stage, so macOS and Windows may show Ga
 
 All four allow only the `main` branch. Secrets come from 1Password and are copied on stdin, never through files or logs.
 
-| Environment             | Holds                                                                                                                                                               | Used by                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `stage-stable-approve`  | Required reviewer `mschoen79`; no secrets                                                                                                                           | `approve_stable_promotion` |
-| `stage-desktop-signing` | `DESKTOP_UPDATE_SIGNING_KEY_PEM` (Ed25519, 1Password Environment `Riparian Stage - Nightly Signing`)                                                                | `sign_desktop_manifests`   |
-| `stage-release-signing` | `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_PASSWORD` (Cosign P-256, same Environment)                                                                                  | `sign_checksums`           |
-| `stage-stable-publish`  | `STAGE_RELEASES_R2_ACCESS_KEY_ID`, `STAGE_RELEASES_R2_SECRET_ACCESS_KEY`, `STAGE_RELEASES_R2_ENDPOINT`; variable `STAGE_RELEASES_R2_BUCKET=riparian-stage-releases` | `publish_nightly_r2`       |
+| Environment             | Holds                                                                                                                                                               | Used by                  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `stage-stable-approve`  | Required reviewer `mschoen79`; no secrets                                                                                                                           | `approve_stable_release` |
+| `stage-desktop-signing` | `DESKTOP_UPDATE_SIGNING_KEY_PEM` (Ed25519, 1Password Environment `Riparian Stage - Nightly Signing`)                                                                | `sign_desktop_manifests` |
+| `stage-release-signing` | `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_PASSWORD` (Cosign P-256, same Environment)                                                                                  | `sign_checksums`         |
+| `stage-stable-publish`  | `STAGE_RELEASES_R2_ACCESS_KEY_ID`, `STAGE_RELEASES_R2_SECRET_ACCESS_KEY`, `STAGE_RELEASES_R2_ENDPOINT`; variable `STAGE_RELEASES_R2_BUCKET=riparian-stage-releases` | `publish_stable_r2`      |
 
-The R2 token is RA Code's own (`riparian-stage-racode-publish`, Object Read & Write on `riparian-stage-releases` only), kept in the 1Password item `Riparian Stage - RA Code Nightly Publish` in the `Riparian - Stage` vault, so it can be rotated and audited apart from `RiparianAi/riparian`'s. R2 tokens can't be limited to a prefix, so the split between `t3code/stable/`, `t3code/stable/` and other apps rests on `main`-only workflow code, the `Protect main` ruleset and the approval gate. A leaked R2 token still can't forge a build: clients and the Stage deploy check signatures made with keys that live in other environments.
+The R2 token is RA Code's own (`riparian-stage-racode-publish`, Object Read & Write on `riparian-stage-releases` only), kept in the 1Password item `Riparian Stage - RA Code Nightly Publish` in the `Riparian - Stage` vault, so it can be rotated and audited apart from `RiparianAi/riparian`'s. R2 tokens can't be limited to a prefix, so the split between `t3code/stable/` and other apps rests on `main`-only workflow code, the `Protect main` ruleset and the approval gate. A leaked R2 token still can't forge a build: clients and the Stage deploy check signatures made with keys that live in other environments.
 
 To provision or rotate (needs `gh` admin access and the 1Password service account wrapper; never print a value):
 
@@ -93,7 +93,7 @@ gh variable set STAGE_RELEASES_R2_BUCKET --repo "$repo" --env stage-stable-publi
 gh secret list --repo "$repo" --env stage-stable-publish
 ```
 
-Repeat the secret copy for each name and environment in the table. The workflow (`gh workflow view riparian-t3code-release.yml --repo RiparianAi/racode`) must be enabled before the merge whose push should publish the first nightly: GitHub doesn't replay pushes made while a workflow was disabled.
+Repeat the secret copy for each name and environment in the table. Enable the workflow before requesting a release.
 
 ### Release to Stage
 
@@ -125,8 +125,8 @@ curl -fsSL "$base/install.sh" | HOME="$(mktemp -d)" RACODE_BIN_DIR="$bin" sh && 
 
 ### Roll back
 
-- **A bad release in R2:** point `t3code/stable/CURRENT.json` back at a snapshot that's still kept, by copying its values into a new `CURRENT.json` and uploading it with the RA Code R2 token, then redeploy Stage. For a nightly, first remove `/srv/riparian/releases/desktop/t3code/stable/.riparian-nightly-version` on the Stage host, since the deploy never replaces a newer version with an older one (V2's Stage nightly runbook). The next nightly publishes over it as usual. A stable fix ships as a higher promotion; never move or delete a `riparian-stage-v*` tag.
-- **Stop publishing:** disable the workflow (`gh workflow disable riparian-t3code-release.yml --repo RiparianAi/racode`), or delete the R2 secrets from `stage-stable-publish` and `stage-stable-publish`.
+- **A bad release in R2** requires a new approved release with a higher version. Revert the faulty change on main, then release the corrected build. Keep the published snapshots and tags intact.
+- **Stop publishing:** disable the workflow (`gh workflow disable riparian-t3code-release.yml --repo RiparianAi/racode`), or delete the R2 secrets from `stage-stable-publish`.
 - **A leaked key or token:** revoke it (Cloudflare for R2, V2's Stage signing keys runbook for the signing keys), replace it in 1Password, and copy it to the environments again.
 
 ## Companion Repository & Container Build
