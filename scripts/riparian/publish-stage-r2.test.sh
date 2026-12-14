@@ -201,8 +201,7 @@ fi
 # ------------------------------------------------------------------- ordering --
 release "${tmp}/n2" "${N2}" stable
 expect_ok "publishes a newer stable" publish --channel stable --version "${N2}" --dir "${tmp}/n2"
-before="$(cat "${B}/t3code/stable/CURRENT.json")"
-rm -f "${tmp}/late.json"
+cp "${B}/t3code/stable/CURRENT.json" "${tmp}/before.json"
 expect_ok "rerunning the published version with the same SHA256SUMS is a no-op" publish --channel stable --version "${N2}" --dir "${tmp}/n2" --pointer-out "${tmp}/again.json"
 if grep -q 'nothing to do' "${tmp}/out" && ! grep -q '^s3 cp ' "${FAKE_S3_LOG}" && cmp -s "${tmp}/again.json" "${B}/t3code/stable/CURRENT.json"; then
   pass "an identical rerun uploads nothing and still hands back the pointer"
@@ -218,8 +217,8 @@ rm -f "${FAKE_S3_ROOT}/.puts"
 export FAKE_S3_FAIL_PUT_AT=3
 expect_refused "an upload that fails part-way fails" "couldn't upload" publish --channel stable --version "${N3}" --dir "${tmp}/n3"
 unset FAKE_S3_FAIL_PUT_AT
-if [[ "$(current stable version)" == "${N2}" && -d "${B}/t3code/stable/builds/${N3}" ]]; then
-  pass "an interrupted upload leaves CURRENT.json on the previous build"
+if cmp -s "${tmp}/before.json" "${B}/t3code/stable/CURRENT.json" && [[ -d "${B}/t3code/stable/builds/${N3}" ]]; then
+  pass "reruns and an interrupted upload leave CURRENT.json unchanged"
 else
   fail "an interrupted upload moved CURRENT.json"
 fi
