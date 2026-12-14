@@ -26,7 +26,7 @@ export interface SignedUpdateProviderOptions {
   readonly updateProvider: typeof SignedGenericProvider;
   readonly edition: RiparianEdition;
   /** The track the manifest must offer: `latest` is Stable. */
-  readonly expectedChannel: "latest" | "nightly";
+  readonly expectedChannel: "latest";
   readonly updatePublicKeys: ReadonlyArray<UpdatePublicKey>;
   /** False once the app has moved to another feed, so a late response is dropped. */
   readonly isFeedCurrent?: () => boolean;
@@ -97,7 +97,7 @@ function requestOptionsFor(url: URL, timeout: number): NodeHttp.RequestOptions {
 export class SignedGenericProvider extends GenericProvider {
   private readonly feedUrl: string;
   private readonly edition: RiparianEdition;
-  private readonly expectedChannel: "latest" | "nightly";
+  private readonly expectedChannel: "latest";
   private readonly updatePublicKeys: ReadonlyArray<UpdatePublicKey>;
   private readonly isFeedCurrent: () => boolean;
   private readonly getAbortSignal: () => AbortSignal | null;
@@ -117,7 +117,7 @@ export class SignedGenericProvider extends GenericProvider {
     const options = configuration as Partial<SignedUpdateProviderOptions>;
     this.feedUrl = typeof options.url === "string" ? options.url : "";
     this.edition = options.edition === "onprem" ? "onprem" : "cloud";
-    this.expectedChannel = options.expectedChannel === "nightly" ? "nightly" : "latest";
+    this.expectedChannel = "latest";
     this.updatePublicKeys = Array.isArray(options.updatePublicKeys) ? options.updatePublicKeys : [];
     this.isFeedCurrent =
       typeof options.isFeedCurrent === "function" ? options.isFeedCurrent : () => true;

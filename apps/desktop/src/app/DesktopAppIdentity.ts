@@ -100,9 +100,7 @@ export const make = Effect.gen(function* () {
     );
     yield* electronApp.setAboutPanelOptions({
       applicationName: environment.displayName,
-      applicationVersion: environment.isDevelopment
-        ? environment.appVersion
-        : `${environment.appVersion} · ${environment.branding.stageLabel === "Nightly" ? "Nightly" : "Stable"}`,
+      applicationVersion: environment.appVersion,
       version: Option.getOrElse(commitHash, () => "unknown"),
     });
 

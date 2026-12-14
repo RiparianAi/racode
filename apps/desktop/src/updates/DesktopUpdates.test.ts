@@ -778,7 +778,7 @@ describe("DesktopUpdates under a managed policy", () => {
   );
 
   it.effect("names RA Code when a blocked channel has no policy message", () => {
-    const harness = makeHarness({ policy: managed({ allowNightly: false, message: null }) });
+    const harness = makeHarness({ policy: managed({ message: null }) });
 
     return Effect.scoped(
       Effect.gen(function* () {
@@ -796,8 +796,8 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("refuses the nightly channel without nightly", () => {
-    const harness = makeHarness({ policy: managed({ allowNightly: false }) });
+  it.effect("refuses the retired channel under managed policy", () => {
+    const harness = makeHarness({ policy: managed({}) });
 
     return Effect.scoped(
       Effect.gen(function* () {

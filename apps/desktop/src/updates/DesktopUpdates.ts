@@ -523,7 +523,6 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  // Whether any feed is usable, judged on Stable so a blocked Nightly track can still switch back.
   const feedUnavailableReason = resolveFeed("latest").pipe(
     Effect.map((feed) =>
       "error" in feed
@@ -629,14 +628,13 @@ export const make = Effect.gen(function* () {
 
   const providerOptions = (
     feedUrl: string,
-    channel: DesktopUpdateChannel,
     isFeedCurrent: () => boolean,
   ): SignedUpdateProviderOptions => ({
     provider: "custom",
     url: feedUrl,
     updateProvider: SignedGenericProvider,
     edition,
-    expectedChannel: channel,
+    expectedChannel: "latest",
     updatePublicKeys: updateBuild.updatePublicKeys,
     isFeedCurrent,
     getAbortSignal: () => activeCheckAbort?.signal ?? null,
@@ -656,7 +654,7 @@ export const make = Effect.gen(function* () {
     if (feedUrl === null) return false;
     const generation = feedGeneration;
     yield* electronUpdater.setFeedURL(
-      providerOptions(feedUrl, channel, () =>
+      providerOptions(feedUrl, () =>
         isCurrentFeed(feedUrl, generation),
       ) as unknown as ElectronUpdater.ElectronUpdaterFeedUrl,
     );
@@ -667,15 +665,13 @@ export const make = Effect.gen(function* () {
     channel: DesktopUpdateChannel,
   ) {
     yield* Effect.annotateCurrentSpan({ channel });
-    const allowsPrerelease = channel === "nightly";
-    // Riparian channel folders each hold latest*.yml; the folder, not the file name, is the track.
     yield* electronUpdater.setChannel("latest");
-    yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
+    yield* electronUpdater.setAllowPrerelease(false);
     yield* applyFeed(channel);
     // Setting electron-updater's channel turns downgrades on; nothing here ever installs one.
     yield* electronUpdater.setAllowDowngrade(false);
     yield* electronUpdater.setFullChangelog(false);
-    yield* logUpdaterInfo("using update channel", { channel, allowPrerelease: allowsPrerelease });
+    yield* logUpdaterInfo("using update channel", { channel, allowPrerelease: false });
   });
 
   // Every check runs under an abort signal the next feed change fires.
@@ -1700,7 +1696,7 @@ export const make = Effect.gen(function* () {
         current === null ? [inspected] : [current, inspected],
       );
       const release = yield* electronUpdater
-        .inspectSignedFeed(providerOptions(inspected, channel, () => feedGeneration === generation))
+        .inspectSignedFeed(providerOptions(inspected, () => feedGeneration === generation))
         .pipe(
           Effect.mapError((error) => fail(describeUpdateErrorCause(error.cause))),
           Effect.ensuring(
