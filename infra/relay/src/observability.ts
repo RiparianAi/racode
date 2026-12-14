@@ -94,7 +94,10 @@ export const RelayObservability = Effect.gen(function* () {
       Output.all(traces.name, mobileLogs.name, mobileMetrics.name),
       (datasets) =>
         Object.fromEntries(
-          Array.from(new Set(datasets)).map((dataset) => [dataset, { ingest: ["create" as const] }]),
+          Array.from(new Set(datasets)).map((dataset) => [
+            dataset,
+            { ingest: ["create" as const] },
+          ]),
         ),
     ),
   });
