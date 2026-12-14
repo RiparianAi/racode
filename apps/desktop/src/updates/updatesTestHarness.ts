@@ -378,7 +378,6 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         Layer.succeed(HostProcess.Environment, options.hostEnv ?? {}),
         Layer.succeed(RiparianDesktopUpdateBuild, {
           feedUrl: "https://app.riparianai.dev/releases/t3code",
-          allowNightly: true,
           updatePublicKeys: [],
           releasePublicKeys: [],
           ...options.updateBuild,

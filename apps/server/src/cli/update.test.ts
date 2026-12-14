@@ -42,7 +42,6 @@ const releaseKeys = parseReleasePublicKeyList([
 const stageBuild = {
   edition: "cloud",
   feedUrl: "https://app.riparianai.dev/releases/t3code",
-  allowNightly: true,
   releasePublicKeys: releaseKeys,
 } as const;
 const STAGE_STABLE = "https://app.riparianai.dev/releases/t3code/stable";
@@ -183,7 +182,6 @@ it.layer(NodeServices.layer)("t3 update refusals before any request", (it) => {
         ...stageBuild,
         edition: "onprem",
         feedUrl: "",
-        allowNightly: false,
       } as const;
       assert.include(
         yield* refuse({}, onprem, {
@@ -215,7 +213,6 @@ it.layer(NodeServices.layer)("t3 update refusals before any request", (it) => {
           {
             ...stageBuild,
             feedUrl: "https://app.riparian.ai/releases/t3code",
-            allowNightly: false,
           },
         ),
         "only from the Stable channel",

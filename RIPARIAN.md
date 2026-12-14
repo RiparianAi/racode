@@ -39,24 +39,23 @@ This repository (`RiparianAi/racode`) is **RA Code (RiparianAi Code)** — Ripar
 
 ## Riparian Update Feeds
 
-- RA Code updates only from Riparian's flat release folders (V2 ADR-0102): Cloud reads `/releases/t3code/{stable,nightly}/` on its baked feed (Stage offers Nightly, Prod only Stable), and On-Prem reads only `<configured server>/releases/t3code/`, making no update request at all until a server is configured, whatever `T3CODE_RELEASE_BASE_URL` says.
+- RA Code updates only from Riparian's flat release folders (V2 ADR-0102): Cloud reads `/releases/t3code/stable/` on its baked feed, and On-Prem reads only `<configured server>/releases/t3code/`, making no update request at all until a server is configured, whatever `T3CODE_RELEASE_BASE_URL` says.
 - Desktop `latest*.yml` manifests must carry a detached `.sig` (`v1 <kid> <base64>`) signing `"riparian-racode-update-v1\n<edition>\n<manifest name>\n" + <manifest bytes>` with a key in `apps/desktop/keys/<set>.pub` (Ed25519). CLI `SHA256SUMS` must carry `SHA256SUMS.sig` from a key in `apps/server/keys/<set>.pub` (ECDSA P-256), and every archive must stamp both `riparian-edition.json` and `client/riparian-edition.json`.
-- `RIPARIAN_KEY_SET=stage|prod` picks the keys, feed and Nightly availability together; a `RIPARIAN_RELEASE=1` build fails without committed keys. Without keys every update check fails closed. See `scripts/lib/riparian-update-config.ts`.
+- `RIPARIAN_KEY_SET=stage|prod` picks the keys and feed together; a `RIPARIAN_RELEASE=1` build fails without committed keys. Without keys every update check fails closed. See `scripts/lib/riparian-update-config.ts`.
 - No update path ever downgrades, follows a redirect off the feed, or contacts GitHub, `t3.codes` or `registry.npmjs.org`.
 
 ## Stage Publishing
 
-`.github/workflows/riparian-t3code-release.yml` publishes RA Code into Riparian's Stage release bucket, following the shared R2 contract in V2's `docs/runbooks/stage-nightly-publishing.md` (ADR-0115). Stage deploys from `RiparianAi/riparian` then sync it to `https://app.riparianai.dev/releases/t3code/<channel>/`.
+`.github/workflows/riparian-t3code-release.yml` publishes RA Code into Riparian's Stage release bucket, following the shared R2 contract in V2's `docs/runbooks/stage-client-releases.md` (ADR-0115). Stage deploys from `RiparianAi/riparian` then sync it to `https://app.riparianai.dev/releases/t3code/stable/`.
 
-- **Nightly:** every push to `main` that is still `main`'s tip builds the Cloud edition as `X.Y.Z-nightly.YYYYMMDD.N` on four GitHub-hosted platforms, signs it, and publishes `t3code/nightly/builds/<version>/` and `t3code/nightly/CURRENT.json`. `X.Y.Z` is `PATCH + 1` above the highest of `apps/desktop/package.json`, any `vX.Y.Z` tag and any `riparian-stage-vX.Y.Z` tag (`scripts/riparian/nightly-version.sh`), so a nightly always sorts above the last Stage stable. If a promotion tags that `X.Y.Z` or higher while a nightly builds, that nightly isn't published, and the next push publishes one above it.
-- **Stage stable:** a manual `promote-stable` run picks a nightly, waits for approval, rebuilds its commit as `X.Y.Z` (stable builds carry no Nightly branding), publishes `t3code/stable/`, and tags the commit `riparian-stage-vX.Y.Z`. These fork-only tags never collide with upstream's `vX.Y.Z`.
+- **Stage Stable** builds the selected `main` commit as `X.Y.Z` on manual dispatch after approval. It publishes both clients to `t3code/stable/` and tags that commit `riparian-stage-vX.Y.Z`.
 - **On-Prem:** a manual `onprem-release` run (with `version` and a `tag` of `v<version>` or `v<version>-<suffix>`) publishes a GitHub Release, with no signing keys or R2 access. `key_set` picks the keys the build trusts: `prod` (the default) fails in `plan` until `apps/desktop/keys/prod.pub` and `apps/server/keys/prod.pub` hold Riparian V2's `desktop/keys/prod.pub` and `internal/releasekeys/release.pub`, and `stage` builds a prerelease labeled as not for production. Riparian V2 signs the release's `latest*.yml` and `SHA256SUMS` itself (V2 ADR-0121) and pins only a `prod` one; a Stage-keyed build trusts only Stage keys, so pinning it would ship clients that reject production updates. The job creates the release as a draft and publishes it once every asset is up, refuses to change a published release or a tag on another commit, never marks it GitHub's Latest, and prints the `SHA256SUMS` digest for V2's `pin.json` in the run summary. With `draft_only`, the run stops at the draft: GitHub creates no tag until someone publishes it, and the run's `release-unsigned` artifact expires after a day instead of seven.
 
 Desktop builds are not OS code signed on Stage, so macOS and Windows may show Gatekeeper or SmartScreen prompts. The Riparian update signatures still verify.
 
 ### Trust boundary
 
-- The workflow runs only on `push` to `main` and `workflow_dispatch`, never for pull requests, and its default token is read-only.
+- The workflow runs only on `workflow_dispatch` from `main`, never for pull requests, and its default token is read-only.
 - Builds, installs and the release check (`assemble_and_verify`) run with no credentials. Each signing or publishing job runs in its own `main`-only environment, checks out only `scripts/riparian` and the public keys from the workflow's own `main` commit, installs nothing, and treats the build artifacts as data.
 - Only `record_stable_tag` and `publish_onprem_release` can write to the repository, and neither checks out code.
 - Secrets live only in environments. A job in a **called** workflow gets an environment's secret only when the caller passes it by name, so any future environment job in `release-desktop.yml` must declare the secret under `on.workflow_call.secrets` and every caller must pass `NAME: ${{ secrets.NAME }}` (never `secrets: inherit`). Today every signing and publishing job lives in `riparian-t3code-release.yml` itself, and the release builds pass `release-desktop.yml` no secrets.
@@ -64,23 +63,22 @@ Desktop builds are not OS code signed on Stage, so macOS and Windows may show Ga
 
 ### Environments
 
-All five allow only the `main` branch. Secrets come from 1Password and are copied on stdin, never through files or logs.
+All four allow only the `main` branch. Secrets come from 1Password and are copied on stdin, never through files or logs.
 
-| Environment             | Holds                                                                                                                                                               | Used by                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `stage-stable-approve`  | Required reviewer `mschoen79`; no secrets                                                                                                                           | `approve_stable_promotion`                  |
-| `stage-desktop-signing` | `DESKTOP_UPDATE_SIGNING_KEY_PEM` (Ed25519, 1Password Environment `Riparian Stage - Nightly Signing`)                                                                | `sign_desktop_manifests`                    |
-| `stage-release-signing` | `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_PASSWORD` (Cosign P-256, same Environment)                                                                                  | `sign_checksums`                            |
-| `stage-nightly-publish` | `STAGE_RELEASES_R2_ACCESS_KEY_ID`, `STAGE_RELEASES_R2_SECRET_ACCESS_KEY`, `STAGE_RELEASES_R2_ENDPOINT`; variable `STAGE_RELEASES_R2_BUCKET=riparian-stage-releases` | `publish_nightly_r2`                        |
-| `stage-stable-publish`  | The same R2 secrets and variable                                                                                                                                    | `verify_stable_source`, `publish_stable_r2` |
+| Environment             | Holds                                                                                                                                                               | Used by                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| `stage-stable-approve`  | Required reviewer `mschoen79`; no secrets                                                                                                                           | `approve_stable_promotion` |
+| `stage-desktop-signing` | `DESKTOP_UPDATE_SIGNING_KEY_PEM` (Ed25519, 1Password Environment `Riparian Stage - Nightly Signing`)                                                                | `sign_desktop_manifests`   |
+| `stage-release-signing` | `RELEASE_SIGNING_KEY`, `RELEASE_SIGNING_PASSWORD` (Cosign P-256, same Environment)                                                                                  | `sign_checksums`           |
+| `stage-stable-publish`  | `STAGE_RELEASES_R2_ACCESS_KEY_ID`, `STAGE_RELEASES_R2_SECRET_ACCESS_KEY`, `STAGE_RELEASES_R2_ENDPOINT`; variable `STAGE_RELEASES_R2_BUCKET=riparian-stage-releases` | `publish_nightly_r2`       |
 
-The R2 token is RA Code's own (`riparian-stage-racode-publish`, Object Read & Write on `riparian-stage-releases` only), kept in the 1Password item `Riparian Stage - RA Code Nightly Publish` in the `Riparian - Stage` vault, so it can be rotated and audited apart from `RiparianAi/riparian`'s. R2 tokens can't be limited to a prefix, so the split between `t3code/nightly/`, `t3code/stable/` and other apps rests on `main`-only workflow code, the `Protect main` ruleset and the approval gate. A leaked R2 token still can't forge a build: clients and the Stage deploy check signatures made with keys that live in other environments.
+The R2 token is RA Code's own (`riparian-stage-racode-publish`, Object Read & Write on `riparian-stage-releases` only), kept in the 1Password item `Riparian Stage - RA Code Nightly Publish` in the `Riparian - Stage` vault, so it can be rotated and audited apart from `RiparianAi/riparian`'s. R2 tokens can't be limited to a prefix, so the split between `t3code/stable/`, `t3code/stable/` and other apps rests on `main`-only workflow code, the `Protect main` ruleset and the approval gate. A leaked R2 token still can't forge a build: clients and the Stage deploy check signatures made with keys that live in other environments.
 
 To provision or rotate (needs `gh` admin access and the 1Password service account wrapper; never print a value):
 
 ```sh
 repo=RiparianAi/racode
-for env in stage-stable-approve stage-desktop-signing stage-release-signing stage-nightly-publish stage-stable-publish; do
+for env in stage-stable-approve stage-desktop-signing stage-release-signing stage-stable-publish; do
   jq -n '{deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}' \
     | gh api -X PUT "repos/$repo/environments/$env" --input -
   gh api -X POST "repos/$repo/environments/$env/deployment-branch-policies" -f name=main -f type=branch
@@ -90,34 +88,32 @@ jq -n '{reviewers: [{type: "User", id: 3588956}], prevent_self_review: false, de
   | gh api -X PUT "repos/$repo/environments/stage-stable-approve" --input -
 # Copy each secret from 1Password on stdin, for example:
 ~/.config/op/with-service-account.sh op read "op://Riparian - Stage/Riparian Stage - RA Code Nightly Publish/<field>" \
-  | gh secret set STAGE_RELEASES_R2_ACCESS_KEY_ID --repo "$repo" --env stage-nightly-publish
-gh variable set STAGE_RELEASES_R2_BUCKET --repo "$repo" --env stage-nightly-publish --body riparian-stage-releases
-gh secret list --repo "$repo" --env stage-nightly-publish
+  | gh secret set STAGE_RELEASES_R2_ACCESS_KEY_ID --repo "$repo" --env stage-stable-publish
+gh variable set STAGE_RELEASES_R2_BUCKET --repo "$repo" --env stage-stable-publish --body riparian-stage-releases
+gh secret list --repo "$repo" --env stage-stable-publish
 ```
 
 Repeat the secret copy for each name and environment in the table. The workflow (`gh workflow view riparian-t3code-release.yml --repo RiparianAi/racode`) must be enabled before the merge whose push should publish the first nightly: GitHub doesn't replay pushes made while a workflow was disabled.
 
-### Promote a nightly to Stage stable
+### Release to Stage
 
-1. Run **Riparian T3 Code Release** on `main` with `mode: promote-stable`. Leave `nightly_version` empty to promote the nightly `t3code/nightly/CURRENT.json` names, or set it to promote an older one that's still in R2. If that run's `nightly-pointer` artifact has expired (90 days), also set `commit`. Set `version` only to jump to a higher `X.Y.Z`.
-2. `plan` resolves the nightly from a successful `push` run's `nightly-pointer` artifact, checks its commit is on `main`, and works out the stable version. The run then waits in `stage-stable-approve`: check the nightly, commit and version in the run, then approve or reject. A rejected run builds and signs nothing.
-3. `verify_stable_source` checks the nightly is still in R2 with a valid signature, is still the current nightly (unless you named it), and that the stable version is higher than Stage stable's. The run then rebuilds the commit, signs it, publishes `t3code/stable/`, and tags `riparian-stage-vX.Y.Z`.
-
-Stage serves `/releases/t3code/stable/` from `t3code/stable/CURRENT.json` once `RiparianAi/riparian`'s Stage deploy syncs that channel; until then a promotion lands, verified, in R2 only.
+1. Run **Riparian T3 Code Release** on `main` with `mode: stage-release` and a new `version` in `X.Y.Z` form.
+2. Review the commit and version before approving the `stage-stable-approve` job.
+3. After publication, deploy Stage to sync the signed desktop and CLI files. The publisher refuses to replace an existing version with different content or move the feed backwards.
 
 ### Verify Stage
 
 Customers install and run `racode`. Riparian maps public `/releases/racode/racode-*` archives to the original `t3-*` names in signed checksum lists. The `t3code` storage prefix, original URLs and executable remain compatible with earlier installations.
 
-After a nightly run, deploy Stage from `RiparianAi/riparian` (`./scripts/deploy.sh --env stage`), then:
+After a Stage release, deploy Stage from `RiparianAi/riparian` (`./scripts/deploy.sh --env stage`), then:
 
 ```sh
-base=https://app.riparianai.dev/releases/racode/nightly
+base=https://app.riparianai.dev/releases/racode/stable
 tmp="$(mktemp -d)"; cd "$tmp"
 for f in latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml SHA256SUMS; do
   curl -fsS "$base/$f" -o "$f" && curl -fsS "$base/$f.sig" -o "$f.sig"
 done
-grep '^version:' latest-mac.yml                                   # the version in t3code/nightly/CURRENT.json
+grep '^version:' latest-mac.yml                                   # the version in t3code/stable/CURRENT.json
 node "$REPO/scripts/riparian/sign-update-manifests.mjs" verify --dir . --edition cloud --keys "$REPO/apps/desktop/keys/stage.pub"
 tr -d '\r\n ' < SHA256SUMS.sig | openssl base64 -d -A > SHA256SUMS.sig.bin
 openssl dgst -sha256 -verify "$REPO/apps/server/keys/stage.pub" -signature SHA256SUMS.sig.bin SHA256SUMS
@@ -129,8 +125,8 @@ curl -fsSL "$base/install.sh" | HOME="$(mktemp -d)" RACODE_BIN_DIR="$bin" sh && 
 
 ### Roll back
 
-- **A bad nightly or stable in R2:** point `t3code/<channel>/CURRENT.json` back at a snapshot that's still kept, by copying its values into a new `CURRENT.json` and uploading it with the RA Code R2 token, then redeploy Stage. For a nightly, first remove `/srv/riparian/releases/desktop/t3code/nightly/.riparian-nightly-version` on the Stage host, since the deploy never replaces a newer version with an older one (V2's Stage nightly runbook). The next nightly publishes over it as usual. A stable fix ships as a higher promotion; never move or delete a `riparian-stage-v*` tag.
-- **Stop publishing:** disable the workflow (`gh workflow disable riparian-t3code-release.yml --repo RiparianAi/racode`), or delete the R2 secrets from `stage-nightly-publish` and `stage-stable-publish`.
+- **A bad release in R2:** point `t3code/stable/CURRENT.json` back at a snapshot that's still kept, by copying its values into a new `CURRENT.json` and uploading it with the RA Code R2 token, then redeploy Stage. For a nightly, first remove `/srv/riparian/releases/desktop/t3code/stable/.riparian-nightly-version` on the Stage host, since the deploy never replaces a newer version with an older one (V2's Stage nightly runbook). The next nightly publishes over it as usual. A stable fix ships as a higher promotion; never move or delete a `riparian-stage-v*` tag.
+- **Stop publishing:** disable the workflow (`gh workflow disable riparian-t3code-release.yml --repo RiparianAi/racode`), or delete the R2 secrets from `stage-stable-publish` and `stage-stable-publish`.
 - **A leaked key or token:** revoke it (Cloudflare for R2, V2's Stage signing keys runbook for the signing keys), replace it in 1Password, and copy it to the environments again.
 
 ## Companion Repository & Container Build

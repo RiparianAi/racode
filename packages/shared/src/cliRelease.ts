@@ -3,7 +3,6 @@ import * as Schema from "effect/Schema";
 
 import { RIPARIAN_RELEASE_REPOSITORY } from "./riparianBrand.ts";
 import { riparianChannelFeedUrl, STAGE_CLOUD_UPDATE_FEED_BASE_URL } from "./riparianUpdateFeed.ts";
-import { compareSemverVersions } from "./semver.ts";
 
 const CLI_RELEASE_REPOSITORY = RIPARIAN_RELEASE_REPOSITORY;
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
@@ -45,13 +44,13 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
 
 const CLI_RELEASE_DEFAULT_BASE_URL = STAGE_CLOUD_UPDATE_FEED_BASE_URL;
 
-/** The Riparian feed folder serving `version`'s channel: `<base>/<stable|nightly>`, flat, with no
+/** The Riparian feed folder serving `version`'s channel: `<base>/stable`, flat, with no
  * per-version folder. A base that already names the channel is kept as is. */
 export function cliReleaseDownloadBaseUrl(
-  version: string,
+  _version: string,
   baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
 ): string {
-  const channel = cliReleaseChannelOf(version) === "nightly" ? "nightly" : "stable";
+  const channel = "stable";
   return riparianChannelFeedUrl(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL, channel).replace(
     /\/+$/,
     "",
@@ -86,12 +85,6 @@ export function parseChecksums(text: string): ReadonlyMap<string, string> {
 }
 
 export type CliReleaseChannel = "stable" | "nightly" | "preview";
-export const CLI_RELEASE_CHANNELS: ReadonlyArray<CliReleaseChannel> = [
-  "stable",
-  "nightly",
-  "preview",
-];
-
 export function cliReleaseChannelOf(version: string): CliReleaseChannel {
   const channel = /^[^-+]+-(nightly|preview)\.\d{8}\.\d+$/.exec(version)?.[1];
   return channel === "nightly" || channel === "preview" ? channel : "stable";
@@ -108,19 +101,6 @@ export function crossesReleaseTrack(fromVersion: string, toVersion: string): boo
 /** The desktop update track a build belongs to. Preview builds have no feed and read as Stable. */
 export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
-}
-
-/** Whether a track switch may install `found` after its database check cleared `checked`: any build
- * on the switch's track at least as new, since later releases only add migrations. */
-export function acceptsTrackSwitchRelease(
-  found: string,
-  channel: "latest" | "nightly",
-  checked: string,
-): boolean {
-  return (
-    cliReleaseChannelOf(found) === (channel === "nightly" ? "nightly" : "stable") &&
-    compareSemverVersions(found, checked) >= 0
-  );
 }
 
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */

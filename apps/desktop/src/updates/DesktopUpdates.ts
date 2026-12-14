@@ -385,13 +385,6 @@ function getAutoUpdateDisabledReason(args: {
   return null;
 }
 
-const trackLabel = (channel: DesktopUpdateChannel) =>
-  channel === "nightly" ? "Nightly" : "Stable";
-
-// Clients localize `trackMismatch`; this English text serves older renderers and remote reports.
-const trackMismatchMessage = (build: DesktopUpdateChannel, saved: DesktopUpdateChannel) =>
-  `This ${trackLabel(build)} build can't update from the ${trackLabel(saved)} track on its own. Switch the update track back to ${trackLabel(build)}, or use Review beside Update track to retry the switch to ${trackLabel(saved)}.`;
-
 function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean {
   return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
 }
@@ -415,14 +408,10 @@ export const make = Effect.gen(function* () {
   // Any user can set the mock flag, so it never replaces an administrator's update source, and an
   // On-Prem app only ever updates from its Riparian server. A mock feed is still signature-checked.
   const mockUpdates = config.mockUpdates && policy.message === null && edition === "cloud";
-  // On-Prem and Stable-only builds never offer Nightly, whatever the policy allows.
-  const allowNightly = policy.allowNightly && edition === "cloud" && updateBuild.allowNightly;
-  const nightlyBuildMessage =
+  const stableOnlyMessage =
     edition === "onprem"
       ? `${APP_BRAND_NAME} On-Prem updates only from the Stable channel.`
-      : updateBuild.allowNightly
-        ? null
-        : `This ${APP_BRAND_NAME} build updates only from the Stable channel.`;
+      : `This ${APP_BRAND_NAME} build updates only from the Stable channel.`;
 
   // The feed the updater may use, the generation it belongs to, and what is in flight on it. Any
   // feed change bumps the generation, so a late check result, download or install from the old
@@ -518,7 +507,6 @@ export const make = Effect.gen(function* () {
             feedUrl: resolveRiparianDesktopFeedUrl({
               edition,
               channel,
-              allowNightly: true,
               serverUrl:
                 edition === "onprem"
                   ? resolveRiparianServerConfig(settings, hostEnv).serverUrl
@@ -562,14 +550,8 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  // Without nightly, an install on that channel stays put until its user picks stable: moving it
-  // silently would be a downgrade nobody asked for, and checking nightly would break the policy.
   const channelBlockedReason = (channel: DesktopUpdateChannel): Option.Option<string> =>
-    channel === "nightly" && !allowNightly
-      ? Option.some(
-          `${nightlyBuildMessage ?? policy.message ?? "Nightly updates are turned off on this machine."} Switch to the stable channel to keep getting updates.`,
-        )
-      : Option.none();
+    channel === "nightly" ? Option.some(stableOnlyMessage) : Option.none();
 
   // Without a release floor, a build on another track than its saved one never offers anything.
   // A track the policy blocks is never named as the one to switch to.
@@ -583,12 +565,9 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(blocked)) {
         return reduceDesktopUpdateStateOnCheckFailure(state, blocked.value, checkedAt);
       }
-      return reduceDesktopUpdateStateOnCheckFailure(
-        state,
-        trackMismatchMessage(buildChannel, state.channel),
-        checkedAt,
-        { buildChannel },
-      );
+      return reduceDesktopUpdateStateOnCheckFailure(state, "Manual update required", checkedAt, {
+        buildChannel,
+      });
     });
 
   const resolveStateDisabledReason = (channel: DesktopUpdateChannel) =>
@@ -1015,7 +994,7 @@ export const make = Effect.gen(function* () {
           ? { channelBlockedByPolicy: true as const }
           : {}),
         // The settings lock a Stable-only build's track instead of offering a switch it refuses.
-        ...(edition === "cloud" && updateBuild.allowNightly ? {} : { nightlyAvailable: false }),
+        nightlyAvailable: false,
         ...Option.match(notAppliedVersion, {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
@@ -1568,16 +1547,9 @@ export const make = Effect.gen(function* () {
       // No request leaves the updater's session until a usable feed is applied.
       yield* electronUpdater.lockSessionToFeeds([]);
 
-      const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;
-      // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
       yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
-      yield* setState(
-        yield* baseUpdateState(
-          settings.updateChannel,
-          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
-        ),
-      );
+      yield* setState(yield* baseUpdateState("latest", disabledReason));
       if (Option.isSome(disabledReason)) {
         return;
       }
@@ -1588,11 +1560,7 @@ export const make = Effect.gen(function* () {
       // Web installers may skip signature checks, and blockmaps are parsed before the sha512 check.
       yield* electronUpdater.setDisableWebInstaller(true);
       yield* electronUpdater.setDisableDifferentialDownload(true);
-      yield* applyAutoUpdaterChannel(
-        Option.isSome(channelBlockedReason(settings.updateChannel))
-          ? "latest"
-          : settings.updateChannel,
-      );
+      yield* applyAutoUpdaterChannel("latest");
 
       if (isArm64HostRunningIntelBuild(environment.runtimeInfo)) {
         yield* logUpdaterInfo(
@@ -1633,10 +1601,7 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(channelBlockedReason(nextChannel))) {
         return yield* new DesktopUpdateChannelManagedError({
           channel: nextChannel,
-          policyMessage:
-            nightlyBuildMessage ??
-            policy.message ??
-            `Your administrator manages ${APP_BRAND_NAME} updates.`,
+          policyMessage: stableOnlyMessage,
         });
       }
       // A background check holds the updater only briefly, so wait it out instead of refusing.

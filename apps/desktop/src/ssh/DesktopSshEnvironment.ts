@@ -120,7 +120,6 @@ export const resolveDesktopSshCliRunner = (
     releaseFeedUrl = resolveRiparianCliFeedUrl({
       edition,
       channel: cliReleaseChannelOf(environment.appVersion),
-      allowNightly: updateBuild.allowNightly,
       env,
       serverUrl,
       bakedFeedUrl: updateBuild.feedUrl,

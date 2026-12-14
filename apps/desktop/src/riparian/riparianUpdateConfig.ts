@@ -8,14 +8,12 @@ import {
 } from "@t3tools/shared/riparianUpdateSignature";
 
 declare const __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: string | undefined;
-declare const __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__: boolean | undefined;
 declare const __T3CODE_BUILD_RIPARIAN_UPDATE_PUBLIC_KEYS__: ReadonlyArray<string> | undefined;
 declare const __T3CODE_BUILD_RIPARIAN_RELEASE_PUBLIC_KEYS__: ReadonlyArray<string> | undefined;
 
 export interface RiparianDesktopUpdateConfig {
   /** The Cloud feed root, before its channel folder. Empty on On-Prem. */
   readonly feedUrl: string;
-  readonly allowNightly: boolean;
   readonly updatePublicKeys: ReadonlyArray<UpdatePublicKey>;
   /** SPKI PEM keys the SSH runtime bootstrap checks `SHA256SUMS.sig` with. */
   readonly releasePublicKeys: ReadonlyArray<ReleasePublicKey>;
@@ -36,10 +34,6 @@ export const RIPARIAN_DESKTOP_UPDATE_CONFIG: RiparianDesktopUpdateConfig = {
     typeof __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__ === "undefined"
       ? ""
       : __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__,
-  allowNightly:
-    typeof __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__ === "undefined"
-      ? true
-      : __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__,
   updatePublicKeys: parseOrEmpty(() =>
     typeof __T3CODE_BUILD_RIPARIAN_UPDATE_PUBLIC_KEYS__ === "undefined"
       ? []

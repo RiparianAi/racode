@@ -18,15 +18,12 @@ const UPSTREAM_FEEDS = [
 ];
 
 describe("resolveRiparianDesktopFeedUrl", () => {
-  it("serves Cloud Stable and Nightly from their channel folders", () => {
+  it("always uses the Stable folder for Cloud", () => {
     expect(STAGE_CLOUD_UPDATE_FEED_BASE_URL).toBe("https://app.riparianai.dev/releases/t3code");
     expect(PROD_CLOUD_UPDATE_FEED_BASE_URL).toBe("https://app.riparian.ai/releases/t3code");
-    const cloud = { edition: "cloud", allowNightly: true } as const;
+    const cloud = { edition: "cloud" } as const;
     expect(resolveRiparianDesktopFeedUrl({ ...cloud, channel: "latest" })).toBe(
       `${STAGE_CLOUD_UPDATE_FEED_BASE_URL}/stable`,
-    );
-    expect(resolveRiparianDesktopFeedUrl({ ...cloud, channel: "nightly" })).toBe(
-      `${STAGE_CLOUD_UPDATE_FEED_BASE_URL}/nightly`,
     );
     expect(
       resolveRiparianDesktopFeedUrl({
@@ -38,13 +35,12 @@ describe("resolveRiparianDesktopFeedUrl", () => {
   });
 
   it("refuses Nightly on a Stable-only Cloud build and on On-Prem", () => {
-    expect(() =>
-      resolveRiparianDesktopFeedUrl({ edition: "cloud", allowNightly: false, channel: "nightly" }),
-    ).toThrow(/only from the Stable channel/);
+    expect(() => resolveRiparianDesktopFeedUrl({ edition: "cloud", channel: "nightly" })).toThrow(
+      /only from the Stable channel/,
+    );
     expect(() =>
       resolveRiparianDesktopFeedUrl({
         edition: "onprem",
-        allowNightly: true,
         channel: "nightly",
         serverUrl: "https://riparian.example.com",
       }),
@@ -52,26 +48,25 @@ describe("resolveRiparianDesktopFeedUrl", () => {
   });
 
   it("keeps a managed policy feed's channel without appending it twice, and refuses a conflict", () => {
-    const input = { edition: "cloud", allowNightly: true, channel: "nightly" } as const;
+    const input = { edition: "cloud", channel: "latest" } as const;
     expect(
       resolveRiparianDesktopFeedUrl({
         ...input,
-        policyFeedUrl: "https://mirror.example.com/racode/nightly/?token=abc",
+        policyFeedUrl: "https://mirror.example.com/racode/stable/?token=abc",
       }),
-    ).toBe("https://mirror.example.com/racode/nightly?token=abc");
+    ).toBe("https://mirror.example.com/racode/stable?token=abc");
     expect(() =>
       resolveRiparianDesktopFeedUrl({
         ...input,
-        policyFeedUrl: "https://mirror.example.com/racode/stable",
+        policyFeedUrl: "https://mirror.example.com/racode/nightly",
       }),
-    ).toThrow(/serves the stable channel, not nightly/);
+    ).toThrow(/serves the nightly channel/);
   });
 
   it.each(UPSTREAM_FEEDS)("refuses the upstream feed %s", (feed) => {
     expect(() =>
       resolveRiparianDesktopFeedUrl({
         edition: "cloud",
-        allowNightly: true,
         channel: "latest",
         policyFeedUrl: feed,
       }),
@@ -82,7 +77,6 @@ describe("resolveRiparianDesktopFeedUrl", () => {
     const resolve = (policyFeedUrl: string) =>
       resolveRiparianDesktopFeedUrl({
         edition: "cloud",
-        allowNightly: true,
         channel: "latest",
         policyFeedUrl,
       });
@@ -95,7 +89,6 @@ describe("resolveRiparianDesktopFeedUrl", () => {
     expect(() =>
       resolveRiparianDesktopFeedUrl({
         edition: "cloud",
-        allowNightly: true,
         channel: "latest",
         bakedFeedUrl: "https://app.riparianai.dev/releases/t3code?x=1",
       }),
@@ -103,7 +96,7 @@ describe("resolveRiparianDesktopFeedUrl", () => {
   });
 
   it("updates On-Prem only from its configured server, and makes no request without one", () => {
-    const onprem = { edition: "onprem", allowNightly: false, channel: "latest" } as const;
+    const onprem = { edition: "onprem", channel: "latest" } as const;
     expect(resolveRiparianDesktopFeedUrl(onprem)).toBeNull();
     expect(resolveRiparianDesktopFeedUrl({ ...onprem, serverUrl: "not a url" })).toBeNull();
     expect(
@@ -138,17 +131,17 @@ describe("resolveRiparianDesktopFeedUrl", () => {
 
 describe("resolveRiparianCliFeedUrl", () => {
   it("honors T3CODE_RELEASE_BASE_URL on Cloud without appending the channel twice", () => {
-    const cloud = { edition: "cloud", allowNightly: true } as const;
+    const cloud = { edition: "cloud" } as const;
     expect(resolveRiparianCliFeedUrl({ ...cloud, channel: "stable", env: {} })).toBe(
       `${STAGE_CLOUD_UPDATE_FEED_BASE_URL}/stable`,
     );
     expect(
       resolveRiparianCliFeedUrl({
         ...cloud,
-        channel: "nightly",
-        env: { T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/t3code/nightly" },
+        channel: "stable",
+        env: { T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/t3code/stable" },
       }),
-    ).toBe("https://mirror.example.com/t3code/nightly");
+    ).toBe("https://mirror.example.com/t3code/stable");
     expect(() =>
       resolveRiparianCliFeedUrl({
         ...cloud,
@@ -169,7 +162,6 @@ describe("resolveRiparianCliFeedUrl", () => {
     expect(() =>
       resolveRiparianCliFeedUrl({
         edition: "cloud",
-        allowNightly: true,
         channel: "preview",
         env: {},
       }),
@@ -177,7 +169,6 @@ describe("resolveRiparianCliFeedUrl", () => {
     expect(() =>
       resolveRiparianCliFeedUrl({
         edition: "cloud",
-        allowNightly: false,
         channel: "nightly",
         env: {},
         bakedFeedUrl: PROD_CLOUD_UPDATE_FEED_BASE_URL,
@@ -186,7 +177,7 @@ describe("resolveRiparianCliFeedUrl", () => {
   });
 
   it("fails On-Prem closed without a server even when a mirror is inherited", () => {
-    const onprem = { edition: "onprem", allowNightly: false, channel: "stable" } as const;
+    const onprem = { edition: "onprem", channel: "stable" } as const;
     expect(() =>
       resolveRiparianCliFeedUrl({
         ...onprem,

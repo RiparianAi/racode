@@ -25,7 +25,6 @@ export interface RiparianUpdateBuildConfig {
   readonly keySet: RiparianKeySet;
   /** The Cloud feed root, without a channel folder. Empty on On-Prem, which reads its server. */
   readonly feedUrl: string;
-  readonly allowNightly: boolean;
   /** Base64 raw Ed25519 keys for desktop `latest*.yml.sig`. */
   readonly updatePublicKeys: ReadonlyArray<string>;
   /** SPKI PEM ECDSA P-256 keys for `SHA256SUMS.sig`. */
@@ -64,8 +63,7 @@ export function resolveCloudUpdateFeedRoot(env: Environment, keySet: RiparianKey
 }
 
 /**
- * The update feed, channel availability and trusted keys a build bakes in. The key set picks all
- * three together: Stage Cloud offers Nightly, Prod Cloud and On-Prem only Stable. A release build
+ * The update feed and trusted keys for this edition and environment. A release build
  * (`RIPARIAN_RELEASE=1`) refuses key overrides and fails without a committed key; other builds take
  * test keys from the environment, or bake none and fail closed when checking for updates.
  */
@@ -105,16 +103,12 @@ export function resolveRiparianUpdateBuildConfig({
     throw new Error(`A release build needs a release signing key in ${releasePath}.`);
   }
 
-  const nightlyFlag = env.RIPARIAN_ALLOW_NIGHTLY?.trim();
-  const allowNightly =
-    edition === "cloud" && (keySet === "stage" ? nightlyFlag !== "0" : nightlyFlag === "1");
   const feedUrl = edition === "onprem" ? "" : resolveCloudUpdateFeedRoot(env, keySet);
   if (feedUrl) {
     // Refuses upstream hosts, plain HTTP off loopback, credentials and queries at build time.
     resolveRiparianDesktopFeedUrl({
       edition: "cloud",
       channel: "latest",
-      allowNightly,
       bakedFeedUrl: feedUrl,
     });
   }
@@ -122,7 +116,6 @@ export function resolveRiparianUpdateBuildConfig({
   return {
     keySet,
     feedUrl: feedUrl.replace(/\/+$/u, ""),
-    allowNightly,
     updatePublicKeys: updateKeys.map((key) => key.base64),
     releasePublicKeys: releaseKeys.map((key) => key.pem),
   };

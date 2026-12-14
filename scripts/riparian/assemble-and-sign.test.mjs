@@ -32,7 +32,6 @@ import {
 } from "./test-fixtures.mjs";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../..");
-const NIGHTLY = "0.1.16-nightly.20261212.3";
 const STABLE = "0.1.16";
 const keys = generateKeys();
 
@@ -42,7 +41,7 @@ function tempDir() {
 
 function downloaded(options = {}) {
   const root = tempDir();
-  writeDownloadedArtifacts(root, { version: NIGHTLY, channel: "nightly", ...options });
+  writeDownloadedArtifacts(root, { version: STABLE, channel: "stable", ...options });
   return root;
 }
 
@@ -52,8 +51,8 @@ function assemble(root, overrides = {}) {
     downloaded: root,
     out,
     edition: "cloud",
-    channel: "nightly",
-    version: NIGHTLY,
+    channel: "stable",
+    version: STABLE,
     ...overrides,
   });
   return { out, ...result };
@@ -70,12 +69,12 @@ NodeTest.test(
     NodeAssert.ok(!files.includes("builder-debug.yml"));
     NodeAssert.ok(!files.includes("latest-win-x64.yml"));
     NodeAssert.ok(!files.some((name) => name.startsWith("nightly")));
-    NodeAssert.ok(files.includes("RA-Code-0.1.16-nightly.20261212.3-x64.exe.blockmap"));
+    NodeAssert.ok(files.includes("RA-Code-0.1.16-x64.exe.blockmap"));
     NodeAssert.ok(files.includes("RA-Code-x86_64.AppImage"));
     NodeAssert.ok(!files.includes("ignored.js"));
     NodeAssert.equal(databaseMigration, TEST_DATABASE_MIGRATION);
     for (const platform of PLATFORM_BUILDS) {
-      const archive = NodeFS.readFileSync(NodePath.join(out, cliArchiveName(NIGHTLY, platform)));
+      const archive = NodeFS.readFileSync(NodePath.join(out, cliArchiveName(STABLE, platform)));
       NodeAssert.deepEqual(
         NodeFS.readFileSync(NodePath.join(out, cliAliasName(platform))),
         archive,
@@ -86,7 +85,7 @@ NodeTest.test(
         NodeFS.readFileSync(NodePath.join(out, "latest.yml"), "utf8"),
         "latest.yml",
       ).path,
-      "RA-Code-0.1.16-nightly.20261212.3-x64.exe",
+      "RA-Code-0.1.16-x64.exe",
     );
   },
 );
@@ -129,7 +128,7 @@ NodeTest.test("refuses nightly*.yml, unexpected manifests and unknown build arti
 
 NodeTest.test("refuses orphan blockmaps, dot files, symlinks, folders and install scripts", () => {
   const cases = [
-    ["RA-Code-0.1.16-nightly.20261212.3-x64.msi.blockmap", "file", /has no installer beside it/],
+    ["RA-Code-0.1.16-x64.msi.blockmap", "file", /has no installer beside it/],
     [".hidden", "file", /dot file/],
     ["install.sh", "file", /install scripts/],
     ["RA-Code-link", "symlink", /isn't a regular file/],
@@ -156,10 +155,7 @@ NodeTest.test("refuses upstream, other-edition and duplicated artifact names", (
   );
   NodeAssert.throws(() => assemble(root), /isn't an RA Code cloud artifact/);
   root = downloaded();
-  NodeFS.writeFileSync(
-    NodePath.join(root, "desktop-linux-arm64", "RA-Code-0.1.16-nightly.20261212.3-amd64.deb"),
-    "x",
-  );
+  NodeFS.writeFileSync(NodePath.join(root, "desktop-linux-arm64", "RA-Code-0.1.16-amd64.deb"), "x");
   NodeAssert.throws(() => assemble(root), /Two build artifacts hold/);
 });
 
@@ -236,7 +232,7 @@ NodeTest.test("refuses CLI archives with missing or mismatched edition stamps", 
       const dir = NodePath.join(root, name);
       NodeFS.rmSync(dir, { recursive: true });
       NodeFS.mkdirSync(dir);
-      writeCliArchive(dir, NIGHTLY, build(name), stamps);
+      writeCliArchive(dir, STABLE, build(name), stamps);
       NodeAssert.throws(() => assemble(root), error, `${name} ${JSON.stringify(stamps)}`);
     }
   }
@@ -252,7 +248,7 @@ NodeTest.test(
       return root;
     };
     NodeAssert.throws(
-      () => assemble(rewrite((text) => text.replace(NIGHTLY, "0.1.15"))),
+      () => assemble(rewrite((text) => text.replace(STABLE, "0.1.15"))),
       /names version 0.1.15/,
     );
     NodeAssert.throws(
@@ -425,7 +421,7 @@ NodeTest.test(
   "SHA256SUMS lists every file, including the .yml.sig sidecars, only once they all exist",
   () => {
     const { out } = assemble(downloaded());
-    const options = { dir: out, edition: "cloud", channel: "nightly", version: NIGHTLY };
+    const options = { dir: out, edition: "cloud", channel: "stable", version: STABLE };
     NodeAssert.throws(() => writeChecksums(options), /has no latest.yml.sig/);
     signDirectory({
       dir: out,
@@ -442,7 +438,7 @@ NodeTest.test(
     NodeAssert.deepEqual(names, [...names].sort());
     for (const name of [...REQUIRED_MANIFESTS, ...REQUIRED_MANIFESTS.map((m) => `${m}.sig`)])
       NodeAssert.ok(names.includes(name), name);
-    NodeAssert.ok(names.includes("RA-Code-0.1.16-nightly.20261212.3-arm64.dmg.blockmap"));
+    NodeAssert.ok(names.includes("RA-Code-0.1.16-arm64.dmg.blockmap"));
     NodeAssert.ok(!names.includes("SHA256SUMS") && !names.includes("SHA256SUMS.sig"));
     NodeFS.writeFileSync(NodePath.join(out, "SHA256SUMS.sig"), "sig");
     NodeAssert.doesNotThrow(() => verifyRelease({ ...options, stage: "complete" }));
@@ -453,13 +449,10 @@ NodeTest.test(
 
 NodeTest.test("refuses a nightly channel for the On-Prem edition and malformed versions", () => {
   const root = downloaded();
-  NodeAssert.throws(
-    () => assemble(root, { edition: "onprem" }),
-    /Only the Cloud edition has a nightly channel/,
-  );
+  NodeAssert.throws(() => assemble(root, { channel: "nightly" }), /--channel must be stable/);
   NodeAssert.throws(
     () => assemble(root, { version: "0.1.16-nightly.20261212.03" }),
-    /isn't a nightly/,
+    /isn't a stable/,
   );
   NodeAssert.throws(
     () => assemble(root, { channel: "stable", version: "0.1.16-rc.1" }),

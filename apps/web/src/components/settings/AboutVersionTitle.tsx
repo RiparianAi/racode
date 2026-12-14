@@ -6,7 +6,7 @@ import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function AboutVersionTitle({ channel }: { channel?: string | undefined }) {
+export function AboutVersionTitle() {
   const gt = useGT();
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
@@ -48,7 +48,6 @@ export function AboutVersionTitle({ channel }: { channel?: string | undefined })
           }
         />
       </code>
-      {channel && <span className="text-xs text-muted-foreground">{channel}</span>}
     </span>
   );
 }

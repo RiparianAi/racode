@@ -399,7 +399,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         {
           provider: "generic",
           channel: "latest",
-          url: "https://app.riparian.ai/releases/t3code/nightly",
+          url: "https://app.riparian.ai/releases/t3code/stable",
         },
       ]);
       assert.deepStrictEqual(yield* publish("0.0.37", "cloud"), [
