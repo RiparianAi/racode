@@ -3928,7 +3928,8 @@ export const assertBuildInputEditions = Effect.fn("assertBuildInputEditions")(fu
 export const assertWslRuntimeArchiveEdition = Effect.fn("assertWslRuntimeArchiveEdition")(
   function* (archivePath: string, edition: RiparianEdition) {
     const listing = yield* spawnAndCollectOutput(ChildProcess.make("tar", ["-tzf", archivePath]));
-    const members = parseWslRuntimeArchiveMembers(listing.stdout);
+    // GNU tar requires the exact listed name, including a leading "./", when extracting.
+    const members = listing.stdout.split(/\r?\n/);
     const parts = [
       {
         artifact: "wsl-runtime",
@@ -3939,7 +3940,7 @@ export const assertWslRuntimeArchiveEdition = Effect.fn("assertWslRuntimeArchive
       {
         artifact: "wsl-runtime t3 executable",
         stampMember: members.find((member) => {
-          const segments = member.split("/");
+          const segments = member.replace(/^\.\//, "").split("/");
           return segments.length === 2 && segments[1] === RIPARIAN_EDITION_STAMP;
         }),
       },
@@ -3949,7 +3950,7 @@ export const assertWslRuntimeArchiveEdition = Effect.fn("assertWslRuntimeArchive
         stampMember === undefined
           ? undefined
           : (yield* spawnAndCollectOutput(
-              ChildProcess.make("tar", ["-xzOf", archivePath, stampMember]),
+              ChildProcess.make("tar", ["-xzOf", archivePath, "--", stampMember]),
             )).stdout;
       const found = parseRiparianEditionStamp(stamp);
       if (listing.exitCode !== 0 || found !== edition) {
