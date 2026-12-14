@@ -133,7 +133,8 @@ curl -fsSL "$base/install.sh" | HOME="$(mktemp -d)" RACODE_BIN_DIR="$bin" sh && 
 
 - **Companion repo**: `RiparianAi/riparian` (hosts Riparian local auth, `/api/v1/auth/relay-token`, Go On-Prem Relay, `/releases/racode/install.{sh,ps1}`, and `deploy/onprem/compose.yaml` / `deploy/airgap/compose.yaml`).
 - **Web container**: `docker build -f docker/t3code-web.Dockerfile -t riparian/t3code-web:dev .` serves the static web bundle via Caddy on port `80` and generates `/config.js` at startup from `RIPARIAN_AUTH_MODE`, `RIPARIAN_AUTH_BASE_URL`, and `RIPARIAN_RELAY_URL`.
-- **CI runner note**: Upstream workflows in `.github/workflows/ci.yml` target `blacksmith-*` self-hosted runners that are not provisioned on `RiparianAi/racode`, so those jobs will remain queued on fork PRs until replaced or supplemented by a fork workflow on `ubuntu-latest`. Verify typecheck and tests locally (or via the `builder` stage of `docker/t3code-web.Dockerfile`) before merging.
+- **Fork CI** runs Linux jobs and mobile fingerprint checks on GitHub-hosted `ubuntu-24.04`, mobile static analysis on `macos-latest`, and manual Windows tests on `windows-2025`. Keep these runner labels and the hosted Ubuntu package sources when resolving upstream sync conflicts. Review the aggregate `Check` job before merging.
+- **Fork workflow settings** keep PR Size, PR Vouch, PR Limits and the inherited macOS, relay, web and mobile EAS preview triggers disabled in GitHub Actions. Their files stay in the tree for upstream syncs. The Riparian release, web image and weekly sync workflows remain enabled.
 
 ## Stage Cloud Sign-In & Relay Verification
 
