@@ -56,7 +56,7 @@ describe("cliRelease", () => {
       "https://app.riparianai.dev/releases/t3code/stable",
     );
     expect(cliReleaseDownloadBaseUrl("1.2.4-nightly.20261211.1")).toBe(
-      "https://app.riparianai.dev/releases/t3code/nightly",
+      "https://app.riparianai.dev/releases/t3code/stable",
     );
     expect(
       cliReleaseAssetUrl("1.2.3", "SHA256SUMS", "https://mirror.example.com/t3code/stable/"),

@@ -1,6 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
-  CLI_RELEASE_CHANNELS,
   cliArchivePlatformKey,
   cliReleaseChannelOf,
   type CliReleaseChannel,
@@ -232,12 +231,6 @@ export const findWindowsShim = (executablePath: string, versionsDir?: string) =>
 
 const updateFlags = {
   ...projectLocationFlags,
-  channel: Flag.Literals("channel", CLI_RELEASE_CHANNELS).pipe(
-    Flag.withDescription(
-      "Release channel to follow. Defaults to the channel this t3 was published on.",
-    ),
-    Flag.optional,
-  ),
   // Kept so an old script gets a clear refusal instead of an unknown-flag error.
   allowDowngrade: Flag.Boolean("allow-downgrade").pipe(
     Flag.withDescription("Not supported: RA Code never moves to an older version."),
@@ -257,9 +250,7 @@ const updateFlags = {
 };
 
 const versionArgument = Argument.String("version").pipe(
-  Argument.withDescription(
-    "Exact version to install. Defaults to the newest release on the channel.",
-  ),
+  Argument.withDescription("Exact version to install. Defaults to the newest Stable release."),
   Argument.optional,
 );
 
@@ -279,7 +270,7 @@ export const updateCommand = Command.make("update", {
         logsDir: config.logsDir,
         databasePath: config.dbPath,
         serverRuntimeStatePath: config.serverRuntimeStatePath,
-        channel: Option.getOrUndefined(flags.channel),
+        channel: undefined,
         requestedVersion: Option.getOrUndefined(flags.version),
         allowDowngrade: flags.allowDowngrade,
         assumeYes: flags.yes,
@@ -379,7 +370,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   }
 
   const currentVersion = packageJson.version;
-  const channel = input.channel ?? cliReleaseChannelOf(currentVersion);
+  const channel = input.channel ?? "stable";
   const refusal = managedUpdateRefusal(
     policy.document,
     input.requestedVersion === undefined ? channel : cliReleaseChannelOf(input.requestedVersion),

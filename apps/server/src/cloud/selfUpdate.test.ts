@@ -48,7 +48,6 @@ const releaseKey = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v
 const updateBuild = {
   edition: "cloud",
   feedUrl: "https://app.riparianai.dev/releases/t3code",
-  allowNightly: true,
   releasePublicKeys: parseReleasePublicKeyList([
     releaseKey.publicKey.export({ format: "pem", type: "spki" }).toString(),
   ]),
@@ -580,7 +579,6 @@ it.layer(NodeServices.layer)("server self update on Riparian feeds", (it) => {
         ...updateBuild,
         edition: "onprem",
         feedUrl: "",
-        allowNightly: false,
       } as const;
       const { selfUpdate, urls } = yield* makeHarness({ updateBuild: onprem });
       expect(

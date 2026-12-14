@@ -2844,12 +2844,12 @@ export const ONPREM_PLACEHOLDER_UPDATE_FEED_URL = "https://riparian-onprem.inval
 
 /**
  * electron-builder's generic publisher for a Riparian feed, so it writes `latest*.yml` for the
- * channel folder (`/releases/t3code/<stable|nightly>/`) and unversioned AppImage names. The
+ * channel folder (`/releases/t3code/stable/`) and unversioned AppImage names. The
  * explicit `latest` channel keeps a `-nightly.` build from writing `nightly*.yml`: Riparian's
  * folders, not manifest names, carry the channel.
  */
 export const resolveRiparianPublishConfig = Effect.fn("resolveRiparianPublishConfig")(function* (
-  updateChannel: "latest" | "nightly",
+  _updateChannel: "latest" | "nightly",
   edition: RiparianEdition,
 ) {
   if (edition === "onprem") {
@@ -2874,7 +2874,7 @@ export const resolveRiparianPublishConfig = Effect.fn("resolveRiparianPublishCon
   return {
     provider: "generic" as const,
     channel: "latest" as const,
-    url: riparianChannelFeedUrl(root, updateChannel === "nightly" ? "nightly" : "stable"),
+    url: riparianChannelFeedUrl(root, "stable"),
   };
 });
 

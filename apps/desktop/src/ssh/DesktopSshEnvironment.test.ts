@@ -19,7 +19,6 @@ const environment = (
 const PEM = "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n";
 const build: RiparianDesktopUpdateConfig = {
   feedUrl: "https://app.riparianai.dev/releases/t3code",
-  allowNightly: true,
   updatePublicKeys: [],
   releasePublicKeys: [{ pem: PEM } as RiparianDesktopUpdateConfig["releasePublicKeys"][number]],
 };
@@ -37,7 +36,7 @@ describe("resolveDesktopSshCliRunner", () => {
     expect(
       resolveDesktopSshCliRunner(environment("cloud", "1.2.5-nightly.20261211.3"), {}, {}, build)
         .releaseFeedUrl,
-    ).toBe("https://app.riparianai.dev/releases/t3code/nightly");
+    ).toBe(null);
   });
 
   it("uses the saved On-Prem server over the shell's", () => {

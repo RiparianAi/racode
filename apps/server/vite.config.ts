@@ -200,9 +200,6 @@ export default mergeConfig(
         __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(resolveBuildRiparianEdition(repoEnv)),
         __T3CODE_BUILD_MODEL_MANIFEST_URL__: JSON.stringify(resolveBuildModelManifestUrl(repoEnv)),
         __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: JSON.stringify(riparianUpdateConfig.feedUrl),
-        __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__: JSON.stringify(
-          riparianUpdateConfig.allowNightly,
-        ),
         __T3CODE_BUILD_RIPARIAN_RELEASE_PUBLIC_KEYS__: JSON.stringify(
           riparianUpdateConfig.releasePublicKeys,
         ),

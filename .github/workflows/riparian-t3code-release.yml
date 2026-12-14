@@ -1,10 +1,7 @@
 name: Riparian T3 Code Release
 
 # Publishes RA Code (RIPARIAN.md, "Stage publishing"):
-# - every push to main that is still main's tip builds the Cloud edition as
-#   X.Y.Z-nightly.YYYYMMDD.N and publishes it to Stage's t3code/nightly/;
-# - `promote-stable` rebuilds an approved nightly's commit as X.Y.Z, publishes
-#   it to Stage's t3code/stable/ and tags it riparian-stage-vX.Y.Z;
+# - An approved stage-release builds main and publishes it to Stage's t3code/stable/ and tags it riparian-stage-vX.Y.Z;
 # - `onprem-release` publishes an On-Prem GitHub Release, built with the prod
 #   key set unless `key_set` is `stage`. Riparian V2 signs and pins only
 #   prod-keyed On-Prem releases; a Stage-keyed one is a labeled prerelease.
@@ -13,33 +10,21 @@ name: Riparian T3 Code Release
 # from main, and treats the build artifacts as data.
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       mode:
         description: >-
-          promote-stable promotes a nightly to Stage stable after approval in
+          stage-release publishes Stable from main after approval in
           stage-stable-approve. onprem-release publishes an On-Prem GitHub Release.
         required: true
         type: choice
         options:
-          - promote-stable
+          - stage-release
           - onprem-release
-      nightly_version:
-        description: promote-stable only. The nightly to promote (X.Y.Z-nightly.YYYYMMDD.N); empty promotes the current one.
-        required: false
-        default: ""
-      commit:
-        description: promote-stable only. The nightly's commit, when its nightly-pointer artifact has expired.
-        required: false
-        default: ""
       version:
         description: >-
-          promote-stable: an explicit stable X.Y.Z, at least the nightly's own (empty uses it).
-          onprem-release: the X.Y.Z to build (required).
-        required: false
-        default: ""
+          Release version X.Y.Z for Stage or On-Prem.
+        required: true
       tag:
         description: onprem-release only. The GitHub Release tag (e.g. v0.1.16-onprem.1).
         required: false
@@ -64,7 +49,7 @@ permissions:
   id-token: none
 
 concurrency:
-  group: riparian-t3code-release-${{ github.event_name == 'push' && 'nightly' || inputs.mode }}
+  group: riparian-t3code-release-${{ inputs.mode }}
   cancel-in-progress: false
 
 env:
@@ -104,7 +89,6 @@ jobs:
           set -euo pipefail
           bash -n scripts/riparian/*.sh
           shellcheck -x scripts/riparian/*.sh
-          bash scripts/riparian/nightly-version.test.sh
           bash scripts/riparian/publish-stage-r2.test.sh
           node --test scripts/riparian/*.test.mjs \
             .github/scripts/riparian-release-workflow.test.cjs \
@@ -113,7 +97,7 @@ jobs:
   plan:
     name: Plan release
     needs: [validate_release_tooling]
-    if: github.repository == 'RiparianAi/racode' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.repository == 'RiparianAi/racode' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -129,9 +113,6 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       key_set: ${{ steps.plan.outputs.key_set }}
       draft_only: ${{ steps.plan.outputs.draft_only }}
-      nightly_version: ${{ steps.promotion.outputs.nightly_version }}
-      sha256sums_sha256: ${{ steps.promotion.outputs.sha256sums_sha256 }}
-      pinned: ${{ steps.promotion.outputs.pinned }}
     steps:
       - name: Checkout release tooling
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -144,31 +125,15 @@ jobs:
             apps/server/keys
           sparse-checkout-cone-mode: false
 
-      - name: Resolve stable promotion
-        id: promotion
-        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'promote-stable'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          NIGHTLY_VERSION: ${{ inputs.nightly_version }}
-          COMMIT: ${{ inputs.commit }}
-          VERSION: ${{ inputs.version }}
-        run: node scripts/riparian/resolve-stable-promotion.mjs
-
       - name: Plan
         id: plan
         shell: bash
         env:
-          EVENT: ${{ github.event_name }}
           MODE: ${{ inputs.mode }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_TAG: ${{ inputs.tag }}
-          INPUT_NIGHTLY_VERSION: ${{ inputs.nightly_version }}
-          INPUT_COMMIT: ${{ inputs.commit }}
           INPUT_KEY_SET: ${{ inputs.key_set }}
           INPUT_DRAFT_ONLY: ${{ inputs.draft_only }}
-          STABLE_VERSION: ${{ steps.promotion.outputs.stable_version }}
-          PROMOTED_COMMIT: ${{ steps.promotion.outputs.commit }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
           out() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
@@ -180,28 +145,13 @@ jobs:
             exit 1
           fi
           out draft_only "$draft_only"
-          if [[ "$EVENT" == push ]]; then
-            git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*' 'refs/tags/riparian-stage-v*' \
-              | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/tags"
-            version="$(bash scripts/riparian/nightly-version.sh --package-json apps/desktop/package.json \
-              --tags-file "$RUNNER_TEMP/tags" --date "$(date -u +%Y%m%d)" --run-number "$RUN_NUMBER")"
-            tip="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)"
-            build=true
-            if [[ "$tip" != "$GITHUB_SHA" ]]; then
-              echo "::notice::$GITHUB_SHA is no longer main's tip ($tip); the newer push publishes the nightly."
-              build=false
-            fi
-            out mode nightly; out build "$build"; out edition cloud; out channel nightly
-            out version "$version"; out ref "$GITHUB_SHA"; out tag ""; out key_set stage
-            echo "Nightly $version from $GITHUB_SHA (build=$build)"
-          elif [[ "$MODE" == promote-stable ]]; then
+          if [[ "$MODE" == stage-release ]]; then
             [[ -z "$INPUT_TAG" ]] || { echo "::error::tag is only for onprem-release."; exit 1; }
             [[ -z "$INPUT_KEY_SET" ]] || { echo "::error::key_set is only for onprem-release; Stage stable always uses stage."; exit 1; }
-            [[ "$STABLE_VERSION" =~ $stable_re && "$PROMOTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The promotion didn't resolve."; exit 1; }
+            [[ "$INPUT_VERSION" =~ $stable_re ]] || { echo "::error::stage-release needs version as X.Y.Z."; exit 1; }
             out mode stable; out build true; out edition cloud; out channel stable
-            out version "$STABLE_VERSION"; out ref "$PROMOTED_COMMIT"; out tag ""; out key_set stage
+            out version "$INPUT_VERSION"; out ref "$GITHUB_SHA"; out tag ""; out key_set stage
           elif [[ "$MODE" == onprem-release ]]; then
-            [[ -z "$INPUT_NIGHTLY_VERSION" && -z "$INPUT_COMMIT" ]] || { echo "::error::nightly_version and commit are only for promote-stable."; exit 1; }
             [[ "$INPUT_VERSION" =~ $stable_re ]] || { echo "::error::onprem-release needs version as X.Y.Z."; exit 1; }
             [[ "$INPUT_TAG" =~ ^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]] \
               || { echo "::error::onprem-release needs tag as vX.Y.Z[-prerelease]."; exit 1; }
@@ -224,73 +174,32 @@ jobs:
             exit 1
           fi
 
-  approve_stable_promotion:
-    name: Approve Stage stable promotion
+  approve_stable_release:
+    name: Approve Stage stable release
     needs: [plan]
-    if: github.repository == 'RiparianAi/racode' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'promote-stable' && needs.plan.outputs.mode == 'stable'
+    if: github.repository == 'RiparianAi/racode' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'stage-release' && needs.plan.outputs.mode == 'stable'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: stage-stable-approve
     permissions:
       contents: read
     steps:
-      - name: Record the approved promotion
+      - name: Record the approved release
         shell: bash
         env:
-          NIGHTLY_VERSION: ${{ needs.plan.outputs.nightly_version }}
           COMMIT: ${{ needs.plan.outputs.ref }}
           STABLE_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           {
-            echo "### Stage stable promotion approved"
-            echo "- Nightly: \`$NIGHTLY_VERSION\`"
+            echo "### Stage stable release approved"
             echo "- Commit: \`$COMMIT\`"
             echo "- Stable: \`$STABLE_VERSION\` (tag \`riparian-stage-v$STABLE_VERSION\`)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  verify_stable_source:
-    name: Verify promoted nightly in R2
-    needs: [plan, approve_stable_promotion]
-    if: ${{ !cancelled() && github.repository == 'RiparianAi/racode' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'promote-stable' && needs.plan.outputs.mode == 'stable' && needs.approve_stable_promotion.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment: stage-stable-publish
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout release tooling from main
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/riparian
-            apps/desktop/keys
-            apps/server/keys
-          sparse-checkout-cone-mode: false
-
-      - name: Verify the nightly snapshot and Stage stable order
-        shell: bash
-        env:
-          STAGE_RELEASES_R2_BUCKET: ${{ vars.STAGE_RELEASES_R2_BUCKET }}
-          STAGE_RELEASES_R2_ENDPOINT: ${{ secrets.STAGE_RELEASES_R2_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.STAGE_RELEASES_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.STAGE_RELEASES_R2_SECRET_ACCESS_KEY }}
-          NIGHTLY_VERSION: ${{ needs.plan.outputs.nightly_version }}
-          STABLE_VERSION: ${{ needs.plan.outputs.version }}
-          EXPECT_SHA256SUMS: ${{ needs.plan.outputs.sha256sums_sha256 }}
-          PINNED: ${{ needs.plan.outputs.pinned }}
-        run: |
-          set -euo pipefail
-          args=(--verify-source --nightly-version "$NIGHTLY_VERSION" --stable-version "$STABLE_VERSION")
-          [[ -z "$EXPECT_SHA256SUMS" ]] || args+=(--expect-sha256sums "$EXPECT_SHA256SUMS")
-          [[ "$PINNED" != true ]] || args+=(--pinned)
-          bash scripts/riparian/publish-stage-r2.sh "${args[@]}"
-
   build_bundle:
     name: Build JS bundle
-    needs: [plan, verify_stable_source]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.build == 'true' && (needs.plan.outputs.mode != 'stable' || needs.verify_stable_source.result == 'success') }}
+    needs: [plan, approve_stable_release]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.build == 'true' && (needs.plan.outputs.mode != 'stable' || needs.approve_stable_release.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -579,8 +488,8 @@ jobs:
 
   sign_desktop_manifests:
     name: Sign desktop update manifests
-    needs: [plan, approve_stable_promotion, assemble_and_verify]
-    if: ${{ !cancelled() && needs.assemble_and_verify.result == 'success' && github.repository == 'RiparianAi/racode' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && needs.plan.outputs.mode == 'nightly') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'promote-stable' && needs.plan.outputs.mode == 'stable' && needs.approve_stable_promotion.result == 'success')) }}
+    needs: [plan, approve_stable_release, assemble_and_verify]
+    if: ${{ !cancelled() && needs.assemble_and_verify.result == 'success' && github.repository == 'RiparianAi/racode' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' && inputs.mode == 'stage-release' && needs.plan.outputs.mode == 'stable' && needs.approve_stable_release.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: stage-desktop-signing
@@ -630,8 +539,8 @@ jobs:
 
   sign_checksums:
     name: Sign release checksums
-    needs: [plan, approve_stable_promotion, assemble_and_verify, sign_desktop_manifests]
-    if: ${{ !cancelled() && needs.sign_desktop_manifests.result == 'success' && github.repository == 'RiparianAi/racode' && github.ref == 'refs/heads/main' && ((github.event_name == 'push' && needs.plan.outputs.mode == 'nightly') || (github.event_name == 'workflow_dispatch' && inputs.mode == 'promote-stable' && needs.plan.outputs.mode == 'stable' && needs.approve_stable_promotion.result == 'success')) }}
+    needs: [plan, approve_stable_release, assemble_and_verify, sign_desktop_manifests]
+    if: ${{ !cancelled() && needs.sign_desktop_manifests.result == 'success' && github.repository == 'RiparianAi/racode' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' && inputs.mode == 'stage-release' && needs.plan.outputs.mode == 'stable' && needs.approve_stable_release.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: stage-release-signing
@@ -699,79 +608,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish_nightly_r2:
-    name: Publish nightly to Stage R2
-    needs: [plan, assemble_and_verify, sign_desktop_manifests, sign_checksums]
-    if: ${{ !cancelled() && needs.sign_checksums.result == 'success' && github.repository == 'RiparianAi/racode' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.mode == 'nightly' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: stage-nightly-publish
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout release tooling from main
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/riparian
-            apps/desktop/keys
-            apps/server/keys
-          sparse-checkout-cone-mode: false
-
-      - name: Download signed release
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: "{release-unsigned,desktop-manifest-signatures,release-checksums}"
-          path: release
-          merge-multiple: true
-
-      - name: Publish to t3code/nightly
-        shell: bash
-        env:
-          STAGE_RELEASES_R2_BUCKET: ${{ vars.STAGE_RELEASES_R2_BUCKET }}
-          STAGE_RELEASES_R2_ENDPOINT: ${{ secrets.STAGE_RELEASES_R2_ENDPOINT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.STAGE_RELEASES_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.STAGE_RELEASES_R2_SECRET_ACCESS_KEY }}
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          set -euo pipefail
-          repo="https://github.com/${GITHUB_REPOSITORY}.git"
-          tip="$(git ls-remote "$repo" refs/heads/main | cut -f1)"
-          if [[ "$tip" != "$GITHUB_SHA" ]]; then
-            echo "::notice::$GITHUB_SHA is no longer main's tip ($tip); the newer push publishes the nightly."
-            exit 0
-          fi
-          # A stable tagged since plan at or above this X.Y.Z would sort above the nightly.
-          IFS=. read -r major minor patch <<<"${VERSION%%-*}"
-          printf '{"version":"%s.%s.%s"}\n' "$major" "$minor" "$((patch - 1))" > "$RUNNER_TEMP/floor.json"
-          git ls-remote --tags --refs "$repo" 'refs/tags/v*' 'refs/tags/riparian-stage-v*' \
-            | sed 's|.*refs/tags/||' > "$RUNNER_TEMP/tags"
-          latest="$(bash scripts/riparian/nightly-version.sh --package-json "$RUNNER_TEMP/floor.json" \
-            --tags-file "$RUNNER_TEMP/tags" --date 20000101 --run-number 1)"
-          if [[ "${latest%%-*}" != "${VERSION%%-*}" ]]; then
-            echo "::notice::A stable at or above ${VERSION%%-*} was tagged after plan; the next push publishes a nightly above it."
-            exit 0
-          fi
-          mkdir -p pointer
-          bash scripts/riparian/publish-stage-r2.sh --publish --channel nightly --version "$VERSION" \
-            --dir release --commit "$GITHUB_SHA" --pointer-out pointer/CURRENT.json
-
-      - name: Upload nightly pointer
-        if: hashFiles('pointer/CURRENT.json') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: nightly-pointer
-          path: pointer/CURRENT.json
-          if-no-files-found: error
-          retention-days: 90
-
   publish_stable_r2:
     name: Publish stable to Stage R2
     needs:
-      [plan, approve_stable_promotion, assemble_and_verify, sign_desktop_manifests, sign_checksums]
-    if: ${{ !cancelled() && needs.sign_checksums.result == 'success' && needs.approve_stable_promotion.result == 'success' && github.repository == 'RiparianAi/racode' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'promote-stable' && needs.plan.outputs.mode == 'stable' }}
+      [plan, approve_stable_release, assemble_and_verify, sign_desktop_manifests, sign_checksums]
+    if: ${{ !cancelled() && needs.sign_checksums.result == 'success' && needs.approve_stable_release.result == 'success' && github.repository == 'RiparianAi/racode' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'stage-release' && needs.plan.outputs.mode == 'stable' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: stage-stable-publish
@@ -822,7 +663,7 @@ jobs:
   record_stable_tag:
     name: Tag the Stage stable commit
     needs: [plan, publish_stable_r2]
-    if: ${{ !cancelled() && needs.publish_stable_r2.result == 'success' && github.repository == 'RiparianAi/racode' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'promote-stable' && needs.plan.outputs.mode == 'stable' }}
+    if: ${{ !cancelled() && needs.publish_stable_r2.result == 'success' && github.repository == 'RiparianAi/racode' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mode == 'stage-release' && needs.plan.outputs.mode == 'stable' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

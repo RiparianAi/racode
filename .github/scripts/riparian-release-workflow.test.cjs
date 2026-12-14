@@ -46,28 +46,18 @@ function ancestors(name, seen = new Set()) {
 }
 
 const ENVIRONMENT_JOBS = {
-  approve_stable_promotion: "stage-stable-approve",
-  verify_stable_source: "stage-stable-publish",
+  approve_stable_release: "stage-stable-approve",
   sign_desktop_manifests: "stage-desktop-signing",
   sign_checksums: "stage-release-signing",
-  publish_nightly_r2: "stage-nightly-publish",
   publish_stable_r2: "stage-stable-publish",
 };
 const SECRETS = {
   DESKTOP_UPDATE_SIGNING_KEY_PEM: ["sign_desktop_manifests"],
   RELEASE_SIGNING_KEY: ["sign_checksums"],
   RELEASE_SIGNING_PASSWORD: ["sign_checksums"],
-  STAGE_RELEASES_R2_ACCESS_KEY_ID: [
-    "verify_stable_source",
-    "publish_nightly_r2",
-    "publish_stable_r2",
-  ],
-  STAGE_RELEASES_R2_SECRET_ACCESS_KEY: [
-    "verify_stable_source",
-    "publish_nightly_r2",
-    "publish_stable_r2",
-  ],
-  STAGE_RELEASES_R2_ENDPOINT: ["verify_stable_source", "publish_nightly_r2", "publish_stable_r2"],
+  STAGE_RELEASES_R2_ACCESS_KEY_ID: ["publish_stable_r2"],
+  STAGE_RELEASES_R2_SECRET_ACCESS_KEY: ["publish_stable_r2"],
+  STAGE_RELEASES_R2_ENDPOINT: ["publish_stable_r2"],
 };
 const WRITE_JOBS = ["record_stable_tag", "publish_onprem_release"];
 const TRUSTED_PATHS = new Set(["scripts/riparian", "apps/desktop/keys", "apps/server/keys"]);
@@ -82,22 +72,19 @@ const runsProjectCode = (block) =>
     block,
   );
 
-NodeTest.test(
-  "runs only on pushes to main and manual dispatch, with a read-only default token",
-  () => {
-    NodeAssert.match(header, /^on:\n {2}push:\n {4}branches: \[main\]\n {2}workflow_dispatch:\n/m);
-    NodeAssert.doesNotMatch(workflow, /pull_request|workflow_run|repository_dispatch|schedule:/);
-    NodeAssert.match(
-      header,
-      /^permissions:\n {2}actions: read\n {2}contents: read\n {2}id-token: none\n\n/m,
-    );
-    NodeAssert.match(
-      header,
-      /^ {6}mode:\n(?: {8}.*\n)*? {8}options:\n {10}- promote-stable\n {10}- onprem-release\n/m,
-    );
-    NodeAssert.match(header, /^env:\n(?: {2}.*\n)*? {2}RIPARIAN_RELEASE: "1"$/m);
-  },
-);
+NodeTest.test("runs only on manual dispatch, with a read-only default token", () => {
+  NodeAssert.match(header, /^on:\n {2}workflow_dispatch:\n/m);
+  NodeAssert.doesNotMatch(workflow, /pull_request|workflow_run|repository_dispatch|schedule:/);
+  NodeAssert.match(
+    header,
+    /^permissions:\n {2}actions: read\n {2}contents: read\n {2}id-token: none\n\n/m,
+  );
+  NodeAssert.match(
+    header,
+    /^ {6}mode:\n(?: {8}.*\n)*? {8}options:\n {10}- stage-release\n {10}- onprem-release\n/m,
+  );
+  NodeAssert.match(header, /^env:\n(?: {2}.*\n)*? {2}RIPARIAN_RELEASE: "1"$/m);
+});
 
 NodeTest.test(
   "every job declares its permissions, and only the tag and On-Prem release jobs can write",
@@ -138,28 +125,23 @@ NodeTest.test(
       NodeAssert.match(condition, /github\.ref == 'refs\/heads\/main'/, name);
       NodeAssert.match(condition, /github\.event_name == '(push|workflow_dispatch)'/, name);
     }
-    NodeAssert.match(
-      field(jobs.publish_nightly_r2, "if"),
-      /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && needs\.plan\.outputs\.mode == 'nightly'/,
-    );
-    NodeAssert.doesNotMatch(field(jobs.publish_nightly_r2, "if"), /workflow_dispatch/);
-    for (const name of ["verify_stable_source", "publish_stable_r2", "record_stable_tag"]) {
+    for (const name of ["publish_stable_r2", "record_stable_tag"]) {
       const condition = field(jobs[name], "if");
       NodeAssert.match(condition, /github\.event_name == 'workflow_dispatch'/, name);
-      NodeAssert.match(condition, /inputs\.mode == 'promote-stable'/, name);
+      NodeAssert.match(condition, /inputs\.mode == 'stage-release'/, name);
       NodeAssert.doesNotMatch(condition, /'push'/, name);
     }
     for (const name of ["sign_desktop_manifests", "sign_checksums"]) {
       NodeAssert.match(
         field(jobs[name], "if"),
-        /\(github\.event_name == 'push' && needs\.plan\.outputs\.mode == 'nightly'\) \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.mode == 'promote-stable' && needs\.plan\.outputs\.mode == 'stable' && needs\.approve_stable_promotion\.result == 'success'\)/,
+        /\(github\.event_name == 'workflow_dispatch' && inputs\.mode == 'stage-release' && needs\.plan\.outputs\.mode == 'stable' && needs\.approve_stable_release\.result == 'success'\)/,
         name,
       );
     }
-    for (const name of ["verify_stable_source", "publish_stable_r2"]) {
+    for (const name of ["publish_stable_r2"]) {
       NodeAssert.match(
         field(jobs[name], "if"),
-        /needs\.approve_stable_promotion\.result == 'success'/,
+        /needs\.approve_stable_release\.result == 'success'/,
         name,
       );
     }
@@ -297,23 +279,21 @@ NodeTest.test(
 NodeTest.test(
   "approval comes before any build, signing or R2 access, and validation before everything",
   () => {
-    NodeAssert.deepEqual(needsOf(jobs.approve_stable_promotion), ["plan"]);
+    NodeAssert.deepEqual(needsOf(jobs.approve_stable_release), ["plan"]);
     NodeAssert.ok(ancestors("plan").has("validate_release_tooling"));
-    NodeAssert.deepEqual(needsOf(jobs.verify_stable_source), ["plan", "approve_stable_promotion"]);
-    NodeAssert.ok(needsOf(jobs.build_bundle).includes("verify_stable_source"));
+    NodeAssert.ok(needsOf(jobs.build_bundle).includes("approve_stable_release"));
     NodeAssert.match(
       field(jobs.build_bundle, "if"),
-      /needs\.plan\.outputs\.mode != 'stable' \|\| needs\.verify_stable_source\.result == 'success'/,
+      /needs\.plan\.outputs\.mode != 'stable' \|\| needs\.approve_stable_release\.result == 'success'/,
     );
     for (const name of Object.keys(ENVIRONMENT_JOBS).filter(
-      (n) => n !== "approve_stable_promotion",
+      (n) => n !== "approve_stable_release",
     )) {
-      if (name === "verify_stable_source") continue;
       NodeAssert.ok(
         ancestors(name).has("assemble_and_verify"),
         `${name} waits for assemble_and_verify`,
       );
-      NodeAssert.ok(ancestors(name).has("approve_stable_promotion"), `${name} waits for approval`);
+      NodeAssert.ok(ancestors(name).has("approve_stable_release"), `${name} waits for approval`);
     }
     for (const name of Object.keys(jobs)) {
       if (name !== "validate_release_tooling")
@@ -371,15 +351,11 @@ NodeTest.test("pins every action to a full commit SHA", () => {
   }
 });
 
-NodeTest.test("the nightly pointer and On-Prem release keep their contracts", () => {
-  NodeAssert.match(
-    jobs.publish_nightly_r2,
-    /name: nightly-pointer\n(?: {10}.*\n)*? {10}retention-days: 90/,
-  );
-  NodeAssert.match(jobs.publish_nightly_r2, /--channel nightly/);
+NodeTest.test("On-Prem releases keep their contract", () => {
   NodeAssert.match(jobs.publish_stable_r2, /--channel stable/);
+  NodeAssert.match(jobs.plan, /out version "\$INPUT_VERSION"; out ref "\$GITHUB_SHA"/);
+  NodeAssert.doesNotMatch(header, /^  (push|schedule):/m);
   NodeAssert.match(jobs.record_stable_tag, /riparian-stage-v\$VERSION/);
-  NodeAssert.match(jobs.plan, /'refs\/tags\/riparian-stage-v\*'/);
   NodeAssert.doesNotMatch(jobs.publish_onprem_release, /RELEASE_SIGNING|STAGE_RELEASES/);
 });
 
@@ -463,10 +439,6 @@ NodeTest.test("plan defaults On-Prem to the prod keys and refuses them while the
           INPUT_TAG: tag,
           INPUT_KEY_SET: keySet,
           INPUT_DRAFT_ONLY: draftOnly,
-          INPUT_NIGHTLY_VERSION: "",
-          INPUT_COMMIT: "",
-          STABLE_VERSION: "0.1.16",
-          PROMOTED_COMMIT: "b".repeat(40),
         },
       });
       if (result.status !== 0) NodeAssert.match(result.stdout, /^::error::/m);
@@ -496,14 +468,14 @@ NodeTest.test("plan defaults On-Prem to the prod keys and refuses them while the
   NodeAssert.equal(keySetOf({ keySet: "stage", tag: "v0.1.16" }), "stage");
   fails({ keySet: "stage", tag: "v0.1.17-onprem.1" }, "a tag for another version");
   fails({ keySet: "stage", tag: "v0.1.160" }, "a tag that only starts with the version");
-  fails({ mode: "promote-stable", keySet: "stage", tag: "" }, "key_set on promote-stable");
-  NodeAssert.equal(keySetOf({ mode: "promote-stable", tag: "" }), "stage");
+  fails({ mode: "stage-release", keySet: "stage", tag: "" }, "key_set on stage-release");
+  NodeAssert.equal(keySetOf({ mode: "stage-release", tag: "" }), "stage");
 
   NodeAssert.equal(run({ keySet: "stage" }).outputs.draft_only, "false");
   NodeAssert.equal(run({ keySet: "stage", draftOnly: "" }).outputs.draft_only, "false");
   NodeAssert.equal(run({ keySet: "stage", draftOnly: "true" }).outputs.draft_only, "true");
   fails({ keySet: "stage", draftOnly: "yes" }, "draft_only that isn't a boolean");
-  fails({ mode: "promote-stable", tag: "", draftOnly: "true" }, "draft_only on promote-stable");
+  fails({ mode: "stage-release", tag: "", draftOnly: "true" }, "draft_only on stage-release");
 });
 
 NodeTest.test(
@@ -675,51 +647,6 @@ esac
   },
 );
 
-NodeTest.test("a nightly isn't published below a stable tagged after it was planned", () => {
-  const [publish] = runBlocks(jobs.publish_nightly_r2);
-  const root = NodePath.join(__dirname, "..", "..");
-  const run = (tags, tip = "a".repeat(40)) => {
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nightly-publish-"));
-    try {
-      NodeFS.mkdirSync(NodePath.join(dir, "bin"));
-      NodeFS.mkdirSync(NodePath.join(dir, "scripts/riparian"), { recursive: true });
-      NodeFS.copyFileSync(
-        NodePath.join(root, "scripts/riparian/nightly-version.sh"),
-        NodePath.join(dir, "scripts/riparian/nightly-version.sh"),
-      );
-      NodeFS.writeFileSync(
-        NodePath.join(dir, "scripts/riparian/publish-stage-r2.sh"),
-        'echo "$@" > published\n',
-      );
-      NodeFS.writeFileSync(
-        NodePath.join(dir, "bin/git"),
-        `#!/usr/bin/env bash\nif [[ "$2" == --tags ]]; then printf 'x\\trefs/tags/%s\\n' ${tags.join(" ")}; else printf '${tip}\\trefs/heads/main\\n'; fi\n`,
-        { mode: 0o755 },
-      );
-      const result = NodeChildProcess.spawnSync("bash", ["-c", publish], {
-        cwd: dir,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${NodePath.join(dir, "bin")}:${process.env.PATH}`,
-          GITHUB_REPOSITORY: "RiparianAi/racode",
-          GITHUB_SHA: "a".repeat(40),
-          RUNNER_TEMP: dir,
-          VERSION: "0.1.16-nightly.20261211.5",
-        },
-      });
-      NodeAssert.equal(result.status, 0, result.stderr);
-      return NodeFS.existsSync(NodePath.join(dir, "published"));
-    } finally {
-      NodeFS.rmSync(dir, { recursive: true, force: true });
-    }
-  };
-  NodeAssert.equal(run(["v0.1.15", "riparian-stage-v0.1.15", "v0.1.16-nightly.1"]), true);
-  NodeAssert.equal(run(["v0.1.15", "riparian-stage-v0.1.16"]), false);
-  NodeAssert.equal(run(["v0.2.0"]), false);
-  NodeAssert.equal(run(["v0.1.15"], "b".repeat(40)), false);
-});
-
 // release-desktop.yml, which every platform leg calls, and the edition settings it receives.
 const desktop = read("release-desktop.yml");
 const [desktopHeader, desktopBody] = desktop.split(/^jobs:\n/m);
@@ -773,10 +700,6 @@ const cloudOnly = (value) => value.startsWith("${{ needs.plan.outputs.edition ==
 
 NodeTest.test("plan picks each mode's edition and channel", () => {
   const [plan] = runBlocks(jobs.plan).filter((run) => /out mode/.test(run));
-  NodeAssert.match(
-    plan,
-    /out mode nightly; out build "\$build"; out edition cloud; out channel nightly$/m,
-  );
   NodeAssert.match(
     plan,
     /out mode stable; out build true; out edition cloud; out channel stable$/m,
@@ -942,7 +865,7 @@ NodeTest.test("release-desktop.yml refuses a build whose settings don't match it
 
   accepts(cloud, "upstream's Cloud build");
   accepts({ ...cloud, RIPARIAN_EDITION: "cloud" }, "a Cloud build");
-  accepts(stageCloud, "a Stage nightly or stable build");
+  accepts(stageCloud, "a Stage build");
   accepts(onprem, "an On-Prem release");
 
   refuses({ ...onprem, RIPARIAN_RELEASE: "" }, "On-Prem without RIPARIAN_RELEASE=1");

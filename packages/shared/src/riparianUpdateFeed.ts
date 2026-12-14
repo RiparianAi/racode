@@ -9,7 +9,7 @@ export const STAGE_CLOUD_UPDATE_FEED_BASE_URL = `${RIPARIAN_DEFAULT_INSTALL_BASE
 export const PROD_CLOUD_UPDATE_FEED_BASE_URL = `https://app.riparian.ai${RIPARIAN_T3CODE_RELEASES_PATH}`;
 
 /** A release folder on a Riparian feed. On-Prem serves only Stable, from the feed root. */
-export type RiparianFeedChannel = "stable" | "nightly";
+export type RiparianFeedChannel = "stable";
 
 export class RiparianUpdateFeedError extends Schema.TaggedError<RiparianUpdateFeedError>()(
   "RiparianUpdateFeedError",
@@ -137,21 +137,15 @@ function resolveOnPremFeed(serverUrl: string | null | undefined, override?: stri
 function refuseUnsupportedChannel(
   edition: RiparianEdition,
   channel: string,
-  allowNightly: boolean,
 ): asserts channel is RiparianFeedChannel {
   if (channel === "stable") return;
   if (channel === "nightly") {
-    if (edition === "onprem") {
-      throw new RiparianUpdateFeedError({
-        message: "RA Code On-Prem updates only from the Stable channel.",
-      });
-    }
-    if (!allowNightly) {
-      throw new RiparianUpdateFeedError({
-        message: "This RA Code build updates only from the Stable channel.",
-      });
-    }
-    return;
+    throw new RiparianUpdateFeedError({
+      message:
+        edition === "onprem"
+          ? "RA Code On-Prem updates only from the Stable channel."
+          : "This RA Code build updates only from the Stable channel.",
+    });
   }
   throw new RiparianUpdateFeedError({ message: `RA Code has no ${channel} update channel.` });
 }
@@ -160,7 +154,6 @@ export interface RiparianDesktopFeedInput {
   readonly edition: RiparianEdition;
   /** The desktop update track: `latest` is Stable. */
   readonly channel: "latest" | "nightly";
-  readonly allowNightly: boolean;
   /** The configured On-Prem Riparian server. Ignored on Cloud. */
   readonly serverUrl?: string | null | undefined;
   /** The Cloud feed root baked into the build. Ignored on On-Prem. */
@@ -174,8 +167,8 @@ export interface RiparianDesktopFeedInput {
  * configured server, so the app makes no update request at all.
  */
 export function resolveRiparianDesktopFeedUrl(input: RiparianDesktopFeedInput): string | null {
-  const channel: RiparianFeedChannel = input.channel === "nightly" ? "nightly" : "stable";
-  refuseUnsupportedChannel(input.edition, channel, input.allowNightly);
+  const channel = input.channel === "nightly" ? "nightly" : "stable";
+  refuseUnsupportedChannel(input.edition, channel);
   if (input.edition === "onprem") {
     return resolveOnPremFeed(input.serverUrl, input.policyFeedUrl)?.toString() ?? null;
   }
@@ -191,7 +184,6 @@ export function resolveRiparianDesktopFeedUrl(input: RiparianDesktopFeedInput): 
 export interface RiparianCliFeedInput {
   readonly edition: RiparianEdition;
   readonly channel: string;
-  readonly allowNightly: boolean;
   /** Reads `T3CODE_RELEASE_BASE_URL`. */
   readonly env: Readonly<Record<string, string | undefined>>;
   /** The configured On-Prem Riparian server. Ignored on Cloud. */
@@ -207,7 +199,7 @@ export interface RiparianCliFeedInput {
  * `T3CODE_RELEASE_BASE_URL` says, so an inherited variable can't send it elsewhere.
  */
 export function resolveRiparianCliFeedUrl(input: RiparianCliFeedInput): string {
-  refuseUnsupportedChannel(input.edition, input.channel, input.allowNightly);
+  refuseUnsupportedChannel(input.edition, input.channel);
   const envBase = input.env.T3CODE_RELEASE_BASE_URL?.trim();
   if (input.edition === "onprem") {
     const feed = resolveOnPremFeed(input.serverUrl, input.mirrorFeedUrl?.trim() || envBase);

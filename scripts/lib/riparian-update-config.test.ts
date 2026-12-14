@@ -147,22 +147,16 @@ describe("resolveRiparianUpdateBuildConfig", () => {
     expect(empty.releasePublicKeys).toEqual([]);
   });
 
-  it("binds the feed and Nightly to the key set, and gives On-Prem neither", () => {
+  it("binds Cloud feeds to the key set and leaves On-Prem unconfigured", () => {
     const resolve = (env: Record<string, string>, edition: "cloud" | "onprem" = "cloud") =>
       resolveRiparianUpdateBuildConfig({ env, edition, repoRoot, readFile: files({}) });
     expect(resolve({})).toMatchObject({
       keySet: "stage",
       feedUrl: "https://app.riparianai.dev/releases/t3code",
-      allowNightly: true,
     });
-    expect(resolve({ RIPARIAN_ALLOW_NIGHTLY: "0" }).allowNightly).toBe(false);
     expect(resolve({ RIPARIAN_KEY_SET: "prod" })).toMatchObject({
       feedUrl: "https://app.riparian.ai/releases/t3code",
-      allowNightly: false,
     });
-    expect(resolve({ RIPARIAN_KEY_SET: "prod", RIPARIAN_ALLOW_NIGHTLY: "1" }).allowNightly).toBe(
-      true,
-    );
     expect(resolve({ VITE_RIPARIAN_INSTALL_BASE_URL: "https://stage.example.com/" }).feedUrl).toBe(
       "https://stage.example.com/releases/t3code",
     );
@@ -180,7 +174,7 @@ describe("resolveRiparianUpdateBuildConfig", () => {
         },
         "onprem",
       ),
-    ).toMatchObject({ feedUrl: "", allowNightly: false });
+    ).toMatchObject({ feedUrl: "" });
     expect(() =>
       resolve({ RIPARIAN_UPDATE_FEED_URL: "https://github.com/pingdotgg/t3code/releases" }),
     ).toThrow(/upstream/);

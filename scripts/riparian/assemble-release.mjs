@@ -58,10 +58,6 @@ const EDITION_STAMP = "riparian-edition.json";
 const STAGES = new Set(["unsigned", "manifest-signed", "complete"]);
 const NUM = "(?:0|[1-9]\\d{0,8})";
 const STABLE_VERSION = new RegExp(`^${NUM}\\.${NUM}\\.${NUM}$`, "u");
-const NIGHTLY_VERSION = new RegExp(
-  `^${NUM}\\.${NUM}\\.${NUM}-nightly\\.2\\d{3}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])\\.[1-9]\\d{0,9}$`,
-  "u",
-);
 const SAFE_NAME = /^[A-Za-z0-9_+][A-Za-z0-9._+-]*$/u;
 const CANONICAL_SHA512 = /^[A-Za-z0-9+/]{86}==$/u;
 
@@ -75,15 +71,8 @@ export const cliAliasName = (build) => `t3-cli-${build.cliKey}.${build.cliExt}`;
 
 function checkOptions({ edition, channel, version }) {
   if (!(edition in ARTIFACT_PREFIX)) fail(`--edition must be cloud or onprem, not ${edition}.`);
-  if (channel === "nightly") {
-    if (edition !== "cloud") fail("Only the Cloud edition has a nightly channel.");
-    if (!NIGHTLY_VERSION.test(version))
-      fail(`${version} isn't a nightly X.Y.Z-nightly.YYYYMMDD.N.`);
-  } else if (channel === "stable") {
-    if (!STABLE_VERSION.test(version)) fail(`${version} isn't a stable X.Y.Z version.`);
-  } else {
-    fail(`--channel must be nightly or stable, not ${channel}.`);
-  }
+  if (channel !== "stable") fail("--channel must be stable.");
+  if (!STABLE_VERSION.test(version)) fail(`${version} isn't a stable X.Y.Z version.`);
 }
 
 /** Lists a folder's entries, refusing anything but plainly named regular files. */

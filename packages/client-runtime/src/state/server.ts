@@ -92,7 +92,7 @@ import {
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
-import { mFallback, msg, select, type Msg } from "gt-i18n";
+import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision.ts";
 
@@ -555,35 +555,11 @@ export function serverUpdateFailure(error: unknown): {
 }
 
 /** Marked text for a desktop app whose build track differs from its saved update track. */
-export function desktopTrackMismatchText(mismatch: {
+export function desktopTrackMismatchText(_mismatch: {
   readonly buildChannel: DesktopUpdateChannel;
   readonly savedChannel: DesktopUpdateChannel;
 }): string | Msg {
-  return msg`This ${select(
-    { build: mismatch.buildChannel },
-    {
-      nightly: "Nightly",
-      other: "Stable",
-    },
-  )} build can't update from the ${select(
-    { saved: mismatch.savedChannel },
-    {
-      nightly: "Nightly",
-      other: "Stable",
-    },
-  )} track on its own. Switch the update track back to ${select(
-    { build: mismatch.buildChannel },
-    {
-      nightly: "Nightly",
-      other: "Stable",
-    },
-  )}, or use Review beside Update track to retry the switch to ${select(
-    { saved: mismatch.savedChannel },
-    {
-      nightly: "Nightly",
-      other: "Stable",
-    },
-  )}.`;
+  return msg("Manual update required");
 }
 
 const isServerSelfUpdateError = Schema.is(ServerSelfUpdateError);

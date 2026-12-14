@@ -24,7 +24,6 @@ const key = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 const cloud: RiparianServerUpdateBuild = {
   edition: "cloud",
   feedUrl: "https://app.riparianai.dev/releases/t3code",
-  allowNightly: true,
   releasePublicKeys: parseReleasePublicKeyList([
     key.publicKey.export({ format: "pem", type: "spki" }).toString(),
   ]),
@@ -33,7 +32,6 @@ const onprem: RiparianServerUpdateBuild = {
   ...cloud,
   edition: "onprem",
   feedUrl: "",
-  allowNightly: false,
 };
 const resolve = (input: Partial<Parameters<typeof resolveServerRiparianUpdateFeed>[0]>) =>
   resolveServerRiparianUpdateFeed({ env: {}, channel: "stable", build: cloud, ...input }).pipe(

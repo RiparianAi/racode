@@ -46,7 +46,7 @@ const updateKeys = parseUpdatePublicKeySet(readKey("update.pub"));
 const releaseKeys = parseReleasePublicKeySet(readKey("release.pub"));
 
 /** Runs the workflow's assemble, sign, checksum and (cosign-equivalent) signing steps. */
-function produceRelease(channel: "nightly" | "stable", version: string): string {
+function produceRelease(channel: "stable", version: string): string {
   const downloaded = NodePath.join(temp, `${channel}-downloaded`);
   const out = NodePath.join(temp, `${channel}-release`);
   node("test-fixtures.mjs", [
@@ -101,7 +101,6 @@ function produceRelease(channel: "nightly" | "stable", version: string): string 
 const read = (dir: string, name: string) => NodeFS.readFileSync(NodePath.join(dir, name));
 
 describe.each([
-  { channel: "nightly", version: "0.1.16-nightly.20261212.3", track: "nightly", other: "latest" },
   { channel: "stable", version: "0.1.16", track: "latest", other: "nightly" },
 ] as const)("an RA Code $channel release", ({ channel, version, track, other }) => {
   const dir = produceRelease(channel, version);
@@ -142,13 +141,7 @@ describe.each([
     expect(files.some((name) => name.endsWith(".blockmap"))).toBe(true);
     for (const key of CLI_KEYS) {
       expect(resolveCliVersionFromChecksums(checksums, key, channel)).toBe(version);
-      expect(
-        resolveCliVersionFromChecksums(
-          checksums,
-          key,
-          channel === "nightly" ? "stable" : "nightly",
-        ),
-      ).toBeUndefined();
+      expect(resolveCliVersionFromChecksums(checksums, key, "nightly")).toBeUndefined();
       const ext = key.startsWith("win32") ? "zip" : "tar.gz";
       expect(checksums.get(`t3-cli-${key}.${ext}`)).toBe(
         checksums.get(`t3-${version}-${key}.${ext}`),

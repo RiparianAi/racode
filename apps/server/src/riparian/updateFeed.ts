@@ -36,7 +36,6 @@ import { effectiveOnPremEnv, readServiceEnvOnPremEntries } from "../cloud/ripari
 
 declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
 declare const __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: string | undefined;
-declare const __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__: boolean | undefined;
 declare const __T3CODE_BUILD_RIPARIAN_RELEASE_PUBLIC_KEYS__: ReadonlyArray<string> | undefined;
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -46,7 +45,6 @@ export interface RiparianServerUpdateBuild {
   readonly edition: RiparianEdition;
   /** The Cloud feed root, before its channel folder. Empty on On-Prem. */
   readonly feedUrl: string;
-  readonly allowNightly: boolean;
   readonly releasePublicKeys: ReadonlyArray<ReleasePublicKey>;
 }
 
@@ -73,10 +71,6 @@ export const RiparianServerUpdateBuild = Context.Reference<RiparianServerUpdateB
         typeof __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__ === "undefined"
           ? ""
           : __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__,
-      allowNightly:
-        typeof __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__ === "undefined"
-          ? true
-          : __T3CODE_BUILD_RIPARIAN_UPDATE_ALLOW_NIGHTLY__,
       releasePublicKeys: bakedReleaseKeys(),
     }),
   },
@@ -148,7 +142,6 @@ export function resolveServerRiparianUpdateFeed(input: {
       return resolveRiparianCliFeedUrl({
         edition,
         channel: input.channel,
-        allowNightly: input.build.allowNightly,
         env: {
           T3CODE_RELEASE_BASE_URL:
             input.env.T3CODE_RELEASE_BASE_URL ?? serviceEnv.T3CODE_RELEASE_BASE_URL,

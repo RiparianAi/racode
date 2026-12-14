@@ -1,47 +1,4 @@
 #!/usr/bin/env bash
-# Publish a signed RA Code build to the Stage releases bucket, or check the
-# nightly a Stage stable promotion starts from (Riparian V2 ADR-0115).
-#
-# Usage:
-#   scripts/riparian/publish-stage-r2.sh --publish --channel <nightly|stable>
-#     --version <version> --dir <release dir> [--commit <sha>] [--keep <n>]
-#     [--pointer-out <file>] [--release-key <p256.pub>]
-#     [--update-keys <ed25519 set.pub>]
-#   scripts/riparian/publish-stage-r2.sh --verify-source
-#     --nightly-version <X.Y.Z-nightly.YYYYMMDD.N> --stable-version <X.Y.Z>
-#     [--expect-sha256sums <sha256>] [--pinned] [--release-key <p256.pub>]
-#
-# Needs STAGE_RELEASES_R2_BUCKET (only riparian-stage-releases is allowed),
-# STAGE_RELEASES_R2_ENDPOINT (https://), AWS_ACCESS_KEY_ID and
-# AWS_SECRET_ACCESS_KEY, jq, openssl, node, and the AWS CLI (AWS_BIN, default
-# aws). The keys default to the committed apps/server/keys/stage.pub and
-# apps/desktop/keys/stage.pub.
-#
-# --publish checks the release folder before uploading anything: only plainly
-# named regular files listed 1-to-1 in SHA256SUMS, every hash matching,
-# SHA256SUMS.sig verifying against the release key, all four latest*.yml
-# naming the version with a .sig that verifies for RA Code cloud, and the
-# full release layout (scripts/riparian/assemble-release.mjs verify). It then
-# reads t3code/<channel>/CURRENT.json:
-#   - absent: publish;
-#   - a newer version: a nightly skips, so a late run never replaces a newer
-#     build; a stable promotion fails;
-#   - the same version with the same SHA256SUMS: nothing to do;
-#   - the same version with a different SHA256SUMS: fail, since published
-#     snapshots never change;
-#   - unreadable for any reason but a missing key: fail.
-# It uploads the snapshot to t3code/<channel>/builds/<version>/ (removing what
-# an interrupted run left there first), assets before SHA256SUMS and
-# SHA256SUMS.sig last, checks every object arrived, replaces CURRENT.json in
-# one PUT, and removes all but the newest --keep snapshots (default 5).
-# --pointer-out gets a copy of the CURRENT.json this run published, or of the
-# identical one already there; a run that publishes nothing writes none.
-#
-# --verify-source checks, before a promotion builds or signs anything, that
-# t3code/nightly/builds/<nightly>/ still holds a SHA256SUMS whose .sig
-# verifies (and whose digest is --expect-sha256sums, when given), that the
-# nightly is still the one t3code/nightly/CURRENT.json names unless --pinned,
-# and that <stable> is higher than t3code/stable/CURRENT.json's version.
 set -euo pipefail
 export LC_ALL=C
 
@@ -58,17 +15,16 @@ die() {
   exit 1
 }
 usage() {
-  sed -n '4,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  echo "Usage: $0 --publish --channel stable --version X.Y.Z --dir DIR" >&2
   exit 2
 }
 
 mode="" channel="" version="" dir="" keep=5 commit="${GITHUB_SHA:-}" pointer_out=""
-nightly_version="" stable_version="" expect_sums="" pinned=0
 release_key="${ROOT}/apps/server/keys/stage.pub"
 update_keys="${ROOT}/apps/desktop/keys/stage.pub"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --publish | --verify-source)
+    --publish)
       [[ -z "${mode}" ]] || usage
       mode="${1#--}"
       shift
@@ -79,10 +35,6 @@ while [[ $# -gt 0 ]]; do
     --keep) [[ $# -ge 2 ]] || usage; keep="$2"; shift 2 ;;
     --commit) [[ $# -ge 2 ]] || usage; commit="$2"; shift 2 ;;
     --pointer-out) [[ $# -ge 2 ]] || usage; pointer_out="$2"; shift 2 ;;
-    --nightly-version) [[ $# -ge 2 ]] || usage; nightly_version="$2"; shift 2 ;;
-    --stable-version) [[ $# -ge 2 ]] || usage; stable_version="$2"; shift 2 ;;
-    --expect-sha256sums) [[ $# -ge 2 ]] || usage; expect_sums="$2"; shift 2 ;;
-    --pinned) pinned=1; shift ;;
     --release-key) [[ $# -ge 2 ]] || usage; release_key="$2"; shift 2 ;;
     --update-keys) [[ $# -ge 2 ]] || usage; update_keys="$2"; shift 2 ;;
     *) usage ;;
@@ -90,24 +42,17 @@ while [[ $# -gt 0 ]]; do
 done
 
 num='(0|[1-9][0-9]{0,8})'
-NIGHTLY_RE="^${num}\.${num}\.${num}-nightly\.(2[0-9]{3}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01]))\.([1-9][0-9]{0,9})\$"
 STABLE_RE="^${num}\.${num}\.${num}\$"
 
 case "${mode}" in
   publish)
     [[ -n "${channel}" && -n "${version}" && -n "${dir}" ]] || usage
     case "${channel}" in
-      nightly) [[ "${version}" =~ ${NIGHTLY_RE} ]] || die "'${version}' isn't a nightly version (X.Y.Z-nightly.YYYYMMDD.N)" ;;
       stable) [[ "${version}" =~ ${STABLE_RE} ]] || die "'${version}' isn't a stable version (X.Y.Z)" ;;
-      *) die "--channel must be nightly or stable, not '${channel}'" ;;
+      *) die "--channel must be stable, not '${channel}'" ;;
     esac
     [[ "${keep}" =~ ^[1-9][0-9]?$ ]] || die "--keep must be between 1 and 99, not '${keep}'"
     [[ -z "${commit}" || "${commit}" =~ ^[0-9a-f]{40}$ ]] || die "--commit must be a full commit SHA"
-    ;;
-  verify-source)
-    [[ "${nightly_version}" =~ ${NIGHTLY_RE} ]] || die "'${nightly_version}' isn't a nightly version (X.Y.Z-nightly.YYYYMMDD.N)"
-    [[ "${stable_version}" =~ ${STABLE_RE} ]] || die "'${stable_version}' isn't a stable version (X.Y.Z)"
-    [[ -z "${expect_sums}" || "${expect_sums}" =~ ^[0-9a-f]{64}$ ]] || die "--expect-sha256sums must be a SHA-256 hex digest"
     ;;
   *) usage ;;
 esac
@@ -137,12 +82,8 @@ verify_sums_sig() {
     die "SHA256SUMS.sig doesn't verify against ${release_key}"
 }
 
-# version_key prints a fixed-width key that sorts nightly or stable versions.
 version_key() {
-  if [[ "$1" =~ ${NIGHTLY_RE} ]]; then
-    printf '%09d.%09d.%09d.%08d.%010d\n' "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" \
-      "$((10#${BASH_REMATCH[3]}))" "$((10#${BASH_REMATCH[4]}))" "$((10#${BASH_REMATCH[7]}))"
-  elif [[ "$1" =~ ${STABLE_RE} ]]; then
+  if [[ "$1" =~ ${STABLE_RE} ]]; then
     printf '%09d.%09d.%09d\n' "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))" "$((10#${BASH_REMATCH[3]}))"
   else
     return 1
@@ -187,7 +128,7 @@ list_prefixes() {
 }
 
 remove_prefix() {
-  [[ "$1" =~ ^t3code/(nightly|stable)/builds/[0-9A-Za-z.-]+/$ ]] || die "refusing to remove '${1}'"
+  [[ "$1" =~ ^t3code/stable/builds/[0-9A-Za-z.-]+/$ ]] || die "refusing to remove '${1}'"
   r2 s3 rm "s3://${bucket}/$1" --recursive --only-show-errors || die "couldn't remove ${1}"
 }
 
@@ -202,37 +143,11 @@ read_pointer() {
     and (.sha256sums_sha256 | type == "string" and test("^[0-9a-f]{64}$"))
   ' "${file}" >/dev/null 2>&1 || die "${APP}/${ch}/CURRENT.json isn't a CURRENT.json this script understands; fix it by hand"
   v="$(jq -r .version "${file}")"
-  if [[ "${ch}" == nightly ]]; then
-    [[ "${v}" =~ ${NIGHTLY_RE} ]] || die "${APP}/${ch}/CURRENT.json names an invalid version"
-  else
     [[ "${v}" =~ ${STABLE_RE} ]] || die "${APP}/${ch}/CURRENT.json names an invalid version"
-  fi
   [[ "$(jq -r .prefix "${file}")" == "${APP}/${ch}/builds/${v}/" ]] || die "${APP}/${ch}/CURRENT.json's prefix doesn't match its version"
   printf '%s\n' "${v}"
 }
 
-# ------------------------------------------------------------ verify source --
-if [[ "${mode}" == verify-source ]]; then
-  src="${APP}/nightly/builds/${nightly_version}/"
-  get "${src}SHA256SUMS" "${tmp}/SHA256SUMS" || die "${src} has no SHA256SUMS; the nightly was pruned or never published"
-  get "${src}SHA256SUMS.sig" "${tmp}/SHA256SUMS.sig" || die "${src} has no SHA256SUMS.sig"
-  verify_sums_sig "${tmp}/SHA256SUMS" "${tmp}/SHA256SUMS.sig"
-  sums="$(sha256_of "${tmp}/SHA256SUMS")"
-  if [[ -n "${expect_sums}" && "${sums}" != "${expect_sums}" ]]; then
-    die "${src}SHA256SUMS isn't the one the nightly pointer recorded"
-  fi
-  if [[ "${pinned}" == 0 ]]; then
-    live="$(read_pointer nightly "${tmp}/nightly.json")"
-    [[ "${live}" == "${nightly_version}" ]] ||
-      die "${APP}/nightly/CURRENT.json now names ${live:-nothing}, not ${nightly_version}; dispatch again, or pass nightly_version to promote ${nightly_version}"
-  fi
-  current_stable="$(read_pointer stable "${tmp}/stable.json")"
-  if [[ -n "${current_stable}" && ! "$(version_key "${stable_version}")" > "$(version_key "${current_stable}")" ]]; then
-    die "Stage stable is already ${current_stable}; ${stable_version} must be higher"
-  fi
-  echo "Verified ${src} (SHA256SUMS ${sums}) for Stage stable ${stable_version}."
-  exit 0
-fi
 
 # ---------------------------------------------------------------- the build --
 [[ -d "${dir}" && ! -L "${dir}" ]] || die "${dir} isn't a folder"
@@ -294,11 +209,7 @@ else
   cur_key="$(version_key "${current_version}")"
   new_key="$(version_key "${version}")"
   if [[ "${cur_key}" > "${new_key}" ]]; then
-    if [[ "${channel}" == stable ]]; then
-      die "Stage stable is already ${current_version}, newer than ${version}; promote a higher version"
-    fi
-    echo "::notice::RA Code nightly ${current_version} is newer than ${version}; leaving it in place."
-    exit 0
+      die "Stage stable is already ${current_version}, newer than ${version}; release a higher version"
   fi
   if [[ "${cur_key}" == "${new_key}" ]]; then
     if [[ "$(jq -r .sha256sums_sha256 "${tmp}/CURRENT.json")" == "${sums_sha}" ]]; then
@@ -344,7 +255,6 @@ while IFS= read -r p; do
   v="${p#"${base}/builds/"}"
   v="${v%/}"
   if ! k="$(version_key "${v}")" || [[ "${p}" != "${base}/builds/${v}/" ]] ||
-    { [[ "${channel}" == nightly ]] && [[ ! "${v}" =~ ${NIGHTLY_RE} ]]; } ||
     { [[ "${channel}" == stable ]] && [[ ! "${v}" =~ ${STABLE_RE} ]]; }; then
     echo "::warning::Leaving ${p} alone: it isn't a ${channel} snapshot."
     continue
