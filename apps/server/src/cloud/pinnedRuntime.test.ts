@@ -715,8 +715,11 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       completed: "long ago" | "just now" | "never" = "long ago",
     ) {
       const directory = path.join(versionsDir, version);
-      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.makeDirectory(path.join(directory, "client"), { recursive: true });
       yield* fs.writeFileString(path.join(directory, "t3"), "");
+      for (const stamp of ["riparian-edition.json", "client/riparian-edition.json"]) {
+        yield* fs.writeFileString(path.join(directory, stamp), '{"edition":"cloud"}\n');
+      }
       if (completed === "never") return;
       const sentinel = path.join(directory, ".install-complete");
       yield* fs.writeFileString(sentinel, `${version}\n`);
@@ -733,6 +736,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       const path = yield* Path.Path;
       const { baseDir } = yield* setup([version]);
       const paths = yield* ensurePinnedRuntimeInstalled({
+        ...feed,
         baseDir,
         version,
         fs,

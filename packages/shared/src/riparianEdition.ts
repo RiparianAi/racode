@@ -87,8 +87,8 @@ export interface RiparianEditionIdentity {
   readonly devUserDataDirName: string;
   /** Default desktop home directory name under the user's home. */
   readonly homeDirName: string;
-  /** Linux-side `T3CODE_HOME` directory name for WSL backends; `null` keeps the server default. */
-  readonly wslHomeDirName: string | null;
+  /** Linux-side `T3CODE_HOME` directory name for WSL backends. */
+  readonly wslHomeDirName: string;
   readonly scheme: string;
   readonly devScheme: string;
   /** Linux executable and CLI shim name. */
@@ -114,7 +114,7 @@ const CLOUD_IDENTITY: RiparianEditionIdentity = {
   userDataDirName: "racode-v2",
   devUserDataDirName: "racode-dev",
   homeDirName: ".racode",
-  wslHomeDirName: null,
+  wslHomeDirName: ".racode",
   scheme: "racode",
   devScheme: "racode-dev",
   executableName: "racode",
@@ -153,6 +153,12 @@ const ONPREM_IDENTITY: RiparianEditionIdentity = {
 
 export function getRiparianEditionIdentity(edition: RiparianEdition): RiparianEditionIdentity {
   return edition === "onprem" ? ONPREM_IDENTITY : CLOUD_IDENTITY;
+}
+
+/** Default home directory name under the user's home (`.racode` for Cloud, `.racode-onprem` for On-Prem). */
+export function defaultRiparianHomeDirName(env: Environment, buildEdition?: string): string {
+  return getRiparianEditionIdentity(isRiparianOnPremEdition(env, buildEdition) ? "onprem" : "cloud")
+    .homeDirName;
 }
 
 /** Every desktop deep-link scheme either edition registers, in production and development. */

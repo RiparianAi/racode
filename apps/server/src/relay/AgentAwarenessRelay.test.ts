@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian fork link-state lock test stubbing CloudManagedEndpointRuntime
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -303,10 +304,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
   const layerEndpointRuntime = Layer.succeed(
     CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
     CloudManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
-      applyConfig: unused,
+      applyConfig: () => Effect.die("unused"),
       recoveryRequests: Stream.empty,
-      requestRecovery: unused,
-      restartConnector: unused,
+      requestRecovery: () => Effect.die("unused"),
+      restartConnector: () => Effect.die("unused"),
       drainPendingInstall: Effect.void,
       tunnelConnected: Stream.empty,
       inspectConnector: Effect.succeed(null),
@@ -314,24 +315,28 @@ const makeTestRelay = Effect.fnUntraced(function* (
       withLinkStateLock,
     }),
   );
-  const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        EnvironmentKeys.layer,
-        ServerEnvironment.layerIdentity,
-        FetchHttpClient.layer,
-        layerEndpointRuntime,
-      ).pipe(
-        Layer.provideMerge(layerSecrets),
-        Layer.provide(layerConfig),
-        Layer.provide(layerPlatform),
-      ),
-    ),
+  const relayEnvLayer = Layer.mergeAll(
+    EnvironmentKeys.layer,
+    ServerEnvironment.layerIdentity,
+    FetchHttpClient.layer,
+    layerEndpointRuntime,
+  ).pipe(
+    Layer.provideMerge(layerSecrets),
+    Layer.provide(layerConfig),
+    Layer.provide(layerPlatform),
+  );
+  const { relay, environmentId } = yield* Effect.gen(function* () {
+    const relay = yield* AgentAwarenessRelay.makeWithSource({ threads, projects });
+    const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+    return { relay, environmentId: yield* identity.getEnvironmentId };
+  }).pipe(
+    Effect.provide(relayEnvLayer),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(layerPlatform),
   );
   return {
     relay,
+    environmentId,
     secrets,
     secretReads,
     currentShell,
@@ -1240,7 +1245,7 @@ it.effect(
       // Valid new T3CODE_RELAY_URL blocks publishing to the former relay until the new credential
       // and URL commit in order (remove URL -> write new credential -> write new URL).
       yield* Effect.gen(function* () {
-        const { relay, secrets, publications } = yield* makeTestRelay({
+        const { relay, environmentId, secrets, publications } = yield* makeTestRelay({
           catchUpThreads: [shell()],
         });
         yield* secrets.set(CLOUD_CLI_DESIRED_LINK_SECRET, new TextEncoder().encode("publish_only"));
@@ -1264,7 +1269,7 @@ it.effect(
         assert.equal(publications.length, 1);
         assert.equal(
           publications[0]?.url,
-          `https://new-relay.example.test/v1/environments/relay-environment/threads/${THREAD_ID}/agent-activity`,
+          `https://new-relay.example.test/v1/environments/${environmentId}/threads/${THREAD_ID}/agent-activity`,
         );
         assert.equal(publications[0]?.authorization, "Bearer credential-new-relay");
       }).pipe(
@@ -1288,16 +1293,20 @@ it.effect(
         onSecretRead: (name, store) => {
           if (name === RELAY_URL_SECRET && !switched) {
             switched = true;
-            return store.remove(RELAY_URL_SECRET).pipe(
-              Effect.andThen(
-                store.set(RELAY_ISSUER_SECRET, encode("https://new-relay.example.test")),
-              ),
-              Effect.andThen(
-                store.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential-new-relay")),
-              ),
-              Effect.andThen(store.set(RELAY_URL_SECRET, encode("https://new-relay.example.test"))),
-              Effect.orDie,
-            );
+            return store
+              .remove(RELAY_URL_SECRET)
+              .pipe(
+                Effect.andThen(
+                  store.set(RELAY_ISSUER_SECRET, encode("https://new-relay.example.test")),
+                ),
+                Effect.andThen(
+                  store.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, encode("credential-new-relay")),
+                ),
+                Effect.andThen(
+                  store.set(RELAY_URL_SECRET, encode("https://new-relay.example.test")),
+                ),
+                Effect.orDie,
+              );
           }
           return Effect.void;
         },
@@ -1358,7 +1367,7 @@ it.effect(
       assert.equal(serialized.publications.length, 1);
       assert.equal(
         serialized.publications[0]?.url,
-        `https://new-relay.example.test/v1/environments/relay-environment/threads/${THREAD_ID}/agent-activity`,
+        `https://new-relay.example.test/v1/environments/${serialized.environmentId}/threads/${THREAD_ID}/agent-activity`,
       );
       assert.equal(serialized.publications[0]?.authorization, "Bearer credential-new-relay");
     }),

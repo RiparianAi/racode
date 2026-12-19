@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian fork On-Prem connect tests using vi.mock
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";

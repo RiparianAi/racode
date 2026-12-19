@@ -589,9 +589,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         expect((yield* service.install().pipe(Effect.flip))._tag).toBe(
           "BootServiceDowngradeRefusedError",
         );
-        expect(yield* fs.readFileString(statePath)).toContain(
-          '"activeVersion":"1.2.4-nightly.1"',
-        );
+        expect(yield* fs.readFileString(statePath)).toContain('"activeVersion":"1.2.4-nightly.1"');
       }
     }),
   );

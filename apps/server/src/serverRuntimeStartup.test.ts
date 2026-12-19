@@ -28,6 +28,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
@@ -39,6 +40,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as EnvironmentKeys from "./cloud/environmentKeys.ts";
+import * as ManagedEndpointRuntime from "./cloud/ManagedEndpointRuntime.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import { SERVICE_LAUNCHER_PROTOCOL } from "./cloud/serviceProtocol.ts";
 import * as ServerConfig from "./config.ts";
@@ -386,6 +388,22 @@ const layerStartupDependencies = (options: {
     ),
     AgentAwarenessRelay.layer.pipe(
       Layer.provide(EnvironmentKeys.layer),
+      Layer.provide(
+        Layer.succeed(
+          ManagedEndpointRuntime.CloudManagedEndpointRuntime,
+          ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+            applyConfig: () => Effect.succeed({ status: "disabled" }),
+            inspectConnector: Effect.succeed(null),
+            readinessChanged: Stream.empty,
+            recoveryRequests: Stream.empty,
+            requestRecovery: () => Effect.void,
+            restartConnector: () => Effect.succeed(false),
+            drainPendingInstall: Effect.void,
+            tunnelConnected: Stream.empty,
+            withLinkStateLock: (effect) => effect,
+          }),
+        ),
+      ),
       Layer.provide(layerProjectService),
       Layer.provide(layerServerEnvironment),
       Layer.provide(layerAuth),

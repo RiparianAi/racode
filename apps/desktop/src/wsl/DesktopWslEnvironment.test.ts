@@ -323,8 +323,8 @@ const isAvailable = (
   );
 
 describe("WSL home per edition", () => {
-  it("keeps Cloud on the server default and gives On-Prem its own home in the same distro", () => {
-    expect(wslT3HomeLine("cloud")).toBe(`printf 't3Home:%s\\n' "\${T3CODE_HOME:-}"`);
+  it("gives Cloud and On-Prem their own homes in the same distro, separate from ~/.t3", () => {
+    expect(wslT3HomeLine("cloud")).toBe(`printf 't3Home:%s\\n' "\${T3CODE_HOME:-$HOME/.racode}"`);
     expect(wslT3HomeLine("onprem")).toBe(
       `printf 't3Home:%s\\n' "\${T3CODE_HOME:-$HOME/.racode-onprem}"`,
     );
@@ -333,7 +333,8 @@ describe("WSL home per edition", () => {
     const cloudInstall = buildWslRuntimeInstallScript(null, "sha256-current", "a", null, "cloud");
     const onPremInstall = buildWslRuntimeInstallScript(null, "sha256-current", "a", null, "onprem");
     for (const script of [cloudPrune, cloudInstall]) {
-      expect(script).toContain('runtime_parent="$HOME/.t3/wsl-runtime"');
+      expect(script).toContain('runtime_parent="$HOME/.racode/wsl-runtime"');
+      expect(script).not.toContain("$HOME/.t3/");
     }
     for (const script of [onPremPrune, onPremInstall]) {
       expect(script).toContain('runtime_parent="$HOME/.racode-onprem/wsl-runtime"');
@@ -359,7 +360,7 @@ describe("WSL probe fallback", () => {
     const onPrem = probe("onprem");
     expect(parseResolvedPath(onPrem)).not.toBeNull();
     expect(onPrem).toContain("t3Home:/home/riparian/.racode-onprem\n");
-    expect(probe("cloud")).toContain("t3Home:\n");
+    expect(probe("cloud")).toContain("t3Home:/home/riparian/.racode\n");
   });
 });
 

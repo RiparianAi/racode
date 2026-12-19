@@ -974,6 +974,8 @@ function isT3ManagedWorktree(
   const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
   return (
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
+    normalized.includes("/.racode/worktrees/") ||
+    normalized.includes("/.racode-onprem/worktrees/") ||
     normalized.includes("/.t3/worktrees/")
   );
 }

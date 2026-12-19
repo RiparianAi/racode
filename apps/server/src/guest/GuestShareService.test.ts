@@ -94,6 +94,7 @@ const layerConnect = (getHostname: Effect.Effect<string | null>) =>
       recoveryRequests: Stream.empty,
       requestRecovery: () => Effect.void,
       restartConnector: () => Effect.succeed(false),
+      drainPendingInstall: Effect.void,
       tunnelConnected: Stream.empty,
       withLinkStateLock: (effect) => effect,
     }),

@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian fork revocation tests using stub service layers
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
@@ -12,7 +13,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -113,12 +113,20 @@ describe("consumeCloudReplayGuards", () => {
           Layer.provide(
             ServerConfigModule.layerTest("/", { prefix: "t3-cloud-replay-guard-test-" }),
           ),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
         ),
       ),
     ),
   );
 });
+
+const unusedSecretStoreOperation = () => Effect.die("unused in CloudLink lifecycle test");
+const idleAwarenessRelay: AgentAwarenessRelay.AgentAwarenessRelay["Service"] = {
+  requestCatchUp: () => Effect.void,
+  publishThread: () => Effect.void,
+  drain: Effect.void,
+  start: () => Effect.void,
+};
 
 describe("releaseManagedTunnelOnShutdown", () => {
   const cliToken: CliTokenManager.PersistedToken = {
@@ -226,6 +234,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           recoveryRequests: Stream.empty,
           requestRecovery: () => Effect.void,
           restartConnector: () => Effect.succeed(false),
+          drainPendingInstall: Effect.void,
           tunnelConnected: Stream.empty,
           inspectConnector: Effect.succeed(null),
           readinessChanged: Stream.empty,
@@ -234,7 +243,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       );
       const layerPlatform = Layer.mergeAll(
         ServerConfigModule.layerTest("/", { prefix: "t3-http-release-test-" }).pipe(
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer)),
         ),
         ConfigProvider.layer(
           ConfigProvider.fromEnv({ env: { T3CODE_RELAY_URL: "https://relay.example.test" } }),

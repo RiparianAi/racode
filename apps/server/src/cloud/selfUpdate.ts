@@ -23,7 +23,7 @@ import { HttpClient } from "effect/http";
 import { cliReleaseChannelOf, crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { resolveNewestVersion } from "../cli/update.ts";
+import { resolveNewestRiparianVersion } from "../cli/update.ts";
 import * as ServerConfig from "../config.ts";
 import * as DesktopAppUpdate from "../desktopUpdate/DesktopAppUpdate.ts";
 import * as DesktopUpdateMarker from "../desktopUpdate/DesktopUpdateMarker.ts";
@@ -340,7 +340,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         mirrorFeedUrl: mirror?.feedUrl,
         build: updateBuild,
       });
-      const targetVersion = yield* resolveNewestVersion(
+      const targetVersion = yield* resolveNewestRiparianVersion(
         feedUrl,
         channel,
         updateBuild.releasePublicKeys,
@@ -355,7 +355,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       yield* Effect.logInfo("Server update ready to install.", { targetVersion });
       // A long-running nightly service can see many releases between restarts.
       if (!(yield* Ref.get(installing))) {
-        yield* pruneRuntimes({ baseDir: serverConfig.baseDir, managed: true, staged });
+        yield* pruneRuntimes({
+          baseDir: serverConfig.baseDir,
+          managed: true,
+          staged: targetVersion,
+        });
       }
     });
     yield* forkParked(

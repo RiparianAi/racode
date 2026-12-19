@@ -279,9 +279,9 @@ export const WSL_RUNTIME_CURRENT_LINK = "current";
 
 const sanitizeWslRuntimeId = (value: string): string => value.replace(/[^A-Za-z0-9._-]/g, "_");
 
-/** Linux-side home when the distro sets no T3CODE_HOME: the server's `~/.t3` for Cloud, its own for On-Prem. */
+/** Linux-side home when the distro sets no T3CODE_HOME: `.racode` for Cloud, `.racode-onprem` for On-Prem. */
 const wslDefaultHomeDirName = (edition: RiparianEdition) =>
-  desktopEditionIdentity(edition).wslHomeDirName ?? ".t3";
+  desktopEditionIdentity(edition).wslHomeDirName;
 
 const runtimeParentAssignment = (t3Home: string | null, edition: RiparianEdition): string =>
   t3Home === null
@@ -476,11 +476,10 @@ const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
 // Capture login-shell PATH because the server launches provider CLIs by name.
 const RESOLVED_PATH_LINE = `printf 'resolvedPath:%s\\n' "$PATH"`;
 // wsl.exe --exec skips the profile, so the server only sees a profile-exported T3CODE_HOME if passed on.
-// On-Prem defaults to its own home so it never shares Cloud's `~/.t3` database or runtime cache.
+// Each edition defaults to its own home so neither shares T3 Code's `~/.t3` database or runtime cache.
 export const wslT3HomeLine = (edition: RiparianEdition = BUILD_RIPARIAN_EDITION) => {
   const homeDirName = desktopEditionIdentity(edition).wslHomeDirName;
-  const fallback = homeDirName === null ? "" : `$HOME/${homeDirName}`;
-  return `printf 't3Home:%s\\n' "\${T3CODE_HOME:-${fallback}}"`;
+  return `printf 't3Home:%s\\n' "\${T3CODE_HOME:-$HOME/${homeDirName}}"`;
 };
 const T3_HOME_LINE = wslT3HomeLine();
 

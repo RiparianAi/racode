@@ -12,52 +12,6 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 
-<<<<<<< HEAD
-import { RelayApi } from "@t3tools/contracts/relay";
-
-import {
-  RELAY_HTTP_ROUTER_CONFIG,
-  traceRelayHttpRequestWith,
-  withoutCapturedParentSpan,
-} from "./http/Api.ts";
-import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
-import * as RelayHttpApi from "./http/Api.ts";
-import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
-import { RELAY_WORKER_OBSERVABILITY } from "./deploymentConfig.ts";
-import { RelayObservability } from "./observability.ts";
-import * as Observability from "./observability.ts";
-import * as DeliveryAttempts from "./agentActivity/DeliveryAttempts.ts";
-import * as AgentActivityRows from "./agentActivity/AgentActivityRows.ts";
-import * as Devices from "./agentActivity/Devices.ts";
-import * as DpopProofs from "./auth/DpopProofs.ts";
-import * as RelayTokens from "./auth/RelayTokens.ts";
-import * as EnvironmentCredentials from "./environments/EnvironmentCredentials.ts";
-import * as EnvironmentLinks from "./environments/EnvironmentLinks.ts";
-import * as ManagedEndpointAllocations from "./environments/ManagedEndpointAllocations.ts";
-import * as LiveActivities from "./agentActivity/LiveActivities.ts";
-import * as RelayDb from "./db.ts";
-import {
-  RelayApnsDeliveryDeadLetterQueue,
-  RelayApnsDeliveryQueue,
-  RelayFcmDeliveryQueue,
-  RelayFcmDeliveryDeadLetterQueue,
-} from "./queues.ts";
-import * as WebCrypto from "./WebCrypto.ts";
-import * as FcmAssertionSigner from "./agentActivity/FcmAssertionSigner.ts";
-import * as FcmClient from "./agentActivity/FcmClient.ts";
-import * as FcmDeliveryQueueSender from "./agentActivity/FcmDeliveryQueueSender.ts";
-import * as FcmDeliveries from "./agentActivity/FcmDeliveries.ts";
-import * as FcmDeliveryQueueConsumer from "./agentActivity/FcmDeliveryQueueConsumer.ts";
-import * as RelayConfiguration from "./Config.ts";
-import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
-import * as ApnsClient from "./agentActivity/ApnsClient.ts";
-import * as ApnsProviderTokens from "./agentActivity/ApnsProviderTokens.ts";
-import * as ApnsDeliveryQueue from "./agentActivity/ApnsDeliveryQueue.ts";
-import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
-import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
-import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
-import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
-=======
 import * as AccountEmails from "./accounts/AccountEmails.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
 import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
@@ -69,11 +23,7 @@ import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as RelayConfiguration from "./Config.ts";
 import * as DatabaseHealth from "./databaseHealth.ts";
 import * as RelayDb from "./db.ts";
-import {
-  MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
-  RELAY_WORKER_OBSERVABILITY,
-} from "./deploymentConfig.ts";
->>>>>>> 7d83e0cad934e53da313b1e4e410695d9706669d
+import { RELAY_WORKER_OBSERVABILITY } from "./deploymentConfig.ts";
 import * as HostRequests from "./environments/HostRequests.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReleaseQueue from "./environments/ManagedEndpointReleaseQueue.ts";
@@ -95,42 +45,9 @@ import {
 import * as RelayRuntime from "./runtime.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
 
-<<<<<<< HEAD
-const layerWebcrypto = Layer.mergeAll(
-  Digest.layerWebCrypto,
-  Mac.layerWebCrypto,
-  Signature.layerWebCrypto,
-).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
-
-const layerHttpPlatformNotSupported = Layer.succeed(HttpPlatform.HttpPlatform, {
-  platform: "web",
-  compression: {
-    algorithms: new Set<HttpPlatform.CompressionAlgorithm>(),
-    compressResponse: (response) => Effect.succeed(response),
-  },
-  fileResponse: Effect.fn("HttpPlatform.fileResponse")(function () {
-    return Effect.die("Relay API does not serve filesystem responses");
-  }),
-  fileWebResponse: Effect.fn("HttpPlatform.fileWebResponse")(function () {
-    return Effect.die("Relay API does not serve file responses");
-  }),
-});
-
-const layerRelayApi = Layer.mergeAll(
-  RelayHttpApi.layerHealthApi,
-  RelayHttpApi.layerMetadataApi,
-  RelayHttpApi.layerMobileApi,
-  RelayHttpApi.layerClientApi,
-  RelayHttpApi.layerTokenApi,
-  RelayHttpApi.layerDpopClientApi,
-  RelayHttpApi.layerServerApi,
-  RelayHttpApi.layerServerLinkStatusApi,
-  RelayHttpApi.layerHostEnrollmentApi,
-=======
 // Replacing the pair invalidates every token it has signed, so prod refuses to plan it.
 const CloudMintKeyPair = Alchemy.KeyPair("CloudMintKeyPair").pipe(
   RemovalPolicy.protect(Effect.map(Alchemy.Stack, ({ stage }) => stage === "prod")),
->>>>>>> 7d83e0cad934e53da313b1e4e410695d9706669d
 );
 const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningSecret", {
   bytes: 32,

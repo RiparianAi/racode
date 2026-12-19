@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { defaultRiparianHomeDirName } from "@t3tools/shared/riparianEdition";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
@@ -329,10 +330,21 @@ export const expandHomePath = Effect.fn(function* (input: string) {
   return input;
 });
 
+declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
+
+export const defaultServerHomeDirName = Effect.map(HostProcess.Environment, (env) =>
+  defaultRiparianHomeDirName(
+    env,
+    typeof __T3CODE_BUILD_RIPARIAN_EDITION__ === "undefined"
+      ? undefined
+      : __T3CODE_BUILD_RIPARIAN_EDITION__,
+  ),
+);
+
 export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
   const { join, resolve } = yield* Path.Path;
   if (!raw || raw.trim().length === 0) {
-    return join(yield* HostProcess.HomeDirectory, ".t3");
+    return join(yield* HostProcess.HomeDirectory, yield* defaultServerHomeDirName);
   }
   return resolve(yield* expandHomePath(raw.trim()));
 });

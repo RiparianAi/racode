@@ -23,6 +23,7 @@ import {
   cliArchiveFileName,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
+  cliReleaseChannelOf,
   type CliArchivePlatformKey,
   releaseAssetUrl,
 } from "@t3tools/shared/cliRelease";

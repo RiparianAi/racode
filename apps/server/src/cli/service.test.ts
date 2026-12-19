@@ -111,9 +111,6 @@ it.layer(layerTest)("service commands", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-cli-test-" });
         const { service, installOptions } = makeTestService(newerServiceStatus);
-        vi.spyOn(BootService, "layer").mockReturnValue(
-          Layer.succeed(BootService.BootService, service),
-        );
 
         const error = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
           command,
@@ -121,6 +118,7 @@ it.layer(layerTest)("service commands", (it) => {
           "--base-dir",
           baseDir,
         ]).pipe(
+          Effect.provideService(BootService.BootService, service),
           Effect.provideService(HostProcess.Environment, {}),
           Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
           Effect.flip,

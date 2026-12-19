@@ -1,11 +1,9 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import {
-  RIPARIAN_DEFAULT_INSTALL_BASE_URL,
-  RIPARIAN_RELEASE_REPOSITORY,
-} from "./riparianBrand.ts";
+import { RIPARIAN_DEFAULT_INSTALL_BASE_URL, RIPARIAN_RELEASE_REPOSITORY } from "./riparianBrand.ts";
 import { riparianChannelFeedUrl, STAGE_CLOUD_UPDATE_FEED_BASE_URL } from "./riparianUpdateFeed.ts";
+import { compareSemverVersions } from "./semver.ts";
 
 const CLI_RELEASE_REPOSITORY = RIPARIAN_RELEASE_REPOSITORY;
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;

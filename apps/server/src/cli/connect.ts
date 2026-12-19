@@ -1068,7 +1068,7 @@ const connectPublishCommand = Command.make("publish", {
 );
 
 const runDisconnectCommand = (options: {
-  readonly baseDir?: Option.Option<string>;
+  readonly baseDir: Option.Option<string>;
   readonly clearAuthorization: boolean;
 }) =>
   disconnectCloud(options).pipe(

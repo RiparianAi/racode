@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   RIPARIAN_BACKEND_ENV_NAMES,
   RIPARIAN_DESKTOP_SCHEMES,
+  defaultRiparianHomeDirName,
   getRiparianEditionIdentity,
   isRiparianOnPremEdition,
   isSelfHostedRelayEnabled,
@@ -78,6 +79,8 @@ describe("riparianEdition", () => {
       appId: "ai.riparian.racode",
       packageName: "racode",
       scheme: "racode",
+      homeDirName: ".racode",
+      wslHomeDirName: ".racode",
     });
     expect(onPrem).toMatchObject({
       authMode: "riparian",
@@ -123,6 +126,14 @@ describe("riparianEdition", () => {
     ]) {
       expect(onPremNames.has(name), name).toBe(false);
     }
+  });
+
+  it("defaults server home directories to .racode / .racode-onprem, never .t3", () => {
+    expect(defaultRiparianHomeDirName({})).toBe(".racode");
+    expect(defaultRiparianHomeDirName({}, "cloud")).toBe(".racode");
+    expect(defaultRiparianHomeDirName({}, "onprem")).toBe(".racode-onprem");
+    expect(defaultRiparianHomeDirName({ RIPARIAN_AUTH_MODE: "riparian" })).toBe(".racode-onprem");
+    expect(defaultRiparianHomeDirName({ T3CODE_SELF_HOSTED_RELAY: "1" })).toBe(".racode-onprem");
   });
 
   it("names each edition's deep-link scheme", () => {

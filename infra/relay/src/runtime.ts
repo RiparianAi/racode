@@ -79,6 +79,7 @@ const layerRelayApi = Layer.mergeAll(
   RelayHttpApi.layerTokenApi,
   RelayHttpApi.layerDpopClientApi,
   RelayHttpApi.layerServerApi,
+  RelayHttpApi.layerServerLinkStatusApi,
   RelayHttpApi.layerHostEnrollmentApi,
 );
 

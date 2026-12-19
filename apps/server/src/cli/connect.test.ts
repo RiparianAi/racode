@@ -21,7 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestConsole from "effect/testing/TestConsole";
 
-import { makeCli, runCliWith } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import {
@@ -231,7 +231,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       () =>
         Effect.gen(function* () {
           const warnings: Array<string> = [];
-          const result = yield* disconnectCloud({ clearAuthorization: false }).pipe(
+          const result = yield* disconnectCloud({
+            baseDir: Option.none(),
+            clearAuthorization: false,
+          }).pipe(
             Effect.updateService(Console.Console, (console) => ({
               ...console,
               warn: (...args: ReadonlyArray<unknown>) => {
@@ -329,12 +332,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
               }),
           );
 
-          yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
-            "connect",
-            subcommand,
-            "--base-dir",
-            baseDir,
-          ]).pipe(
+          yield* runCliWith(["connect", subcommand, "--base-dir", baseDir], {
+            version: "0.0.0",
+            cloudEnabled: true,
+          }).pipe(
             Effect.updateService(Console.Console, (console) => ({
               ...console,
               warn: (...args: ReadonlyArray<unknown>) => {

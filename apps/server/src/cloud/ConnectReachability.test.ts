@@ -95,6 +95,7 @@ const reachabilityLayer = (
             recoveryRequests: Stream.never,
             requestRecovery: () => Effect.void,
             restartConnector,
+            drainPendingInstall: Effect.void,
             tunnelConnected: Stream.never,
             withLinkStateLock: (effect) => effect,
           }),

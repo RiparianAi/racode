@@ -85,16 +85,9 @@ describe("DesktopUpdates", () => {
         assert.equal(withdrawn.status, "up-to-date");
         assert.isNull(withdrawn.availableVersion);
 
-        // A manual install only saves the track. There is no guarded reinstall or release floor.
-        yield* updates.setChannel("nightly");
-        const nightly = yield* nextPublishedState(() =>
-          harness.emit("update-available", { version: "1.2.4-nightly.20261213.1" }),
-        );
-        assert.equal(nightly.status, "manual");
-        assert.equal(nightly.channel, "nightly");
-        assert.isFalse(harness.checkAllowedDowngrade.at(-1));
-        const none = yield* nextPublishedState(() => harness.emit("update-not-available", {}));
-        assert.equal(none.status, "up-to-date");
+        // RA Code updates only from the Stable channel, so switching to nightly is refused.
+        const channelError = yield* Effect.flip(updates.setChannel("nightly"));
+        assert.equal(channelError._tag, "DesktopUpdateChannelManagedError");
       }),
     ).pipe(Effect.provide(harness.layer));
   });

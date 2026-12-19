@@ -80,6 +80,7 @@ const makeEndpointRuntimeLayer = (
       recoveryRequests: Stream.never,
       requestRecovery: () => Effect.void,
       restartConnector: () => Effect.succeed(false),
+      drainPendingInstall: Effect.void,
       tunnelConnected: Stream.never,
       withLinkStateLock: (effect) => effect,
     }),

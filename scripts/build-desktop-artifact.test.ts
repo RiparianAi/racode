@@ -395,6 +395,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           undefined,
           false,
           "x64",
+          [],
           edition,
         ).pipe(Effect.map((config) => config.publish));
       assert.deepStrictEqual(yield* publish("0.0.38-nightly.20261026.3740", "cloud"), [
