@@ -327,7 +327,7 @@ describe("Spec: Server Self-Update Recovery", () => {
         Server.releaseUpdateLoss(host),
         Server.expectUpdateFailed(host, {
           assertNotObserving: true,
-          trackMismatchMessage: TRACK_MISMATCH.message,
+          trackMismatchMessage: "Server update failed: Manual update required",
         }),
       );
     },
@@ -347,7 +347,7 @@ describe("Spec: Server Self-Update Recovery", () => {
         }),
         Server.expectUpdateFailed(host, {
           assertNotObserving: true,
-          trackMismatchMessage: TRACK_MISMATCH.message,
+          trackMismatchMessage: "Server update failed: Manual update required",
         }),
       );
     },
