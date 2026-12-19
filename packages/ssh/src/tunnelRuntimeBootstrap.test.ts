@@ -136,7 +136,7 @@ describe.skipIf(windowsHost)("remote runtime bootstrap from a Riparian feed", ()
       `/releases/t3code/stable/${ARCHIVE_NAME}`,
     ]);
 
-    const runtime = NodePath.join(first.home, ".t3/runtime/versions", VERSION);
+    const runtime = NodePath.join(first.home, ".racode/runtime/versions", VERSION);
     const again = await runRunner(options, first.home);
     expect(again.status).toBe(0);
     expect(feed.requests).toHaveLength(3);

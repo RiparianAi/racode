@@ -198,10 +198,7 @@ export interface ChannelSwitchRelease {
 }
 
 /** Components pass `useMessages()` so labels follow a language switch. */
-export const channelSwitchLabel = (
-  channel: DesktopUpdateChannel,
-  resolve: MessageResolver = mSource,
-) =>
+const channelSwitchLabel = (channel: DesktopUpdateChannel, resolve: MessageResolver = mSource) =>
   channel === "nightly"
     ? resolve(msg({ context: "release track" })`Nightly`)
     : resolve(msg({ context: "release track" })`Stable`);
@@ -424,20 +421,6 @@ export function collectChannelSwitchTargets(
   return { targets, skipped };
 }
 
-/** A remote host on the other track that a switch can still move, for retrying a partial switch. */
-export function awaitsTrackSwitch(
-  machine: Pick<UpdateEverythingMachine, "serverConfig" | "hostedByThisApp">,
-  channel: DesktopUpdateChannel,
-  m: M,
-): boolean {
-  const config = machine.serverConfig;
-  return (
-    !machine.hostedByThisApp &&
-    config !== null &&
-    !isOnTrack(config.environment.serverVersion, channel) &&
-    !("skip" in trackSwitchMove(config, false, m))
-  );
-}
 function isOnTrack(version: string, channel: DesktopUpdateChannel): boolean {
   return cliReleaseChannelOf(version) !== "preview" && desktopUpdateChannelOf(version) === channel;
 }
