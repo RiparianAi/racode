@@ -37,12 +37,16 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly userDataDirectoryOverride?: string | undefined;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
     readonly riparianEdition?: RiparianEdition;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    if (input.isDevelopment && input.userDataDirectoryOverride !== undefined) {
+      return path.resolve(input.userDataDirectoryOverride);
+    }
     const identity = desktopEditionIdentity(input.riparianEdition);
     const names = input.isDevelopment
       ? { current: identity.devUserDataDirName, legacy: identity.legacyDevUserDataDirName }

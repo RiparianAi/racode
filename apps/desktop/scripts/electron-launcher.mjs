@@ -26,7 +26,7 @@ const APP_BUNDLE_ID = isDevelopment
   ? `${editionIdentity.devAppId}.${devBundleIdSuffix || "local"}`
   : editionIdentity.appId;
 const APP_PROTOCOL_SCHEMES = [isDevelopment ? editionIdentity.devScheme : editionIdentity.scheme];
-const LAUNCHER_VERSION = 20;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",

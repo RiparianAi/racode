@@ -16,12 +16,15 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   buildWslRuntimeInstallScript,
   makeIsAvailable,
+  makeWslServiceRegistryReader,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
   parseResolvedPath,
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
   wslT3HomeLine,
+  WslServiceRegistry,
+  type WslServiceRegistryReader,
 } from "./DesktopWslEnvironment.ts";
 
 // The install script only fails the way this file cares about when a real shell
@@ -128,9 +131,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       archivePath,
       archiveSha,
       runtimeId,
-      runtimeParent: `${work}/home/.t3/wsl-runtime`,
-      runtimeRoot: `${work}/home/.t3/wsl-runtime/${runtimeId}`,
-      serverEntry: `${work}/home/.t3/wsl-runtime/${runtimeId}/t3`,
+      runtimeParent: `${work}/home/.racode/wsl-runtime`,
+      runtimeRoot: `${work}/home/.racode/wsl-runtime/${runtimeId}`,
+      serverEntry: `${work}/home/.racode/wsl-runtime/${runtimeId}/t3`,
       installScript,
       install: (archive?: string, sha?: string, t3Home?: string | null) =>
         runShell(installScript(archive, sha, t3Home)),
@@ -188,6 +191,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     expect(warm.status, warm.stderr).toBe(0);
     expect(parseWslRuntimeRoot(warm.stdout)).toBe(fixture.runtimeRoot);
+    // The t3 command in WSL runs whichever runtime the backend selected last.
+    const current = runShell(`set -eu\nreadlink ${sh(`${fixture.runtimeParent}/current`)}`);
+    expect(current.stdout.trim()).toBe(fixture.runtimeId);
   });
 
   it("reinstalls a cache whose executable was truncated", () => {
@@ -223,7 +229,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         "set -eu",
         "work=$(mktemp -d)",
         'home="$work/home"',
-        'runtime_parent="$home/.t3/wsl-runtime"',
+        'runtime_parent="$home/.racode/wsl-runtime"',
         'mkdir -p "$runtime_parent"',
         'make_ready() { mkdir -p "$runtime_parent/$1"; printf ready > "$runtime_parent/$1/.t3code-wsl-runtime-ready"; }',
         "make_ready sha256-current",
@@ -302,6 +308,7 @@ const registrySpawner = (keys: ReadonlyArray<string>) =>
 const isAvailable = (
   policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
   serviceKeys: ReadonlyArray<string> = [STORE_SERVICE],
+  registryReader?: WslServiceRegistryReader,
 ) =>
   makeIsAvailable("win32", "/windows").pipe(
     Effect.provide(
@@ -311,12 +318,13 @@ const isAvailable = (
         DesktopManagedPolicy.layerTest(policy),
       ),
     ),
+    Effect.provideService(WslServiceRegistry, registryReader),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, registrySpawner(serviceKeys)),
   );
 
 describe("WSL home per edition", () => {
-  it("keeps Cloud on the server default and gives On-Prem its own home in the same distro", () => {
-    expect(wslT3HomeLine("cloud")).toBe(`printf 't3Home:%s\\n' "\${T3CODE_HOME:-}"`);
+  it("gives Cloud and On-Prem their own homes in the same distro, separate from ~/.t3", () => {
+    expect(wslT3HomeLine("cloud")).toBe(`printf 't3Home:%s\\n' "\${T3CODE_HOME:-$HOME/.racode}"`);
     expect(wslT3HomeLine("onprem")).toBe(
       `printf 't3Home:%s\\n' "\${T3CODE_HOME:-$HOME/.racode-onprem}"`,
     );
@@ -325,7 +333,8 @@ describe("WSL home per edition", () => {
     const cloudInstall = buildWslRuntimeInstallScript(null, "sha256-current", "a", null, "cloud");
     const onPremInstall = buildWslRuntimeInstallScript(null, "sha256-current", "a", null, "onprem");
     for (const script of [cloudPrune, cloudInstall]) {
-      expect(script).toContain('runtime_parent="$HOME/.t3/wsl-runtime"');
+      expect(script).toContain('runtime_parent="$HOME/.racode/wsl-runtime"');
+      expect(script).not.toContain("$HOME/.t3/");
     }
     for (const script of [onPremPrune, onPremInstall]) {
       expect(script).toContain('runtime_parent="$HOME/.racode-onprem/wsl-runtime"');
@@ -351,9 +360,55 @@ describe("WSL probe fallback", () => {
     const onPrem = probe("onprem");
     expect(parseResolvedPath(onPrem)).not.toBeNull();
     expect(onPrem).toContain("t3Home:/home/riparian/.racode-onprem\n");
-    expect(probe("cloud")).toContain("t3Home:\n");
+    expect(probe("cloud")).toContain("t3Home:/home/riparian/.racode\n");
   });
 });
+
+const fakeKoffiRegistry = (statusBySubKey: Readonly<Record<string, number>>) => {
+  const closedHandles: Array<string> = [];
+  let nextHandle = 1;
+  const reader = makeWslServiceRegistryReader(
+    async () =>
+      ({
+        out: (type: unknown) => type,
+        pointer: (type: unknown) => type,
+        load: (library: string | null) => {
+          assert.strictEqual(library, "advapi32.dll");
+          return {
+            func: (_cc: string, name: string) => {
+              if (name === "RegOpenKeyExW") {
+                const fn = Object.assign(() => 0, {
+                  async: (
+                    _root: number,
+                    subKey: string,
+                    _options: number,
+                    _access: number,
+                    handleOut: [unknown],
+                    callback: (error: Error | null, status: number) => void,
+                  ) => {
+                    const status = statusBySubKey[subKey] ?? 2;
+                    if (status === 0) {
+                      handleOut[0] = `hkey-${nextHandle++}:${subKey}`;
+                    }
+                    callback(null, status);
+                  },
+                });
+                return fn;
+              }
+              if (name === "RegCloseKey") {
+                return (handle: string) => {
+                  closedHandles.push(handle);
+                  return 0;
+                };
+              }
+              throw new Error(`Unexpected Win32 call: ${name}`);
+            },
+          };
+        },
+      }) as unknown as typeof import("koffi"),
+  );
+  return { reader, closedHandles };
+};
 
 describe("makeIsAvailable", () => {
   it.effect("needs a registered WSL service, not just the System32 install stub", () =>
@@ -370,6 +425,61 @@ describe("makeIsAvailable", () => {
       assert.isFalse(
         yield* isAvailable(new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
       );
+    }),
+  );
+
+  it.effect("reads the service keys in-process without reg.exe and closes every handle", () =>
+    Effect.gen(function* () {
+      const noSpawn = ChildProcessSpawner.make(() =>
+        Effect.die("reg.exe should not be spawned when koffi succeeds"),
+      );
+      const checkWith = (statusBySubKey: Readonly<Record<string, number>>) => {
+        const { reader, closedHandles } = fakeKoffiRegistry(statusBySubKey);
+        return makeIsAvailable("win32", "/windows").pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              FileSystem.layerNoop({ exists: (path) => Effect.succeed(path === WSL_EXE) }),
+              Path.layer,
+              DesktopManagedPolicy.layerTest(),
+            ),
+          ),
+          Effect.provideService(WslServiceRegistry, reader),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+          Effect.map((available) => ({ available, closedHandles })),
+        );
+      };
+
+      const withStore = yield* checkWith({
+        "SYSTEM\\CurrentControlSet\\Services": 0,
+        "SYSTEM\\CurrentControlSet\\Services\\WSLService": 0,
+      });
+      assert.isTrue(withStore.available);
+      assert.lengthOf(withStore.closedHandles, 2);
+
+      const withInbox = yield* checkWith({
+        "SYSTEM\\CurrentControlSet\\Services": 0,
+        "SYSTEM\\CurrentControlSet\\Services\\LxssManager": 0,
+      });
+      assert.isTrue(withInbox.available);
+      assert.lengthOf(withInbox.closedHandles, 2);
+
+      const stubOnly = yield* checkWith({ "SYSTEM\\CurrentControlSet\\Services": 0 });
+      assert.isFalse(stubOnly.available);
+      assert.lengthOf(stubOnly.closedHandles, 1);
+
+      const rootDenied = yield* checkWith({ "SYSTEM\\CurrentControlSet\\Services": 5 });
+      assert.isTrue(rootDenied.available);
+      assert.lengthOf(rootDenied.closedHandles, 0);
+    }),
+  );
+
+  it.effect("falls back to reg.exe when koffi fails to load", () =>
+    Effect.gen(function* () {
+      const brokenReader = makeWslServiceRegistryReader(() =>
+        Promise.reject(new Error("koffi native binding missing")),
+      );
+      assert.isTrue(yield* isAvailable(undefined, [STORE_SERVICE], brokenReader));
+      assert.isFalse(yield* isAvailable(undefined, [], brokenReader));
     }),
   );
 });

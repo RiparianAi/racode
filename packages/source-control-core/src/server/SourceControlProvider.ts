@@ -139,7 +139,12 @@ export class SourceControlProvider extends Context.Service<
       readonly state: "open" | "all";
       /** `owner:branch` to read instead of bare names, when the caller knows the head's owner. */
       readonly ownerHeadSelector?: string | undefined;
-    }) => { readonly headSelectors: ReadonlyArray<string>; readonly limit: number };
+    }) => {
+      readonly headSelectors: ReadonlyArray<string>;
+      readonly limit: number;
+      /** Concurrent listings for these selectors can share a host request. */
+      readonly batches?: boolean;
+    };
     readonly readChangeRequestTemplate?: (input: {
       readonly cwd: string;
       readonly treeish: string;
@@ -243,12 +248,15 @@ export class SourceControlProvider extends Context.Service<
       readonly cwd: string;
       readonly repository: string;
       readonly visibility: SourceControlRepositoryVisibility;
+      readonly expectedHost?: string;
     }) => Effect.Effect<SourceControlRepositoryCloneUrls, SourceControlProviderError>;
     /** The repositories the signed-in account can clone. Absent on a host whose definition lacks `supportsRepositoryListing`. */
     readonly listRepositories?: (input: {
       readonly cwd: string;
       readonly limit?: number;
     }) => Effect.Effect<ReadonlyArray<SourceControlRepositorySummary>, SourceControlProviderError>;
+    /** Where `createRepository` would create from `cwd`; absent when the definition knows. */
+    readonly publishHost?: (input: { readonly cwd: string }) => Effect.Effect<string | null>;
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;

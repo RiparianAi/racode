@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { RIPARIAN_RELEASE_REPOSITORY } from "./riparianBrand.ts";
+import { RIPARIAN_DEFAULT_INSTALL_BASE_URL, RIPARIAN_RELEASE_REPOSITORY } from "./riparianBrand.ts";
 import { riparianChannelFeedUrl, STAGE_CLOUD_UPDATE_FEED_BASE_URL } from "./riparianUpdateFeed.ts";
 
 const CLI_RELEASE_REPOSITORY = RIPARIAN_RELEASE_REPOSITORY;
@@ -103,9 +103,13 @@ export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";
 }
 
+export function desktopDownloadPage(_channel: "latest" | "nightly"): string {
+  return RIPARIAN_DEFAULT_INSTALL_BASE_URL;
+}
+
 /** Page until the channel matches; nightlies can push preview/stable releases past the first page. */
-export function cliReleaseIndexPageUrl(page: number): string {
-  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=100&page=${page}`;
+export function cliReleaseIndexPageUrl(page: number, pageSize = 100): string {
+  return `https://api.github.com/repos/${CLI_RELEASE_REPOSITORY}/releases?per_page=${pageSize}&page=${page}`;
 }
 
 /** Draft assets are not publicly downloadable; include them only when authenticated. */

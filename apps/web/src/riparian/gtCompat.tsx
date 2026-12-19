@@ -84,12 +84,7 @@ export const getMessages: typeof UpstreamGT.getMessages = (async (
   ...args: Parameters<typeof UpstreamGT.getMessages>
 ) => wrapStringTranslator(await UpstreamGT.getMessages(...args))) as typeof UpstreamGT.getMessages;
 
-export function getCurrentMessages(): ReturnType<typeof UpstreamGT.getCurrentMessages> {
-  const current = UpstreamGT.getCurrentMessages();
-  return current ? wrapStringTranslator(current) : current;
-}
-
-export const mFallback: typeof UpstreamGT.mFallback = wrapStringTranslator(UpstreamGT.mFallback);
+export const mSource: typeof UpstreamGT.mSource = wrapStringTranslator(UpstreamGT.mSource);
 
 export const initializeGT: typeof UpstreamGT.initializeGT = (config) => {
   const originalLoad = config?.loadTranslations;

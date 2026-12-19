@@ -715,8 +715,11 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       completed: "long ago" | "just now" | "never" = "long ago",
     ) {
       const directory = path.join(versionsDir, version);
-      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.makeDirectory(path.join(directory, "client"), { recursive: true });
       yield* fs.writeFileString(path.join(directory, "t3"), "");
+      for (const stamp of ["riparian-edition.json", "client/riparian-edition.json"]) {
+        yield* fs.writeFileString(path.join(directory, stamp), '{"edition":"cloud"}\n');
+      }
       if (completed === "never") return;
       const sentinel = path.join(directory, ".install-complete");
       yield* fs.writeFileString(sentinel, `${version}\n`);
@@ -726,6 +729,32 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     for (const version of versions) yield* install(version);
     return { baseDir, versionsDir, install };
   });
+
+  it.effect("keeps a reused runtime between preflight and launcher handoff", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { baseDir } = yield* setup([version]);
+      const paths = yield* ensurePinnedRuntimeInstalled({
+        ...feed,
+        baseDir,
+        version,
+        fs,
+        path,
+        platform: "linux",
+        arch: "x64",
+        runner: extractingRunner(fs, path),
+        httpClient: releaseHttpClient(""),
+        validate: () => Effect.void,
+      });
+      yield* prunePinnedRuntimes({ baseDir, keep: ["1.2.4"] }).pipe(
+        Effect.provideService(ProcessRunner.ProcessRunner, lsofRunner("p42\nftxt\nn/bin/sh\n")),
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      assert.isTrue(yield* fs.exists(paths.entryPath));
+    }),
+  );
 
   it.effect("removes only completed runtimes nothing references", () =>
     Effect.gen(function* () {

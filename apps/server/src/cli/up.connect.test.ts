@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- pre-existing Riparian fork On-Prem connect tests using vi.mock
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -7,21 +8,26 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BootService from "../cloud/bootService.ts";
+import * as CliState from "../cloud/CliState.ts";
 import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
 } from "../cloud/config.ts";
+import * as ServerConfig from "../config.ts";
+import { resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
-import { connectCommand, onPremSettingsChanged, upCommand } from "./up.ts";
+import { connectCommand, onPremSettingsChanged, UpConnectHooks, upCommand } from "./up.ts";
 
 // T3 Connect's flows run only in builds with its public config, and they call
 // the relay; this file swaps in the link and unlink steps.
@@ -76,13 +82,9 @@ vi.mock("./connect.ts", async (importOriginal) => {
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 up with T3 Connect",
   (it) => {
-    it.effect.each([
-      { label: "no link", prior: null, events: ["link", "restart", "unlink", "restart"] },
-    ])("a failed restart after --connect undoes it, then restarts: $label before", (input) =>
+    it.effect("a failed restart after --connect undoes it, then restarts", () =>
       Effect.gen(function* () {
-        events.length = 0;
-        link.desired = input.prior !== null;
-        link.mode = input.prior ?? "managed";
+        const events: Array<string> = [];
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-up-connect-test-" });
         yield* fs.writeFileString(`${baseDir}/service.env`, "T3CODE_LAN=false\n");
@@ -93,28 +95,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           unitPath: "/home/me/.config/systemd/user/t3code.service",
           logPath: "/home/me/.t3/userdata/logs/boot-service.log",
         };
-        vi.spyOn(BootService, "layer").mockReturnValue(
-          Layer.succeed(
-            BootService.BootService,
-            BootService.BootService.of({
-              status: Effect.succeed(status),
-              withStopped: (operation) => operation,
-              restart: Effect.sync(() => events.push("restart")).pipe(
-                Effect.andThen(
-                  Effect.fail(new BootService.BootServiceCommandError({ step: "restart" })),
-                ),
-              ),
-              install: () => Effect.die("an installed, current service is not reinstalled"),
-              uninstall: Effect.succeed(false),
-            }),
+        const bootService = BootService.BootService.of({
+          status: Effect.succeed(status),
+          withStopped: (operation) => operation,
+          restart: Effect.sync(() => events.push("restart")).pipe(
+            Effect.andThen(
+              Effect.fail(new BootService.BootServiceCommandError({ step: "restart" })),
+            ),
           ),
-        );
+          install: () => Effect.die("an installed, current service is not reinstalled"),
+          uninstall: Effect.succeed(false),
+        });
 
         const exit = yield* Command.runWith(upCommand, { version: packageJson.version })([
           "--base-dir",
           baseDir,
           "--connect",
         ]).pipe(
+          Effect.provideService(BootService.BootService, bootService),
+          Effect.provideService(UpConnectHooks, {
+            hasCloudPublicConfig: true,
+            linkEnvironmentForConnect: () =>
+              CliState.setCliDesiredCloudLink(true, "managed").pipe(
+                Effect.tap(() => Effect.sync(() => events.push("link"))),
+                Effect.as({ identity: "me@example.com" } as const),
+              ),
+            disconnectCloud: () =>
+              CliState.setCliDesiredCloudLink(false).pipe(
+                Effect.tap(() => Effect.sync(() => events.push("unlink"))),
+                Effect.as({ status: "succeeded" } as const),
+              ),
+          }),
           Effect.provideService(HostProcess.Environment, {}),
           Effect.provide(
             Layer.mergeAll(
@@ -128,12 +139,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
         expect(exit._tag).toBe("Failure");
         // Any unlink comes before the restart on the old settings.
-        expect(events).toEqual(input.events);
-        expect(link).toEqual(
-          input.prior === null
-            ? { desired: false, mode: "managed", replaceRevoked: false }
-            : { desired: true, mode: input.prior, replaceRevoked: false },
+        expect(events).toEqual(["link", "restart", "unlink", "restart"]);
+        const config = yield* resolveCliAuthConfig(
+          { baseDir: Option.some(baseDir) },
+          Option.none(),
+        ).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))));
+        const persistedLink = yield* Effect.all({
+          desired: CliState.readCliDesiredCloudLink,
+          mode: CliState.readCliDesiredLinkMode,
+        }).pipe(
+          Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
         );
+        expect(persistedLink).toEqual({ desired: false, mode: "managed" });
         expect(yield* fs.readFileString(`${baseDir}/service.env`)).toBe("T3CODE_LAN=false\n");
       }),
     );

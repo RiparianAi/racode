@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -46,6 +47,19 @@ import {
 } from "./connectRequest.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
+import { createUpdateProgress } from "./updateProgress.ts";
+
+export const UpConnectHooks = Context.Reference<{
+  readonly hasCloudPublicConfig: boolean;
+  readonly linkEnvironmentForConnect: typeof linkEnvironmentForConnect;
+  readonly disconnectCloud: typeof disconnectCloud;
+}>("@t3tools/server/cli/up/UpConnectHooks", {
+  defaultValue: () => ({
+    hasCloudPublicConfig,
+    linkEnvironmentForConnect,
+    disconnectCloud,
+  }),
+});
 
 type Route = "connect" | "lan";
 type Routes = Readonly<Record<Route, boolean>>;
@@ -85,9 +99,9 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     .pipe(Config.option)
     .parse(ConfigProvider.fromEnv({ env: entries }));
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const connectRevoked =
-    hasCloudPublicConfig && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
-  const connect = hasCloudPublicConfig
+  const { hasCloudPublicConfig: cloudEnabled } = yield* UpConnectHooks;
+  const connectRevoked = cloudEnabled && Option.isSome(yield* secrets.get(CLOUD_LINK_REVOKED));
+  const connect = cloudEnabled
     ? connectEnabled({
         cliDesired: yield* CliState.readCliDesiredCloudLink,
         cliMode: yield* CliState.readCliDesiredLinkMode,
@@ -254,6 +268,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
+  const connectHooks = yield* UpConnectHooks;
   const baseDirArgs = Option.match(flags.baseDir, {
     onNone: () => [],
     onSome: (dir) => ["--base-dir", dir],
@@ -276,12 +291,12 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
 
   const current = { connect: before.connect === true, lan: before.lan };
   // A self-hosted relay is reached with settings service.env keeps for the service.
-  const onPrem = hasCloudPublicConfig && (yield* onPremConnectEnabled);
+  const onPrem = connectHooks.hasCloudPublicConfig && (yield* onPremConnectEnabled);
   const onPremEnv = onPrem ? yield* onPremServiceEnvConfig : {};
   const serviceEnvBefore = (yield* CliService.readServiceEnv(baseDir)).entries;
   // A publish-only link is not "on", but a rollback must put it back.
   const priorPublishOnly =
-    hasCloudPublicConfig &&
+    connectHooks.hasCloudPublicConfig &&
     (yield* CliState.readCliDesiredCloudLink) &&
     (yield* CliState.readCliDesiredLinkMode) === "publish_only";
   const plan = planRoutes({ ...before, installed: before.service.installed }, flags);
@@ -330,10 +345,14 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       return yield* ManagedLimits.refuseRemoteClients(policy);
     }
   }
+  const disconnect = connectHooks.disconnectCloud({
+    baseDir: flags.baseDir,
+    clearAuthorization: false,
+  });
   // Nothing to run in the background, but a route left on still gets turned off.
   if (!before.service.installed && !routes.connect && !routes.lan) {
     if (current.connect || before.connectRevoked) {
-      yield* disconnectCloud({ clearAuthorization: false });
+      yield* disconnect;
     }
     if (current.lan) yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: "false" });
     return yield* Console.log(formatNextSteps(routes, false, hints));
@@ -366,15 +385,15 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
 
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const hadCliDesiredBefore = hasCloudPublicConfig
+  const hadCliDesiredBefore = connectHooks.hasCloudPublicConfig
     ? yield* CliState.readCliDesiredCloudLink
     : false;
   const priorCliMode = hadCliDesiredBefore ? yield* CliState.readCliDesiredLinkMode : null;
-  const hadReplaceRevokedBefore = hasCloudPublicConfig
+  const hadReplaceRevokedBefore = connectHooks.hasCloudPublicConfig
     ? yield* CliState.readCliReplaceRevokedLink
     : false;
   const hadStoredLinkBefore =
-    hasCloudPublicConfig &&
+    connectHooks.hasCloudPublicConfig &&
     (Option.isSome(yield* secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)) ||
       Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID)) ||
       Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)));
@@ -382,7 +401,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   let markedReplaceRevoked = false;
   const credentialBefore = onPrem ? yield* readRelayCredential : null;
   if (routes.connect && (!current.connect || relinkOnPrem)) {
-    const linked = yield* linkEnvironmentForConnect({
+    const linked = yield* connectHooks.linkEnvironmentForConnect({
       headless: flags.headless,
       installRelayClient: true,
     });
@@ -403,7 +422,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         yield* CliState.setCliReplaceRevokedLink(true);
         markedReplaceRevoked = true;
       } else {
-        const linked = yield* linkEnvironmentForConnect({
+        const linked = yield* connectHooks.linkEnvironmentForConnect({
           headless: flags.headless,
           installRelayClient: true,
         });
@@ -418,7 +437,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   // A running server unlinks live; when that fails, only a restart stops its tunnel.
   const unlinkFailed =
     !routes.connect && (current.connect || before.connectRevoked)
-      ? (yield* disconnectCloud({ clearAuthorization: false })).status === "failed"
+      ? (yield* disconnect).status === "failed"
       : false;
   const restorePriorCliIntent = (
     hadCliDesiredBefore && priorCliMode !== null
@@ -428,7 +447,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restoreConnectState = linkedForConnect
     ? hadStoredLinkBefore || priorPublishOnly
       ? restorePriorCliIntent
-      : disconnectCloud({ clearAuthorization: false }).pipe(Effect.asVoid)
+      : disconnect.pipe(Effect.asVoid)
     : markedReplaceRevoked
       ? CliState.setCliReplaceRevokedLink(hadReplaceRevokedBefore)
       : Effect.void;
@@ -485,9 +504,11 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (update && !interactive) {
       yield* Console.log("Updating T3 Code. Running agent turns will stop.");
     }
+    const progress = createUpdateProgress();
     const result = newer
       ? ({ changed: false } as const)
-      : yield* CliService.reconcileService().pipe(
+      : yield* CliService.reconcileService({ onProgress: progress.report }).pipe(
+          Effect.ensuring(Effect.sync(progress.finish)),
           Effect.catchTags({
             BootServicePrerequisiteError: (error) => Effect.succeed({ failed: error.message }),
             BootServiceUnsupportedError: (error) => Effect.succeed({ failed: error.message }),
