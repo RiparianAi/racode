@@ -14,16 +14,21 @@ import * as SchemaIssue from "effect/SchemaIssue";
 
 import { isOnPremServer } from "../riparian/endpoints.ts";
 import {
+  buildTimeClerkCliOAuthClientId,
+  buildTimeClerkPublishableKey,
+  buildTimeRelayUrl,
+  computeHasCloudPublicConfig,
+  hasCloudPublicConfig,
+  readBuildTimeValue,
+} from "./hasCloudPublicConfig.ts";
+import {
   isRiparianAuthMode,
   resolveRiparianCliAuthConfig,
   type RiparianCliAuthConfig,
 } from "./riparianCliAuth.ts";
 
-declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
 declare const __T3CODE_BUILD_HOSTED_APP_URL__: string | undefined;
 declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
-declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
-declare const __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefined;
@@ -46,10 +51,6 @@ function validateRelayUrl(value: string) {
     : Effect.succeed(relayUrl);
 }
 
-function readBuildTimeValue(value: string | undefined): string {
-  return typeof value === "undefined" ? "" : value.trim();
-}
-
 function normalizeSecureUrl(value: string): string | null {
   try {
     const url = new URL(value);
@@ -59,24 +60,10 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
-const buildTimeRelayUrl =
-  typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
-    ? ""
-    : (normalizeSecureRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
 const buildTimeHostedAppUrl =
   typeof __T3CODE_BUILD_HOSTED_APP_URL__ === "undefined"
     ? ""
     : (normalizeHostedAppOrigin(__T3CODE_BUILD_HOSTED_APP_URL__) ?? "");
-const buildTimeClerkPublishableKey = readBuildTimeValue(
-  typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
-    ? undefined
-    : __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__,
-);
-const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
-  typeof __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__ === "undefined"
-    ? undefined
-    : __T3CODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__,
-);
 const buildTimeRelayClientTracing = {
   tracesUrl: readBuildTimeValue(
     typeof __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__ === "undefined"
@@ -350,22 +337,4 @@ export const connectEndpointUrlRawConfig = Config.NonEmptyString(
   "T3CODE_CONNECT_ENDPOINT_URL",
 ).pipe(Config.withDefault(""));
 
-export function computeHasCloudPublicConfig(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  const envRelayUrl = normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "");
-  // On-Prem sign-in needs no Clerk keys; a missing relay URL fails when it's read.
-  if (isRiparianAuthMode(env)) {
-    return envRelayUrl !== null || !env.T3CODE_RELAY_URL?.trim();
-  }
-  const relayUrl = envRelayUrl ?? buildTimeRelayUrl;
-  if (!relayUrl) {
-    return false;
-  }
-  return Boolean(
-    (env.T3CODE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-    (env.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-  );
-}
-
-export const hasCloudPublicConfig = computeHasCloudPublicConfig();
+export { computeHasCloudPublicConfig, hasCloudPublicConfig };
