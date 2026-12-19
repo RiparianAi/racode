@@ -153,14 +153,8 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
-  it.effect.each([
-    { current: "1.2.3", cached: "1.2.4", published: "1.2.5" },
-    {
-      current: "1.2.4-nightly.20261001.1",
-      cached: "1.2.4-nightly.20261002.2",
-      published: "1.2.5-nightly.20261003.3",
-    },
-  ])(
+  // RA Code ships only Stable updates, so remote refresh stays on the Stable track.
+  it.effect.each([{ current: "1.2.3", cached: "1.2.4", published: "1.2.5" }])(
     "refreshes $cached behind a 1.2.5 fleet target without switching tracks",
     ({ current, cached, published }) => {
       const harness = makeHarness({

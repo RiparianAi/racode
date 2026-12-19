@@ -101,7 +101,7 @@ const buildSourcemap: boolean | "hidden" =
 
 const unitTestProject = {
   extends: true,
-  resolve: { alias: [{ find: /^gt-react$/, replacement: "gt-react/testing" }] },
+  resolve: { alias: [{ find: /^gt-react-upstream$/, replacement: "gt-react/testing" }] },
   test: {
     name: "unit",
     include: ["src/**/*.test.{ts,tsx}"],
