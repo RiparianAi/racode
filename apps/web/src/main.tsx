@@ -12,6 +12,7 @@ import { isRiparianOnPremMode } from "./riparian/riparianConfig";
 import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
+import { I18nProvider } from "./i18n/I18nProvider";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
@@ -64,11 +65,14 @@ export const startup = Promise.all([
     if (chunkLoadState.reloadScheduled) return;
     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <React.StrictMode>
-        {ManagedAuthShell && (riparianOnPrem || clerkPublishableKey) ? (
-          <ManagedAuthShell publishableKey={clerkPublishableKey ?? ""}>{app}</ManagedAuthShell>
-        ) : (
-          app
-        )}
+        {/* Auth shells render translated dialogs outside AppRoot. */}
+        <I18nProvider>
+          {ManagedAuthShell && (riparianOnPrem || clerkPublishableKey) ? (
+            <ManagedAuthShell publishableKey={clerkPublishableKey ?? ""}>{app}</ManagedAuthShell>
+          ) : (
+            app
+          )}
+        </I18nProvider>
       </React.StrictMode>,
     );
   })
