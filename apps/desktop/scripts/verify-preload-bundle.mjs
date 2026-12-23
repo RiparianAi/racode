@@ -13,6 +13,7 @@ const expectedDesktopBridgeApis = [
   "pickFolder",
 ];
 const clerkPasskeysGlobal = "__clerk_internal_electron_passkeys";
+const clerkGlobalPattern = /^__clerk/i;
 const preloadExecutionTimeoutMs = 1_000;
 const desktopPackage = JSON.parse(
   NodeFS.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -122,7 +123,45 @@ const executeBundle = (source, sandboxModules) => {
   );
 };
 
-export const verifyPreloadBundle = (source) => {
+const isEdition = (value) => value === "cloud" || value === "onprem";
+
+const assertEdition = (value, label) => {
+  if (!isEdition(value)) {
+    throw new Error(`Unknown ${label} ${JSON.stringify(value)}. Use "cloud" or "onprem".`);
+  }
+};
+
+const readStampedEdition = (text) => {
+  try {
+    return JSON.parse(text)?.edition;
+  } catch (cause) {
+    throw new Error("Desktop bundle edition stamp is not valid JSON", { cause });
+  }
+};
+
+/** A bundle without a stamp predates editions and is Cloud, so it can never satisfy an On-Prem request. */
+export const parseBundleEditionStamp = (text, requestedEdition) => {
+  if (requestedEdition) assertEdition(requestedEdition, "requested edition");
+
+  if (text === undefined) {
+    if (requestedEdition === "onprem") {
+      throw new Error("Desktop bundle has no edition stamp, but the onprem edition was requested");
+    }
+    return "cloud";
+  }
+
+  const edition = readStampedEdition(text);
+  assertEdition(edition, "desktop bundle edition stamp");
+  if (requestedEdition && requestedEdition !== edition) {
+    throw new Error(
+      `Desktop bundle edition mismatch: requested ${requestedEdition}, but the bundle is stamped ${edition}`,
+    );
+  }
+  return edition;
+};
+
+export const verifyPreloadBundle = (source, { edition = "cloud" } = {}) => {
+  assertEdition(edition, "edition");
   const runtimeImports = inspectBundle(source);
   const exposedGlobals = new Map();
   const sandboxModules = createSandboxModules(exposedGlobals);
@@ -143,15 +182,36 @@ export const verifyPreloadBundle = (source) => {
     (api) => typeof desktopBridge?.[api] !== "function",
   );
   if (!exposedGlobals.has("desktopBridge")) missingApis.unshift("desktopBridge exposure");
-  if (!exposedGlobals.has(clerkPasskeysGlobal)) missingApis.push(`${clerkPasskeysGlobal} exposure`);
+  if (edition === "cloud" && !exposedGlobals.has(clerkPasskeysGlobal)) {
+    missingApis.push(`${clerkPasskeysGlobal} exposure`);
+  }
 
   if (missingApis.length > 0) {
     throw new Error(`Desktop preload bundle is missing executable APIs: ${missingApis.join(", ")}`);
+  }
+
+  if (edition === "onprem") {
+    const clerkGlobals = [...exposedGlobals.keys()].filter((name) => clerkGlobalPattern.test(name));
+    if (clerkGlobals.length > 0) {
+      throw new Error(`On-Prem desktop preload bundle exposes Clerk: ${clerkGlobals.join(", ")}`);
+    }
+  }
+
+  if (desktopBridge?.riparianEdition !== undefined && desktopBridge.riparianEdition !== edition) {
+    throw new Error(
+      `Desktop preload bundle edition mismatch: expected ${edition}, but desktopBridge reports ${desktopBridge.riparianEdition}`,
+    );
   }
 };
 
 if (process.argv[1] && NodeURL.pathToFileURL(process.argv[1]).href === import.meta.url) {
   const preloadUrl = new URL("../dist-electron/preload.cjs", import.meta.url);
   const source = await NodeFSP.readFile(preloadUrl, "utf8");
-  verifyPreloadBundle(source);
+  const stampUrl = new URL("../dist-electron/riparian-edition.json", import.meta.url);
+  const stamp = await NodeFSP.readFile(stampUrl, "utf8").catch((error) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  const edition = parseBundleEditionStamp(stamp, process.env.RIPARIAN_EDITION?.trim() || undefined);
+  verifyPreloadBundle(source, { edition });
 }
