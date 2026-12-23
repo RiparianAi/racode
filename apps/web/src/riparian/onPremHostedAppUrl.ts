@@ -1,4 +1,4 @@
-import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
 import { normalizeRiparianServerUrl } from "@t3tools/shared/riparianEdition";
 
 import type { RiparianRuntimeConfig } from "./riparianConfig";
@@ -9,8 +9,16 @@ function isOnPremHostedStaticWebRuntime(hasHostedChannel: boolean): boolean {
   return hasHostedChannel || window.__RIPARIAN_CONFIG__?.authMode === "riparian";
 }
 
+// `URL` writes `::ffff:127.0.0.1` as `::ffff:7f00:1`.
+const IPV4_MAPPED_LOOPBACK = /^::ffff:(?:127\.|7f[\da-f]{2}:)/u;
+
 function isLoopbackHostForLinkOrigin(hostname: string): boolean {
-  return isLocalLoopbackHost(hostname) || hostname.toLowerCase().endsWith(".localhost");
+  const normalized = normalizeHostname(hostname);
+  return (
+    isLocalLoopbackHost(normalized) ||
+    normalized.endsWith(".localhost") ||
+    IPV4_MAPPED_LOOPBACK.test(normalized)
+  );
 }
 
 /**

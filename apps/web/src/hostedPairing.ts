@@ -21,9 +21,11 @@ function cloudHostedAppUrl(): string {
   return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
 }
 
-/** The hosted app that links open in, or `null` when On-Prem has no trusted origin for them. */
-export function configuredHostedAppUrl(): string | null {
-  const config = resolveRiparianConfig();
+/**
+ * The hosted app that links open in, or `null` when On-Prem has no trusted origin for them. Pass a
+ * config already resolved, because reading it on desktop is synchronous IPC.
+ */
+export function configuredHostedAppUrl(config = resolveRiparianConfig()): string | null {
   return config.authMode === "riparian"
     ? resolveOnPremHostedAppUrl(config, hasHostedAppChannel())
     : cloudHostedAppUrl();

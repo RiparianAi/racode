@@ -557,6 +557,35 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
   expect(webLinks).toEqual(["Elsewhere"]);
 });
 
+it("reads only canonical thread links on the On-Prem server's origin", async () => {
+  setup();
+  const server = "https://riparian.example.org";
+  vi.stubGlobal("__RIPARIAN_CONFIG__", { authMode: "riparian", authBaseUrl: server, relayUrl: "" });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  await using screen = await render(
+    <ChatMarkdown
+      cwd={undefined}
+      text={[
+        `- [Device sign-in](${server}/auth/device)`,
+        `- [Server page](${server}/admin/users)`,
+        `- [Page sign-in](${window.location.origin}/auth/device)`,
+        `- [Canonical](${server}/threads/env-1/thread-1)`,
+      ].join("\n")}
+    />,
+  );
+  await expect.element(screen.getByText("Canonical")).toBeVisible();
+  const webLinks = [...screen.container.querySelectorAll("a[target=_blank]")].map((anchor) =>
+    anchor.getAttribute("href"),
+  );
+  expect(webLinks).toEqual([
+    `${server}/auth/device`,
+    `${server}/admin/users`,
+    `${window.location.origin}/auth/device`,
+  ]);
+});
+
 it("keeps a relative workflow run link in the app instead of opening a new window", async () => {
   setup();
   await using screen = await render(

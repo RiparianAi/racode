@@ -94,11 +94,13 @@ import React, {
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseUrl } from "@t3tools/shared/url";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { configuredHostedAppUrl } from "../hostedPairing";
+import { resolveRiparianConfig } from "../riparian/riparianConfig";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
@@ -461,13 +463,23 @@ function safeUrl(value: string): string {
 }
 
 // A thread route on this page's origin, the configured hosted app, or the message's own server.
-const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) => {
-  const hostedAppUrl = configuredHostedAppUrl();
-  return parseThreadLinkHref(href, [
+// Reading the config is synchronous IPC on desktop, so an anchor builds one parser for all its reads.
+const chatThreadLinkParser = (environmentId: EnvironmentId | null) => {
+  const config = resolveRiparianConfig();
+  const hostedAppUrl = configuredHostedAppUrl(config);
+  const appOrigins = [
     window.location.origin,
-    ...(hostedAppUrl ? [hostedAppUrl] : []),
     ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
-  ]);
+  ];
+  return (href: string) => {
+    // On-Prem, this is the Riparian server, whose own pages can look like `/$env/$thread`.
+    const readsHostedApp =
+      config.authMode !== "riparian" || parseUrl(href)?.pathname.startsWith("/threads/");
+    return parseThreadLinkHref(
+      href,
+      hostedAppUrl && readsHostedApp ? [...appOrigins, hostedAppUrl] : appOrigins,
+    );
+  };
 };
 
 function markdownUrlTransform(href: string) {
@@ -1653,12 +1665,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (citation) {
       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
     }
-    const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
-    if (threadLink) {
+    const parseThreadLink = href ? chatThreadLinkParser(environmentId) : null;
+    const threadLink = href && parseThreadLink ? parseThreadLink(href) : null;
+    if (parseThreadLink && threadLink) {
       const written = hastPlainTextDeep(node);
       // An autolink's text is its own URL, which is no label.
-      const label =
-        written && parseChatThreadLinkHref(written, environmentId) === null ? written : null;
+      const label = written && parseThreadLink(written) === null ? written : null;
       return environmentId ? (
         <MarkdownThreadLink
           environmentId={environmentId}
