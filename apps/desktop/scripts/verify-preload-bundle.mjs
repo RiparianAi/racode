@@ -13,6 +13,7 @@ const expectedDesktopBridgeApis = [
   "pickFolder",
 ];
 const clerkPasskeysGlobal = "__clerk_internal_electron_passkeys";
+const clerkGlobalPattern = /^__clerk/i;
 const preloadExecutionTimeoutMs = 1_000;
 const desktopPackage = JSON.parse(
   NodeFS.readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -57,22 +58,27 @@ const inspectBundle = (source) => {
   return runtimeImports;
 };
 
-const createSandboxModules = (exposedGlobals) => {
-  const ipcRenderer = {
+// `microtaskMode` drains only this context's own promises, so Electron's stand-in must be built inside it.
+const electronFactorySource = `(recordExposure) => ({
+  contextBridge: {
+    exposeInMainWorld: (name, api) => recordExposure(name, api),
+  },
+  ipcRenderer: {
     invoke: () => Promise.resolve(undefined),
     on: () => undefined,
     removeListener: () => undefined,
     sendSync: () => undefined,
-  };
-  const electron = {
-    contextBridge: {
-      exposeInMainWorld: (name, api) => exposedGlobals.set(name, api),
-    },
-    ipcRenderer,
-    webUtils: {
-      getPathForFile: () => "",
-    },
-  };
+  },
+  webUtils: {
+    getPathForFile: () => "",
+  },
+})`;
+
+const createSandboxModules = (context, exposedGlobals) => {
+  const createElectron = NodeVM.runInContext(electronFactorySource, context);
+  const electron = createElectron((name, api) => {
+    exposedGlobals.set(name, api);
+  });
 
   return new Map([
     ["electron", electron],
@@ -87,7 +93,7 @@ const createSandboxModules = (exposedGlobals) => {
   ]);
 };
 
-const executeBundle = (source, sandboxModules) => {
+const executeBundle = (source, context, sandboxModules) => {
   const sandboxProcess = {
     contextIsolated: true,
     // oxlint-disable-next-line t3code/no-global-process-runtime -- This standalone CI verifier supplies the preload's host platform without loading Effect.
@@ -107,25 +113,66 @@ const executeBundle = (source, sandboxModules) => {
   const document = Object.assign(new EventTarget(), { fullscreenElement: null });
   const window = Object.assign(new EventTarget(), { document });
 
-  NodeVM.runInNewContext(
-    source,
-    {
-      document,
-      process: sandboxProcess,
-      require: requireSandboxModule,
-      window,
-    },
-    {
-      filename: "desktop-preload.cjs",
-      timeout: preloadExecutionTimeoutMs,
-    },
-  );
+  Object.assign(context, {
+    document,
+    process: sandboxProcess,
+    require: requireSandboxModule,
+    window,
+  });
+  NodeVM.runInContext(source, context, {
+    filename: "desktop-preload.cjs",
+    timeout: preloadExecutionTimeoutMs,
+  });
 };
 
-export const verifyPreloadBundle = (source) => {
+const isEdition = (value) => value === "cloud" || value === "onprem";
+
+const assertEdition = (value, label) => {
+  if (!isEdition(value)) {
+    throw new Error(`Unknown ${label} ${JSON.stringify(value)}. Use "cloud" or "onprem".`);
+  }
+};
+
+const readStampedEdition = (text) => {
+  try {
+    return JSON.parse(text)?.edition;
+  } catch (cause) {
+    throw new Error("Desktop bundle edition stamp is not valid JSON", { cause });
+  }
+};
+
+/** A bundle without a stamp predates editions and is Cloud, so it can never satisfy an On-Prem request. */
+export const parseBundleEditionStamp = (text, rawRequestedEdition) => {
+  if (rawRequestedEdition != null && typeof rawRequestedEdition !== "string") {
+    assertEdition(rawRequestedEdition, "requested edition");
+  }
+  const requestedEdition = rawRequestedEdition?.trim().toLowerCase() || undefined;
+  if (requestedEdition) assertEdition(requestedEdition, "requested edition");
+
+  if (text === undefined) {
+    if (requestedEdition === "onprem") {
+      throw new Error("Desktop bundle has no edition stamp, but the onprem edition was requested");
+    }
+    return "cloud";
+  }
+
+  const edition = readStampedEdition(text);
+  assertEdition(edition, "desktop bundle edition stamp");
+  if (requestedEdition && requestedEdition !== edition) {
+    throw new Error(
+      `Desktop bundle edition mismatch: requested ${requestedEdition}, but the bundle is stamped ${edition}`,
+    );
+  }
+  return edition;
+};
+
+export const verifyPreloadBundle = (source, { edition = "cloud" } = {}) => {
+  assertEdition(edition, "edition");
   const runtimeImports = inspectBundle(source);
   const exposedGlobals = new Map();
-  const sandboxModules = createSandboxModules(exposedGlobals);
+  // Drains promise callbacks before runInContext returns, so deferred exposures are inspected too.
+  const context = NodeVM.createContext({}, { microtaskMode: "afterEvaluate" });
+  const sandboxModules = createSandboxModules(context, exposedGlobals);
   const unsupportedImports = [...new Set(runtimeImports)]
     .filter((moduleName) => !sandboxModules.has(moduleName))
     .toSorted();
@@ -136,22 +183,45 @@ export const verifyPreloadBundle = (source) => {
     );
   }
 
-  executeBundle(source, sandboxModules);
+  executeBundle(source, context, sandboxModules);
 
   const desktopBridge = exposedGlobals.get("desktopBridge");
   const missingApis = expectedDesktopBridgeApis.filter(
     (api) => typeof desktopBridge?.[api] !== "function",
   );
   if (!exposedGlobals.has("desktopBridge")) missingApis.unshift("desktopBridge exposure");
-  if (!exposedGlobals.has(clerkPasskeysGlobal)) missingApis.push(`${clerkPasskeysGlobal} exposure`);
+  if (edition === "cloud" && !exposedGlobals.has(clerkPasskeysGlobal)) {
+    missingApis.push(`${clerkPasskeysGlobal} exposure`);
+  }
 
   if (missingApis.length > 0) {
     throw new Error(`Desktop preload bundle is missing executable APIs: ${missingApis.join(", ")}`);
+  }
+
+  if (edition === "onprem") {
+    const clerkGlobals = [...exposedGlobals.keys()].filter((name) => clerkGlobalPattern.test(name));
+    if (clerkGlobals.length > 0) {
+      throw new Error(`On-Prem desktop preload bundle exposes Clerk: ${clerkGlobals.join(", ")}`);
+    }
+  }
+
+  const reportedEdition = desktopBridge.riparianEdition;
+  // Only the main-process build writes the stamp, so an On-Prem preload must name its own edition.
+  if (reportedEdition !== edition && (edition === "onprem" || reportedEdition !== undefined)) {
+    throw new Error(
+      `Desktop preload bundle edition mismatch: expected ${edition}, but desktopBridge reports ${reportedEdition}`,
+    );
   }
 };
 
 if (process.argv[1] && NodeURL.pathToFileURL(process.argv[1]).href === import.meta.url) {
   const preloadUrl = new URL("../dist-electron/preload.cjs", import.meta.url);
   const source = await NodeFSP.readFile(preloadUrl, "utf8");
-  verifyPreloadBundle(source);
+  const stampUrl = new URL("../dist-electron/riparian-edition.json", import.meta.url);
+  const stamp = await NodeFSP.readFile(stampUrl, "utf8").catch((error) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
+  const edition = parseBundleEditionStamp(stamp, process.env.RIPARIAN_EDITION);
+  verifyPreloadBundle(source, { edition });
 }
