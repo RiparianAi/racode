@@ -463,23 +463,27 @@ function safeUrl(value: string): string {
 }
 
 // A thread route on this page's origin, the configured hosted app, or the message's own server.
-// Reading the config is synchronous IPC on desktop, so an anchor builds one parser for all its reads.
+// Reading the config is synchronous IPC on desktop, so an anchor reads it once for its whole chip.
 const chatThreadLinkParser = (environmentId: EnvironmentId | null) => {
   const config = resolveRiparianConfig();
   const hostedAppUrl = configuredHostedAppUrl(config);
   const appOrigins = [
     window.location.origin,
+    hostedAppUrl ?? "",
     ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
   ];
-  return (href: string) => {
-    // On-Prem, this is the Riparian server, whose own pages can look like `/$env/$thread`.
-    const readsHostedApp =
-      config.authMode !== "riparian" || parseUrl(href)?.pathname.startsWith("/threads/");
-    return parseThreadLinkHref(
-      href,
-      hostedAppUrl && readsHostedApp ? [...appOrigins, hostedAppUrl] : appOrigins,
-    );
+  // On-Prem, this is the Riparian server, whose own pages can look like `/$env/$thread`. That holds
+  // even when the page or the message's server shares its origin.
+  const canonicalOnlyOrigin =
+    config.authMode === "riparian" && hostedAppUrl !== null ? parseUrl(hostedAppUrl)?.origin : null;
+  const parseThreadLink = (href: string) => {
+    const url = canonicalOnlyOrigin ? parseUrl(href) : null;
+    if (url && url.origin === canonicalOnlyOrigin && !url.pathname.startsWith("/threads/")) {
+      return null;
+    }
+    return parseThreadLinkHref(href, appOrigins);
   };
+  return { parseThreadLink, hostedAppUrl };
 };
 
 function markdownUrlTransform(href: string) {
@@ -1665,18 +1669,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (citation) {
       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
     }
-    const parseThreadLink = href ? chatThreadLinkParser(environmentId) : null;
-    const threadLink = href && parseThreadLink ? parseThreadLink(href) : null;
-    if (parseThreadLink && threadLink) {
+    const threadLinks = href ? chatThreadLinkParser(environmentId) : null;
+    const threadLink = href && threadLinks ? threadLinks.parseThreadLink(href) : null;
+    if (threadLinks && threadLink) {
       const written = hastPlainTextDeep(node);
       // An autolink's text is its own URL, which is no label.
-      const label = written && parseThreadLink(written) === null ? written : null;
+      const label = written && threadLinks.parseThreadLink(written) === null ? written : null;
       return environmentId ? (
         <MarkdownThreadLink
           environmentId={environmentId}
           threadRef={threadRef}
           link={threadLink}
           label={label}
+          hostedAppUrl={threadLinks.hostedAppUrl}
         />
       ) : (
         <span>{label ?? gt`Thread`}</span>

@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -124,6 +125,7 @@ it.each([{ legacy: false, encoded: false }])(
           environmentId={environmentId}
           link={{ environmentId: legacy ? null : environmentId, threadId }}
           label={null}
+          hostedAppUrl={DEFAULT_HOSTED_APP_URL}
         />
       </RegistryContext>,
     );
@@ -206,6 +208,7 @@ it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm
           threadRef={HERE}
           link={link}
           label={null}
+          hostedAppUrl={DEFAULT_HOSTED_APP_URL}
         />
       </RegistryContext>,
     );

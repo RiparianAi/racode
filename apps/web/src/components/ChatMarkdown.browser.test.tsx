@@ -98,7 +98,11 @@ vi.mock(import("../state/session"), async (original) => {
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
     readPreparedConnection: ((environmentId: unknown) =>
-      environmentId === "media" ? { httpBaseUrl: "http://media.test" } : null) as never,
+      environmentId === "media"
+        ? { httpBaseUrl: "http://media.test" }
+        : environmentId === "on-prem"
+          ? { httpBaseUrl: "https://riparian.example.org/" }
+          : null) as never,
   };
 });
 const deniedEnvironmentId = vi.hoisted(() => "denied-environment");
@@ -584,6 +588,60 @@ it("reads only canonical thread links on the On-Prem server's origin", async () 
     `${server}/admin/users`,
     `${window.location.origin}/auth/device`,
   ]);
+});
+
+it.each([
+  { shared: "page", server: window.location.origin, authBaseUrl: "", environmentId: undefined },
+  {
+    shared: "message's server",
+    server: "https://riparian.example.org",
+    authBaseUrl: "https://riparian.example.org",
+    environmentId: EnvironmentId.make("on-prem"),
+  },
+])(
+  "keeps On-Prem server pages as links when it shares the $shared origin",
+  async ({ server, authBaseUrl, environmentId }) => {
+    setup();
+    vi.stubGlobal("__RIPARIAN_CONFIG__", { authMode: "riparian", authBaseUrl, relayUrl: "" });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    await using screen = await render(
+      <ChatMarkdown
+        cwd={undefined}
+        environmentId={environmentId}
+        text={[
+          `- [Server page](${server}/admin/users)`,
+          `- [Canonical](${server}/threads/env-1/thread-1)`,
+        ].join("\n")}
+      />,
+    );
+    await expect.element(screen.getByText("Canonical")).toBeVisible();
+    await expect
+      .element(screen.getByRole("link", { name: "Server page" }))
+      .toHaveAttribute("href", `${server}/admin/users`);
+    expect(screen.getByText("Canonical").element().closest("a")).toBeNull();
+  },
+);
+
+it("reads the On-Prem desktop config once for a thread link", async () => {
+  setup();
+  const serverUrl = "https://riparian.example.org";
+  const getRiparianServerConfig = vi.fn(() => ({ serverUrl, relayUrl: "" }));
+  vi.stubGlobal("desktopBridge", { riparianEdition: "onprem", getRiparianServerConfig });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  await using screen = await render(
+    <ChatMarkdown
+      cwd={undefined}
+      environmentId={EnvironmentId.make("env-here")}
+      text={`[Canonical](${serverUrl}/threads/env-1/thread-1)`}
+    />,
+  );
+  await expect.element(screen.getByText("Canonical")).toBeVisible();
+  expect(screen.getByText("Canonical").element().closest("a")).toBeNull();
+  expect(getRiparianServerConfig).toHaveBeenCalledTimes(1);
 });
 
 it("keeps a relative workflow run link in the app instead of opening a new window", async () => {

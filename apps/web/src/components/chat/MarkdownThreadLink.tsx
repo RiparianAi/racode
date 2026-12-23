@@ -14,7 +14,6 @@ import {
 import { unknownThreadLinkLabel } from "@t3tools/shared/threadLinksCopy";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 
-import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useThreadRefs } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -49,7 +48,10 @@ export function MarkdownThreadLink(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly link: ThreadLink;
   readonly label: string | null;
+  /** The hosted app a copied link opens in, or `null` to copy none. */
+  readonly hostedAppUrl: string | null;
 }) {
+  const { hostedAppUrl } = props;
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
@@ -103,7 +105,6 @@ export function MarkdownThreadLink(props: {
     : null;
   const remote = useThreadLinkShellSummary(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
-  const hostedAppUrl = configuredHostedAppUrl();
   if (linked && linkedLabel !== undefined) {
     const knownTitle = props.label ?? written?.title ?? null;
     const title = knownTitle ?? gt`Thread on ${{ label: linkedLabel }}`;
