@@ -619,7 +619,7 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       );
       yield* Console.warn(
         input.clearAuthorization
-          ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
+          ? "Could not revoke the relay-side environment record.\nDeregister it from the T3 Connect page of your T3 account."
           : `Could not revoke the relay-side environment record yet.\nRun \`${yield* resolveHostCliHint("connect unlink", input.baseDir)}\` again when the relay is reachable, or deregister it from the T3 Connect page of your T3 account.`,
       );
     } else if (input.relayResult.value.status === "not-authenticated") {
@@ -655,11 +655,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const revokeAccessResult = yield* Effect.exit(environmentAuth.revokeCloudConnectAccess());
 
-  if (options.clearAuthorization) {
-    const tokens = yield* CliTokenManager.CloudCliTokenManager;
-    yield* tokens.clear;
-  }
-
+  // Reported before sign-out, which can still fail once the local unlink is done.
   yield* reportCloudDisconnectResults({
     ...options,
     liveResult,
@@ -668,9 +664,15 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   });
 
   if (options.clearAuthorization) {
-    yield* Console.log(
-      "Signed out of T3 Connect locally.\nThe background service is managed separately with `t3 service`.",
-    );
+    const tokens = yield* CliTokenManager.CloudCliTokenManager;
+    if ((yield* tokens.clear) === "unconfigured") {
+      yield* Console.warn(
+        `Any CLI sign-in saved for an On-Prem server could not be located or cleared without RIPARIAN_AUTH_BASE_URL and T3CODE_RELAY_URL.\nTo clear it, set both URLs and run \`${yield* resolveHostCliHint("connect logout", options.baseDir)}\` again.`,
+      );
+    } else {
+      yield* Console.log("Signed out of T3 Connect locally.");
+    }
+    yield* Console.log("The background service is managed separately with `t3 service`.");
   }
   if (liveResult.status !== "failed" && Exit.isFailure(revokeAccessResult)) {
     return { status: "failed", cause: revokeAccessResult.cause } satisfies LiveCloudActionResult;

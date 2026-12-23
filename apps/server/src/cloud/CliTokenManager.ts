@@ -319,7 +319,8 @@ export class CloudCliTokenManager extends Context.Service<
     readonly getExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
     readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
     readonly store: (token: PersistedToken) => Effect.Effect<void, CloudCliTokenManagerError>;
-    readonly clear: Effect.Effect<void, CloudCliTokenManagerError>;
+    /** `unconfigured` when On-Prem URLs are missing, so a saved sign-in could not be located. */
+    readonly clear: Effect.Effect<"cleared" | "unconfigured", CloudCliTokenManagerError>;
   }
 >()("t3/cloud/CliTokenManager/CloudCliTokenManager") {}
 
@@ -645,8 +646,9 @@ const resolveCredentialBinding = Effect.gen(function* () {
 });
 
 /**
- * `None` when On-Prem has no auth or relay URL, so no CLI sign-in can be stored
- * for it. An invalid URL fails, so a stored credential is never taken for absent.
+ * `None` when On-Prem has no auth or relay URL. One saved earlier with both URLs
+ * set may still be on disk, but its name derives from them, so it can't be located.
+ * An invalid URL fails, so a stored credential is never taken for absent.
  */
 const resolveOptionalCredentialBinding = Effect.gen(function* () {
   if (!isRiparianAuthMode(yield* onPremEnvConfig)) return Option.some(clerkCredentialBinding);
@@ -795,7 +797,7 @@ export const make = Effect.gen(function* () {
 
   const removeCredential = Effect.fn("cloud.cli_token.remove")(function* () {
     const binding = yield* resolveOptionalCredentialBinding;
-    if (Option.isNone(binding)) return;
+    if (Option.isNone(binding)) return "unconfigured" as const;
     if (binding.value.provider === "riparian") {
       const stored = yield* read(binding.value).pipe(
         Effect.orElseSucceed(() => Option.none<PersistedToken>()),
@@ -803,6 +805,7 @@ export const make = Effect.gen(function* () {
       if (Option.isSome(stored)) yield* revokeRiparianRefreshToken(stored.value);
     }
     yield* secrets.remove(binding.value.secretName);
+    return "cleared" as const;
   });
 
   const clear = semaphore.withPermits(1)(

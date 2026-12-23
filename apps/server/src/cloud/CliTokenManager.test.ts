@@ -713,7 +713,7 @@ it.effect("revokes the refresh token at its own server on logout, then forgets i
         refreshToken: "rip_drt_1",
         expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
       });
-      yield* manager.clear;
+      assert.equal(yield* manager.clear, "cleared");
       assert.isFalse(yield* manager.hasCredential);
     }).pipe(provideManager(riparianEnv(RIPARIAN_A), http, store));
     assert.equal(store.size, 0);
@@ -750,7 +750,7 @@ it.effect.each([withoutAuthUrl, withoutRelayUrl, { RIPARIAN_AUTH_MODE: "riparian
         const manager = yield* CliTokenManager.CloudCliTokenManager;
         assert.isFalse(yield* manager.hasCredential);
         assert.isTrue(Option.isNone(yield* manager.getExisting));
-        yield* manager.clear;
+        assert.equal(yield* manager.clear, "unconfigured");
         assert.equal(store.size, 2);
 
         const token = { accessToken: "a", refreshToken: "r", expiresAtEpochMs: 0 };

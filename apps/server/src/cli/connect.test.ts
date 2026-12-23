@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { assert, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
@@ -666,16 +667,43 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     );
 
     it.effect.each([
+      {},
+      { RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080" },
+      { T3CODE_RELAY_URL: "http://10.0.0.5:8091" },
+    ])("logout warns that a saved sign-in may remain when a URL is missing: %j", (env) =>
+      Effect.gen(function* () {
+        const { exit, printed, warned, secretFiles } = yield* runOnPrem(["logout"], {
+          env,
+          secrets: { ...DESKTOP_LINK, "riparian-cli-oauth-token-a": "riparian" },
+        });
+        assert.isTrue(Exit.isSuccess(exit));
+        assert.include(printed, "T3 Connect is disabled locally.");
+        assert.notInclude(printed, "Signed out of T3 Connect locally.");
+        assert.include(warned, "RIPARIAN_AUTH_BASE_URL");
+        assert.include(warned, "T3CODE_RELAY_URL");
+        assert.include(warned, "connect logout");
+        assert.notInclude(secretFiles, `${CLOUD_LINKED_USER_ID}.bin`);
+        assert.include(secretFiles, "riparian-cli-oauth-token-a.bin");
+      }),
+    );
+
+    it.effect.each([
       { ...ON_PREM_ENV, RIPARIAN_AUTH_BASE_URL: "http://public.example.com" },
       { ...ON_PREM_ENV, T3CODE_RELAY_URL: "http://public.example.com" },
     ])("logout fails, and keeps stored sign-ins, on an invalid URL: %j", (env) =>
       Effect.gen(function* () {
-        const { exit, printed, secretFiles } = yield* runOnPrem(["logout"], {
+        const { exit, printed, warned, secretFiles } = yield* runOnPrem(["logout"], {
           env,
           secrets: { "cloud-cli-oauth-token": "clerk", "riparian-cli-oauth-token-a": "riparian" },
         });
-        assert.isTrue(Exit.isFailure(exit));
+        assert.instanceOf(
+          Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
+          CliTokenManager.CloudCliCredentialRemovalError,
+        );
+        assert.include(printed, "T3 Connect is disabled locally.");
+        assert.include(warned, "Could not revoke the relay-side environment record.");
         assert.notInclude(printed, "Signed out");
+        assert.notInclude(warned, "removed locally");
         assert.includeMembers(secretFiles, [
           "cloud-cli-oauth-token.bin",
           "riparian-cli-oauth-token-a.bin",
