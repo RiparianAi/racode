@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
 
 import {
   computeHasCloudPublicConfig,
@@ -9,6 +10,8 @@ import {
   makeCliOAuthConfig,
   makeCloudCliOAuthConfig,
   makeHostedAppUrlConfig,
+  makeOptionalCliOAuthConfig,
+  optionalRelayUrlConfig,
   relayUrlConfig,
   resolveConnectEndpointUrl,
   resolveRelayClientTracingConfig,
@@ -186,6 +189,36 @@ it.effect("never falls back to the build's relay in On-Prem mode", () =>
       provideEnv({ T3CODE_SELF_HOSTED_RELAY: "1", T3CODE_RELAY_URL: "http://10.0.0.5:8091" }),
     );
     assert.equal(lan, "http://10.0.0.5:8091");
+  }),
+);
+
+it.effect("tells a missing On-Prem auth or relay URL from an invalid one", () =>
+  Effect.gen(function* () {
+    const read = (env: Record<string, string>) =>
+      Effect.all([
+        Effect.exit(makeOptionalCliOAuthConfig(clerkFallback)),
+        Effect.exit(optionalRelayUrlConfig),
+      ]).pipe(provideEnv({ RIPARIAN_AUTH_MODE: "riparian", ...env }));
+
+    for (const env of [{}, { RIPARIAN_AUTH_BASE_URL: " ", T3CODE_RELAY_URL: " " }]) {
+      const [auth, relay] = yield* read(env);
+      assert.deepEqual(auth, Exit.succeed(Option.none()));
+      assert.deepEqual(relay, Exit.succeed(Option.none()));
+    }
+
+    const [invalidAuth, invalidRelay] = yield* read({
+      RIPARIAN_AUTH_BASE_URL: "http://public.example.com",
+      T3CODE_RELAY_URL: "http://public.example.com",
+    });
+    assert.isTrue(Exit.isFailure(invalidAuth));
+    assert.isTrue(Exit.isFailure(invalidRelay));
+
+    const [auth, relay] = yield* read({
+      RIPARIAN_AUTH_BASE_URL: "https://riparian.acme.test",
+      T3CODE_RELAY_URL: "http://10.0.0.5:8091/",
+    });
+    assert.isTrue(Exit.isSuccess(auth) && Option.isSome(auth.value));
+    assert.deepEqual(relay, Exit.succeed(Option.some("http://10.0.0.5:8091")));
   }),
 );
 
