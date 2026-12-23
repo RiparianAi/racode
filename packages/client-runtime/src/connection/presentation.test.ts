@@ -135,6 +135,19 @@ describe("connection presentation", () => {
       error: "Disconnected.",
       traceId: "trace-1",
     });
+    const relayTimeout = new Error("Relay timed out.");
+    expect(
+      presentConnectionState(
+        supervisorState({
+          phase: "backoff",
+          lastFailure: new ConnectionTransientError({
+            reason: "timeout",
+            detail: "Relay timed out.",
+            cause: relayTimeout,
+          }),
+        }),
+      ).cause,
+    ).toBe(relayTimeout);
     const awaitingApproval = presentConnectionState(
       supervisorState({
         phase: "backoff",

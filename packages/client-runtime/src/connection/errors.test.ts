@@ -8,7 +8,10 @@ import {
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
 } from "./errors.ts";
-import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
+import {
+  ManagedRelayRequestFailedError,
+  ManagedRelayRequestTimeoutError,
+} from "../relay/managedRelay.ts";
 
 describe("mapManagedRelayError", () => {
   it("retries a tunnel that is still being set up, and blocks other refusals", () => {
@@ -42,6 +45,28 @@ describe("mapManagedRelayError", () => {
       _tag: "ConnectionBlockedError",
       reason: "permission",
     });
+  });
+
+  it.each([
+    new ManagedRelayRequestFailedError({
+      action: "list relay-managed environments",
+      transportFailed: true,
+      cause: null,
+    }),
+    new ManagedRelayRequestFailedError({
+      action: "list relay-managed environments",
+      status: 404,
+      cause: null,
+    }),
+    new ManagedRelayRequestTimeoutError({
+      activity: "Relay environment listing",
+      timeoutMs: 1,
+      traceId: null,
+    }),
+  ])("keeps the relay failure for clients that reword it", (raw) => {
+    const mapped = mapManagedRelayError(raw);
+    expect(mapped._tag).toBe("ConnectionTransientError");
+    expect(mapped.cause).toBe(raw);
   });
 });
 
