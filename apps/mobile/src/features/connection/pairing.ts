@@ -1,4 +1,5 @@
 import { readHostedPairingRequest } from "@t3tools/shared/remote";
+import { RIPARIAN_DESKTOP_SCHEMES } from "@t3tools/shared/riparianEdition";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
@@ -11,7 +12,19 @@ const MOBILE_PAIRING_DEEP_LINK_PROTOCOLS = new Set([
   "t3code-preview:",
   "t3nitro:",
   "t3nitro-dev:",
+  ...RIPARIAN_DESKTOP_SCHEMES.map((scheme) => `${scheme}:`),
 ]);
+
+/** The pairing URL inside an app link such as `racode://pair?pairingUrl=…`, or the text itself. */
+function unwrapPairingAppLink(text: string): string {
+  try {
+    const url = new URL(text);
+    if (MOBILE_PAIRING_DEEP_LINK_PROTOCOLS.has(url.protocol)) {
+      return url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() || text;
+    }
+  } catch {}
+  return text;
+}
 
 function isIpLiteral(host: string): boolean {
   try {
@@ -59,7 +72,7 @@ export function buildPairingUrl(host: string, code: string): string {
 }
 
 export function parsePairingUrl(url: string): { host: string; code: string } {
-  const trimmed = url.trim();
+  const trimmed = unwrapPairingAppLink(url.trim());
   if (!trimmed) return { host: "", code: "" };
 
   try {
@@ -92,15 +105,5 @@ export function extractPairingUrlFromQrPayload(payload: string): string {
     throw new PairingQrPayloadEmptyError({});
   }
 
-  try {
-    const url = new URL(trimmed);
-    if (MOBILE_PAIRING_DEEP_LINK_PROTOCOLS.has(url.protocol)) {
-      const pairingUrl = url.searchParams.get(MOBILE_PAIRING_URL_PARAM)?.trim() ?? "";
-      if (pairingUrl.length > 0) {
-        return pairingUrl;
-      }
-    }
-  } catch {}
-
-  return trimmed;
+  return unwrapPairingAppLink(trimmed);
 }
