@@ -119,6 +119,7 @@ export class ConnectionTransientError extends Schema.TaggedError<ConnectionTrans
     traceId: Schema.optionalKey(Schema.String),
     /** The code this device shows while the host decides whether to trust it. */
     verificationCode: Schema.optionalKey(Schema.String),
+    cause: Schema.optionalKey(Schema.Defect()),
     ...ConnectionFailureFields,
   },
 ) {

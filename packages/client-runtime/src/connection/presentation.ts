@@ -24,6 +24,8 @@ export interface EnvironmentConnectionPresentation {
   /** `error` as marked text, when the failure carries it. Read both through `connectionErrorText`. */
   readonly i18nError?: MarkedText;
   readonly traceId: string | null;
+  /** The relay failure behind `error`, for a client that words it for its own relay. */
+  readonly cause?: unknown;
   /**
    * Set while reconnecting because the host has not approved this device yet. `error` then
    * says where to approve it and shows the code, and is not a failure.
@@ -48,11 +50,14 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "cause"> {
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
+    ...(failure?._tag === "ConnectionTransientError" && failure.cause !== undefined
+      ? { cause: failure.cause }
+      : {}),
   };
 }
 

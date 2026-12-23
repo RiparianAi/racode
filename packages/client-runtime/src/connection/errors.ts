@@ -205,12 +205,14 @@ export function mapManagedRelayError(error: ManagedRelayClientError): Connection
           ? { httpStatus: error.status, failureCause: "relay_error" }
           : {}),
         ...(error.traceId ? { traceId: error.traceId } : {}),
+        cause: error,
       });
     case "ManagedRelayRequestTimeoutError":
       return new ConnectionTransientError({
         reason: "timeout",
         ...detailFromError(error),
         hop: "relay",
+        cause: error,
       });
     case "ManagedRelayUrlInvalidError":
       return new ConnectionBlockedError({

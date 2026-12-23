@@ -5,7 +5,7 @@ import {
   type RelayClientInstallProgressEvent,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { RelayWebClientId } from "@t3tools/contracts/relay";
+import { RelayAuthInvalidError, RelayWebClientId } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import { mSource } from "gt-react";
 import * as Effect from "effect/Effect";
@@ -20,7 +20,13 @@ import {
   type PreparedConnection,
   BearerConnectionTarget,
   PrimaryConnectionTarget,
+  type ConnectionAttemptError,
+  ConnectionBlockedError,
+  ConnectionTransientError,
   EnvironmentSupervisor,
+  connectionStatusText,
+  mapManagedRelayError,
+  presentConnectionState,
 } from "@t3tools/client-runtime/connection";
 import { type RpcSession } from "@t3tools/client-runtime/rpc";
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
@@ -28,6 +34,8 @@ import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
+import { presentSavedCloudEnvironmentConnection } from "../components/cloud/cloudEnvironmentConnectionPresentation";
+import { onPremRelayErrorMessage } from "../riparian/onPremConnect";
 import { linkEnvironmentToCloud, readCloudLinkState } from "./linkEnvironment";
 import { relayFailureReason } from "./relayFailureReason";
 
@@ -407,5 +415,120 @@ describe("web cloud link environment client", () => {
       expect(reason).toContain(RELAY_URL);
       expect(reason).not.toContain("set the Relay URL");
     }
+  });
+
+  describe("On-Prem relay errors mapped to connection errors", () => {
+    const failed = (
+      fields: Partial<
+        Pick<
+          ManagedRelay.ManagedRelayRequestFailedError,
+          "transportFailed" | "status" | "relayError"
+        >
+      >,
+    ) =>
+      mapManagedRelayError(
+        new ManagedRelay.ManagedRelayRequestFailedError({
+          action: "list relay-managed environments",
+          cause: null,
+          ...fields,
+        }),
+      );
+    const unreachable = failed({ transportFailed: true });
+    const timedOut = mapManagedRelayError(
+      new ManagedRelay.ManagedRelayRequestTimeoutError({
+        activity: "Relay environment listing",
+        timeoutMs: 1,
+        traceId: null,
+      }),
+    );
+    const refused = failed({
+      status: 401,
+      relayError: new RelayAuthInvalidError({
+        code: "auth_invalid",
+        reason: "not_authorized",
+        traceId: "trace-refused",
+      }),
+    });
+
+    /** Stands in for the On-Prem desktop app, where each config read is a synchronous IPC call. */
+    function stubDesktop(edition: "cloud" | "onprem") {
+      const getRiparianServerConfig = vi.fn(() => ({
+        serverUrl: "https://riparian.example.test",
+        relayUrl: RELAY_URL,
+      }));
+      vi.stubGlobal("window", {
+        desktopBridge: {
+          riparianEdition: edition,
+          getRiparianServerConfig,
+        } as unknown as DesktopBridge,
+      });
+      return getRiparianServerConfig;
+    }
+
+    it("names the customer's relay only when it did not answer, reading config once", () => {
+      const readConfig = stubDesktop("onprem");
+      for (const error of [
+        unreachable,
+        timedOut,
+        failed({ status: 404 }),
+        failed({ status: 405 }),
+      ]) {
+        readConfig.mockClear();
+        const message = onPremRelayErrorMessage(error, mSource);
+        expect(message).toContain(RELAY_URL);
+        expect(message).not.toContain("DNS or firewall");
+        expect(readConfig).toHaveBeenCalledTimes(1);
+      }
+
+      readConfig.mockClear();
+      for (const error of [null, undefined, refused, failed({ status: 500 })]) {
+        expect(onPremRelayErrorMessage(error, mSource)).toBeNull();
+      }
+      expect(readConfig).not.toHaveBeenCalled();
+
+      stubDesktop("cloud");
+      expect(onPremRelayErrorMessage(unreachable, mSource)).toBeNull();
+    });
+
+    it("gives a saved machine the same advice while it fails or retries", () => {
+      const connection = (
+        phase: "backoff" | "blocked" | "connected",
+        lastFailure: ConnectionAttemptError,
+      ) => presentConnectionState({ ...AVAILABLE_CONNECTION_STATE, phase, lastFailure });
+      const statusText = (value: ReturnType<typeof connection>) =>
+        presentSavedCloudEnvironmentConnection(value, mSource).statusText;
+
+      stubDesktop("onprem");
+      for (const phase of ["backoff", "blocked"] as const) {
+        expect(statusText(connection(phase, unreachable))).toBe(
+          onPremRelayErrorMessage(unreachable, mSource),
+        );
+      }
+
+      const unchanged = [
+        connection("connected", unreachable),
+        connection(
+          "blocked",
+          new ConnectionBlockedError({ reason: "unsupported", detail: "Update this app." }),
+        ),
+        connection(
+          "backoff",
+          new ConnectionTransientError({
+            reason: "approval-pending",
+            detail: "Approve this device on Mac mini.",
+          }),
+        ),
+        connection(
+          "backoff",
+          new ConnectionTransientError({ reason: "transport", detail: "Socket closed." }),
+        ),
+      ];
+      for (const value of unchanged) {
+        expect(statusText(value)).toBe(connectionStatusText(value, mSource));
+      }
+
+      stubDesktop("cloud");
+      expect(statusText(connection("backoff", unreachable))).toContain("DNS or firewall");
+    });
   });
 });

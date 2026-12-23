@@ -4,7 +4,6 @@ import {
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
 import {
-  connectionErrorText,
   type ConnectionTarget,
   type EnvironmentConnectionPresentation,
   RelayConnectionRegistration,
@@ -33,6 +32,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { cn } from "~/lib/utils";
+import { onPremRelayErrorMessage } from "~/riparian/onPremConnect";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { textDirection } from "~/textDirection";
 import { useRelayEnvironmentDiscovery, useRetainedRelayEnvironments } from "~/state/environments";
@@ -193,7 +193,9 @@ export function CloudEnvironmentConnectRows({
     }
     const cause = squashAtomCommandFailure(result);
     const message =
-      thrownErrorMessage(cause, m) ?? gt`Could not connect the T3 Connect environment.`;
+      onPremRelayErrorMessage(cause, m) ??
+      thrownErrorMessage(cause, m) ??
+      gt`Could not connect the T3 Connect environment.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not connect environment", { message, traceId, cause });
     toastManager.add({
@@ -277,9 +279,10 @@ export function CloudEnvironmentConnectRows({
   }
 
   if (standalone && visibleEnvironments.length === 0) {
+    const discoveryError = Option.getOrNull(environmentsState.error);
     const discoveryProblem = environmentsState.offline
       ? gt`You appear to be offline.`
-      : thrownErrorMessage(Option.getOrNull(environmentsState.error), m);
+      : (onPremRelayErrorMessage(discoveryError, m) ?? thrownErrorMessage(discoveryError, m));
     if (discoveryProblem !== null && !environmentsState.refreshing) {
       return (
         <div className={ITEM_ROW_CLASSNAME}>
@@ -306,21 +309,24 @@ export function CloudEnvironmentConnectRows({
     const compatibilityError = discoveredCompatibilityError(status);
     const unsupported =
       compatibilityError !== null || savedEnvironment?.connection.phase === "unsupported";
-    const unsupportedDetail =
-      thrownErrorMessage(compatibilityError, m) ??
-      (savedEnvironment ? connectionErrorText(savedEnvironment.connection, m) : null);
-    const savedConnection = unsupported
-      ? presentSavedCloudEnvironmentConnection(
-          {
-            phase: "unsupported",
-            error: unsupportedDetail,
-            traceId: null,
-          },
-          m,
-        )
-      : savedEnvironment
-        ? presentSavedCloudEnvironmentConnection(savedEnvironment.connection, m)
-        : null;
+    const savedConnection =
+      compatibilityError !== null
+        ? presentSavedCloudEnvironmentConnection(
+            {
+              phase: "unsupported",
+              error: thrownErrorMessage(compatibilityError, m),
+              traceId: null,
+            },
+            m,
+          )
+        : savedEnvironment
+          ? presentSavedCloudEnvironmentConnection(savedEnvironment.connection, m)
+          : null;
+    const connectionDetail = savedConnection?.detail ?? null;
+    const statusError =
+      savedConnection === null && availability === "error" ? Option.getOrNull(error) : null;
+    const statusErrorText =
+      onPremRelayErrorMessage(statusError, m) ?? errorDisplayMessage(statusError, m);
     const relayStatus = status === undefined ? null : Option.getOrNull(status);
     const descriptor = relayStatus?.descriptor;
     const offlineReason =
@@ -362,7 +368,7 @@ export function CloudEnvironmentConnectRows({
                 ? `${CONNECT_BRAND_NAME} · ${notAdded} · ${gt`Relay offline`}`
                 : availability === "checking"
                   ? `${CONNECT_BRAND_NAME} · ${notAdded} · ${gt`Checking relay status…`}`
-                  : (errorDisplayMessage(Option.getOrNull(error), m) ??
+                  : (statusErrorText ??
                     `${CONNECT_BRAND_NAME} · ${notAdded} · ${gt`Relay status unavailable`}`);
     if (selection) {
       return (
@@ -389,10 +395,8 @@ export function CloudEnvironmentConnectRows({
           />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{environment.label}</span>
-            {unsupportedDetail !== null ? (
-              <span className="mt-0.5 block text-xs text-muted-foreground">
-                {unsupportedDetail}
-              </span>
+            {connectionDetail !== null ? (
+              <span className="mt-0.5 block text-xs text-muted-foreground">{connectionDetail}</span>
             ) : null}
           </span>
           <Tooltip>
@@ -414,7 +418,7 @@ export function CloudEnvironmentConnectRows({
                         ? gt`Unavailable`
                         : gt`Checking…`))}
             </TooltipTrigger>
-            <TooltipPopup>{unsupportedDetail ?? statusText}</TooltipPopup>
+            <TooltipPopup>{connectionDetail ?? statusText}</TooltipPopup>
           </Tooltip>
         </label>
       );
@@ -433,8 +437,8 @@ export function CloudEnvironmentConnectRows({
                     : null
                 }
                 tooltipText={
-                  unsupportedDetail !== null
-                    ? unsupportedDetail
+                  connectionDetail !== null
+                    ? connectionDetail
                     : offlineReason !== null
                       ? offlineReason
                       : savedConnection
@@ -445,8 +449,7 @@ export function CloudEnvironmentConnectRows({
                             ? gt`Relay offline`
                             : availability === "checking"
                               ? gt`Checking relay status`
-                              : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                                gt`Relay status unavailable`)
+                              : (statusErrorText ?? gt`Relay status unavailable`)
                 }
               />
               <EnvironmentMachineIcon
@@ -476,7 +479,7 @@ export function CloudEnvironmentConnectRows({
           {unsupported && !savedEnvironment ? (
             <SharedTooltipTrigger
               render={<span className="inline-flex" tabIndex={0} />}
-              label={unsupportedDetail ?? gt`Client not supported`}
+              label={connectionDetail ?? gt`Client not supported`}
             >
               <Button size="sm" disabled>
                 <T context="verb, adds an environment">Add</T>

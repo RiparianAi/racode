@@ -27,10 +27,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useMessages } from "gt-react";
+import { type M, useMessages } from "gt-react";
 
 import { runtime } from "../lib/runtime";
-import { onPremRelayFailureMessage } from "../riparian/onPremConnect";
+import { onPremRelayErrorMessage } from "../riparian/onPremConnect";
 import { isRiparianOnPremMode } from "../riparian/riparianConfig";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { relayEnvironmentDiscovery } from "../state/relay";
@@ -101,13 +101,22 @@ const EMPTY_HOST_REQUESTS_ATOM = Atom.make(
   AsyncResult.success<ReadonlyArray<RelayHostRequest>>([]),
 ).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:host-requests:null"));
 
+/** A relay listing's state, with On-Prem's advice when the customer's own relay did not answer. */
+function readRelayListing<A>(result: AsyncResult.AsyncResult<A, unknown>, m: M) {
+  const snapshot = readManagedRelaySnapshotState(result);
+  const onPremError =
+    result._tag === "Failure" ? onPremRelayErrorMessage(Cause.squash(result.cause), m) : null;
+  return { ...snapshot, error: onPremError ?? snapshot.error };
+}
+
 /** Pending and approved machine requests. Polls while a component reads it. */
 export function useManagedRelayHostRequests() {
+  const m = useMessages();
   const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
   const atom = accountId
     ? managedRelayQueryManager.hostRequestsAtom(accountId)
     : EMPTY_HOST_REQUESTS_ATOM;
-  const snapshot = readManagedRelaySnapshotState(useAtomValue(atom));
+  const snapshot = readRelayListing(useAtomValue(atom), m);
   const refresh = () => {
     if (accountId) managedRelayQueryManager.refreshHostRequests(appAtomRegistry, accountId);
   };
@@ -152,32 +161,26 @@ export function useManagedRelayEnvironments() {
   const atom = accountId
     ? managedRelayQueryManager.environmentsAtom(accountId)
     : EMPTY_ENVIRONMENTS_ATOM;
-  const result = useAtomValue(atom);
-  const snapshot = readManagedRelaySnapshotState(result);
+  const snapshot = readRelayListing(useAtomValue(atom), m);
   const refresh = () => {
     if (accountId) {
       managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
     }
   };
-  const onPremError =
-    result._tag === "Failure" && isRiparianOnPremMode()
-      ? onPremRelayFailureMessage(Cause.squash(result.cause), m)
-      : null;
 
   return {
     ...snapshot,
-    error: onPremError ?? snapshot.error,
     accountId,
     refresh,
   };
 }
 
 export function useManagedRelayDevices() {
+  const m = useMessages();
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
   const atom = accountId ? managedRelayQueryManager.devicesAtom(accountId) : EMPTY_DEVICES_ATOM;
-  const result = useAtomValue(atom);
-  const snapshot = readManagedRelaySnapshotState(result);
+  const snapshot = readRelayListing(useAtomValue(atom), m);
   const refresh = () => {
     if (accountId) {
       managedRelayQueryManager.refreshDevices(appAtomRegistry, accountId);
