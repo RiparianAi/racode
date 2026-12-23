@@ -229,6 +229,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         reportUpdateFailure(new Error(m(msg("Sign in to T3 Connect before enabling this."))));
         return false;
       }
+      const replacesExisting = relinkReplacesExisting(currentLinkState, owner, onPrem);
       if (clerkToken && replacesLink) {
         if (!readEnvironmentCanConfigureRelay(environmentId)) {
           reportUpdateFailure(
@@ -246,7 +247,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
           target,
           clerkToken,
           mode: desired.managedTunnel ? "managed" : "publish_only",
-          ...(relinkReplacesExisting(currentLinkState, owner, onPrem)
+          ...(replacesExisting
             ? { replaceExisting: true, publishAgentActivity: desired.publish }
             : {}),
         });
@@ -264,23 +265,28 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
           return false;
         }
       }
-      if (!canManageLink() || readLinkState() === null) {
-        cloudLinkState.refresh();
-        return false;
-      }
-      const prefResult = await updateEnvironmentPreferences({
-        target,
-        publishAgentActivity: desired.publish,
-        ...(desired.holdWebhooksWhileOffline === undefined
-          ? {}
-          : { holdWebhooksWhileOffline: desired.holdWebhooksWhileOffline }),
-      });
-      if (prefResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(prefResult)) {
-          reportUpdateFailure(squashAtomCommandFailure(prefResult));
+      // A replacement saves the activity preference together with the new link.
+      const preferencesSaved =
+        replacesLink && replacesExisting && desired.holdWebhooksWhileOffline === undefined;
+      if (!preferencesSaved) {
+        if (!canManageLink() || readLinkState() === null) {
+          cloudLinkState.refresh();
+          return false;
         }
-        cloudLinkState.refresh();
-        return false;
+        const prefResult = await updateEnvironmentPreferences({
+          target,
+          publishAgentActivity: desired.publish,
+          ...(desired.holdWebhooksWhileOffline === undefined
+            ? {}
+            : { holdWebhooksWhileOffline: desired.holdWebhooksWhileOffline }),
+        });
+        if (prefResult._tag === "Failure") {
+          if (!isAtomCommandInterrupted(prefResult)) {
+            reportUpdateFailure(squashAtomCommandFailure(prefResult));
+          }
+          cloudLinkState.refresh();
+          return false;
+        }
       }
     }
 

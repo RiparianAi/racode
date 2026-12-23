@@ -66,6 +66,7 @@ import {
   onPremHeldElsewhereMessage,
   onPremRegisteredMessage,
 } from "~/riparian/onPremConnect";
+import { isRiparianOnPremMode } from "~/riparian/riparianConfig";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
@@ -846,28 +847,33 @@ function ConfiguredCloudLinkRow({
     setIsUpdatingPreference(false);
   };
 
+  const configured = hasCloudPublicConfig();
+  const registrationRow = registeredElsewhere ? (
+    <SettingsRow
+      title={gt`Current registration`}
+      description={onPremHeldElsewhereMessage(messages, signedOut)}
+      status={configured && showSwitch ? undefined : operationError}
+      control={
+        // Needs neither a sign-in nor permission to register, so it is never a dead end.
+        canManageRelay ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isBusy}
+            onClick={() => void updateManagedTunnel(false)}
+          >
+            <T>Disconnect</T>
+          </Button>
+        ) : undefined
+      }
+    />
+  ) : null;
+  // Registering and publishing need a configured relay; leaving an old one does not.
+  if (!configured) return registrationRow;
+
   return (
     <>
-      {registeredElsewhere ? (
-        <SettingsRow
-          title={gt`Current registration`}
-          description={onPremHeldElsewhereMessage(messages, signedOut)}
-          status={showSwitch ? undefined : operationError}
-          control={
-            // Needs neither a sign-in nor permission to register, so it is never a dead end.
-            canManageRelay ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isBusy}
-                onClick={() => void updateManagedTunnel(false)}
-              >
-                <T>Disconnect</T>
-              </Button>
-            ) : undefined
-          }
-        />
-      ) : null}
+      {registrationRow}
       {showSwitch ? (
         <SettingsRow
           title={setting("t3-connect").title}
@@ -1005,7 +1011,10 @@ export function CloudLinkRow({
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
 }) {
   const gt = useGT();
-  if (!hasCloudPublicConfig()) return null;
+  // With the On-Prem server cleared, only disconnecting a leftover registration is possible. That
+  // needs both scopes: `relay:read` to see the registration and `relay:write` to remove it.
+  const configured = hasCloudPublicConfig();
+  if (!configured && !(isRiparianOnPremMode() && canReadRelay && canManageRelay)) return null;
   if (!canReadRelay) {
     return (
       <SettingsRow

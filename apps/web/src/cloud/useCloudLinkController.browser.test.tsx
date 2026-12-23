@@ -12,6 +12,7 @@ import {
   type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -24,6 +25,8 @@ const testState = vi.hoisted(() => ({
   discoveryAtom: {},
   snapshot: null as EnvironmentCloudLinkStateResult | null,
   renderedSnapshot: null as EnvironmentCloudLinkStateResult | null,
+  /** Render from the real link state hook, with only the environment's answer faked. */
+  readsLinkState: false,
   relayProviderKind: null as RelayManagedEndpointProviderKind | null,
   getToken: vi.fn<() => Promise<string | null>>(),
   link: vi.fn(),
@@ -82,6 +85,7 @@ vi.mock(import("../state/relay"), async (original) => {
 vi.mock(import("../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: (_environmentId, scope) => testState.scopes.has(scope),
+  useEnvironmentScope: (_environmentId, scope) => testState.scopes.has(scope),
   readEnvironmentCanConfigureRelay: () => testState.scopes.has(AuthRelayConfigureScope),
 }));
 vi.mock(import("../state/use-atom-command"), async (original) => ({
@@ -94,17 +98,27 @@ vi.mock(import("./linkEnvironmentAtoms"), async (original) => ({
   unlinkEnvironment: testState.unlink as never,
   updateEnvironmentPreferences: testState.preferences as never,
 }));
-vi.mock(import("./cloudLinkState"), async (original) => ({
+vi.mock(import("./linkEnvironment"), async (original) => ({
   ...(await original()),
-  readCachedCloudLinkState: () => testState.snapshot,
-  useCloudLinkState: ((environmentId: EnvironmentId | null) => ({
-    target: environmentId === null ? null : { environmentId },
-    data: testState.renderedSnapshot,
-    error: null,
-    isPending: false,
-    refresh: testState.refreshLink,
-  })) as never,
+  readCloudLinkState: () => Effect.sync(() => testState.snapshot),
 }));
+vi.mock(import("./cloudLinkState"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    readCachedCloudLinkState: () => testState.snapshot,
+    useCloudLinkState: ((environmentId: EnvironmentId | null) =>
+      testState.readsLinkState
+        ? actual.useCloudLinkState(environmentId)
+        : {
+            target: environmentId === null ? null : { environmentId },
+            data: testState.renderedSnapshot,
+            error: null,
+            isPending: false,
+            refresh: testState.refreshLink,
+          }) as never,
+  };
+});
 vi.mock(import("./publicConfig"), async (original) => ({
   ...(await original()),
   resolveRelayClerkTokenOptions: () => ({}) as never,
@@ -112,6 +126,7 @@ vi.mock(import("./publicConfig"), async (original) => ({
 
 import { CloudLinkRow } from "../components/settings/SavedEnvironmentRows";
 import { RIPARIAN_CONFIG_STORAGE_KEY } from "../riparian/riparianConfig";
+import { installOnPremDesktopBridge } from "../riparian/riparianTestFixtures";
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
 
@@ -169,6 +184,7 @@ function setup() {
   testState.signedIn = true;
   testState.snapshot = linkedState;
   testState.renderedSnapshot = linkedState;
+  testState.readsLinkState = false;
   testState.relayProviderKind = null;
   testState.getToken.mockReset().mockResolvedValue("clerk-token");
   for (const command of [
@@ -315,6 +331,17 @@ describe("useCloudLinkController", () => {
         replaceExisting: true,
         publishAgentActivity: true,
       });
+      // The replacement already saved the preference.
+      expect(testState.preferences).not.toHaveBeenCalled();
+      testState.link.mockClear();
+
+      expect(
+        await screen.reconcile({
+          managedTunnel: true,
+          publish: true,
+          holdWebhooksWhileOffline: false,
+        }),
+      ).toBe(true);
       expect(testState.link).toHaveBeenCalledBefore(testState.preferences);
     });
 
@@ -347,6 +374,37 @@ describe("useCloudLinkController", () => {
       await vi.waitFor(() => expect(testState.refreshLink).toHaveBeenCalled());
       expect(testState.getToken).not.toHaveBeenCalled();
       expect(testState.link).not.toHaveBeenCalled();
+    });
+
+    it("still disconnects a registration after this app's server is cleared", async () => {
+      using _setup = setup();
+      using _bridge = installOnPremDesktopBridge({ serverUrl: null, relayUrl: null });
+      testState.signedIn = false;
+      testState.snapshot = directLink;
+      testState.readsLinkState = true;
+      // Settings needs both: `relay:read` to see the registration, `relay:write` to remove it.
+      testState.scopes = new Set([AuthRelayReadScope, AuthRelayWriteScope]);
+      const row = (scopes: {
+        readonly canReadRelay: boolean;
+        readonly canManageRelay: boolean;
+      }) => (
+        <CloudLinkRow
+          environmentId={target.environmentId}
+          connectDeviceApproval={null}
+          {...scopes}
+        />
+      );
+      await using screen = await render(row({ canReadRelay: true, canManageRelay: true }));
+
+      await expect.element(screen.getByText("Current registration")).toBeVisible();
+      expect(screen.getByRole("switch").elements()).toHaveLength(0);
+      await screen.getByRole("button", { name: "Disconnect" }).click();
+      await vi.waitFor(() =>
+        expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target, clerkToken: null }),
+      );
+
+      await screen.rerender(row({ canReadRelay: true, canManageRelay: false }));
+      await expect.element(screen.getByText("Current registration")).not.toBeInTheDocument();
     });
 
     it("does not register or unlink to publish activity alone", async () => {

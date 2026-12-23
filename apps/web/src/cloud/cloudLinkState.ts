@@ -13,6 +13,7 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { isRiparianOnPremMode } from "../riparian/riparianConfig";
 import { readCloudLinkState, type CloudLinkTarget } from "./linkEnvironment";
 import { hasCloudPublicConfig } from "./publicConfig";
 
@@ -47,8 +48,11 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
   const resolve = useMessages();
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const target: CloudLinkTarget | null = environmentId === null ? null : { environmentId };
+  // On-Prem, clearing the server in this app leaves the environment registered, so its state is
+  // still read to offer Disconnect.
+  const readable = hasCloudPublicConfig() || isRiparianOnPremMode();
   const atom =
-    environmentId !== null && hasCloudPublicConfig() && canReadRelay
+    environmentId !== null && readable && canReadRelay
       ? cloudLinkStateAtom(environmentId)
       : EMPTY_CLOUD_LINK_STATE_ATOM;
   const result = useAtomValue(atom);
