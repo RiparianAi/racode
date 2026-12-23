@@ -1,4 +1,9 @@
 import {
+  cloudAuthReturnUrlOptions,
+  onPremAuthReturnUrlOptions,
+  type ProviderAuthReturnUrlOptions,
+} from "@t3tools/shared/providerAuthReturnUrl";
+import {
   isRiparianOnPremEdition,
   resolveBuildRiparianEdition,
   riparianDesktopScheme,
@@ -6,12 +11,16 @@ import {
 
 declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
 declare const __T3CODE_BUILD_MODEL_MANIFEST_URL__: string | undefined;
+declare const __T3CODE_BUILD_HOSTED_APP_URL__: string | undefined;
+declare const __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__: string | undefined;
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
 export interface RiparianEndpointOptions {
   readonly buildEdition?: string;
   readonly buildModelManifestUrl?: string;
+  readonly buildHostedAppUrl?: string;
+  readonly buildAuthBaseUrl?: string;
 }
 
 const RIPARIAN_MODEL_MANIFEST_PATH = "/releases/t3code/models.json";
@@ -28,6 +37,12 @@ const buildDefaults: Required<RiparianEndpointOptions> = {
     typeof __T3CODE_BUILD_MODEL_MANIFEST_URL__ === "undefined"
       ? ""
       : __T3CODE_BUILD_MODEL_MANIFEST_URL__,
+  buildHostedAppUrl:
+    typeof __T3CODE_BUILD_HOSTED_APP_URL__ === "undefined" ? "" : __T3CODE_BUILD_HOSTED_APP_URL__,
+  buildAuthBaseUrl:
+    typeof __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__ === "undefined"
+      ? ""
+      : __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__,
 };
 
 /** The app-link scheme this server prints for pairing: the one its edition's desktop app registers. */
@@ -133,6 +148,19 @@ export function resolveModelManifestUrl(
   if (onPrem) return null;
   const baked = parseHttpUrl(buildModelManifestUrl);
   return baked === null ? DEFAULT_CLOUD_MODEL_MANIFEST_URL : baked.toString();
+}
+
+/** Web origins this server returns provider sign-ins to, from its own configuration only. */
+export function resolveProviderAuthReturnUrlOptions(
+  env: Environment,
+  options: RiparianEndpointOptions = {},
+): ProviderAuthReturnUrlOptions {
+  const { buildEdition, buildHostedAppUrl, buildAuthBaseUrl } = { ...buildDefaults, ...options };
+  return isRiparianOnPremEdition(env, buildEdition)
+    ? onPremAuthReturnUrlOptions(
+        env.RIPARIAN_SERVER_URL?.trim() || env.RIPARIAN_AUTH_BASE_URL?.trim() || buildAuthBaseUrl,
+      )
+    : cloudAuthReturnUrlOptions(env.T3CODE_HOSTED_APP_URL?.trim() || buildHostedAppUrl);
 }
 
 /** The telemetry ingest host if it is allowed for this edition; upstream T3 ingest never is. */
