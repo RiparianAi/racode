@@ -329,6 +329,40 @@ describe("resolveActiveReferenceCopyTarget", () => {
       successTitle: "PR link copied",
     });
   });
+
+  it("copies no thread link without a hosted app, but still copies the linked PR", () => {
+    const sideThread = {
+      id: "thread:side-1",
+      kind: "thread",
+      threadId: ThreadId.make("side-1"),
+    } as const;
+    const linkedThread = {
+      id: "linked-thread:env-1:env-2:remote-1",
+      kind: "linked-thread",
+      viaEnvironmentId: envId,
+      environmentId: EnvironmentId.make("env-2"),
+      threadId: ThreadId.make("remote-1"),
+      label: "Remote box",
+      title: "Remote thread",
+    } as const;
+    for (const activeSurface of [null, sideThread, linkedThread]) {
+      expect(
+        resolveActiveReferenceCopyTarget({
+          activeSurface,
+          panelEnvironmentId: envId,
+          thread,
+          hostedAppUrl: null,
+        }),
+      ).toBeNull();
+    }
+    expect(
+      resolveActiveReferenceCopyTarget({
+        activeSurface: null,
+        thread: { ...thread, pullRequests: [linkedPr] },
+        hostedAppUrl: null,
+      }),
+    ).toMatchObject({ kind: "pull-request", value: linkedPr.url });
+  });
 });
 
 describe("copyActiveReference", () => {

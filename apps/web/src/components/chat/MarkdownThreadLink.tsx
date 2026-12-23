@@ -103,6 +103,7 @@ export function MarkdownThreadLink(props: {
     : null;
   const remote = useThreadLinkShellSummary(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
+  const hostedAppUrl = configuredHostedAppUrl();
   if (linked && linkedLabel !== undefined) {
     const knownTitle = props.label ?? written?.title ?? null;
     const title = knownTitle ?? gt`Thread on ${{ label: linkedLabel }}`;
@@ -133,7 +134,9 @@ export function MarkdownThreadLink(props: {
               />
             }
             aria-label={gt`Thread, ${{ title }}`}
-            data-markdown-copy={formatHostedThreadLink(writtenRef, title, configuredHostedAppUrl())}
+            {...(hostedAppUrl === null
+              ? {}
+              : { "data-markdown-copy": formatHostedThreadLink(writtenRef, title, hostedAppUrl) })}
           >
             <MessagesSquareIcon />
             <ContextChipLabel>{title}</ContextChipLabel>
@@ -153,7 +156,9 @@ export function MarkdownThreadLink(props: {
     <ThreadContextChip
       record={{ ...ref, title }}
       projectId={resolved?.metadata.projectId ?? null}
-      copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
+      {...(hostedAppUrl === null
+        ? {}
+        : { copyMarkdown: formatHostedThreadLink(ref, title, hostedAppUrl) })}
     />
   );
 }

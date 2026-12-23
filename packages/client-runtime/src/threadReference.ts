@@ -53,7 +53,8 @@ export function resolveThreadReferenceCopyTarget(
     readonly openPanelPullRequestUrl?: string | null | undefined;
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly linkedPullRequestUrl?: string | null;
-    readonly hostedAppUrl?: string;
+    /** Null means no app can open a thread link, so only a pull request is copied. */
+    readonly hostedAppUrl?: string | null | undefined;
   },
   resolve: M = mSource,
 ): ThreadReferenceCopyTarget | null {
@@ -62,14 +63,16 @@ export function resolveThreadReferenceCopyTarget(
     input.openPanelPullRequestUrl ??
     resolveThreadCurrentPullRequestLink(input.pullRequests ?? [])?.url ??
     input.linkedPullRequestUrl;
-  return pullRequestUrl
-    ? {
-        kind: "pull-request",
-        value: pullRequestUrl,
-        description: pullRequestUrl,
-        clipboardTarget: "pull request link",
-        successTitle: resolve(msg("PR link copied")),
-        failureTitle: resolve(msg("Failed to copy PR link")),
-      }
-    : threadChipCopyTarget(input.threadRef, input.title, input.hostedAppUrl, resolve);
+  if (pullRequestUrl) {
+    return {
+      kind: "pull-request",
+      value: pullRequestUrl,
+      description: pullRequestUrl,
+      clipboardTarget: "pull request link",
+      successTitle: resolve(msg("PR link copied")),
+      failureTitle: resolve(msg("Failed to copy PR link")),
+    };
+  }
+  if (input.hostedAppUrl === null) return null;
+  return threadChipCopyTarget(input.threadRef, input.title, input.hostedAppUrl, resolve);
 }

@@ -178,6 +178,7 @@ export function useThreadActionMenu(input: {
         canContinueElsewhere:
           threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        canCopyLink: configuredHostedAppUrl() !== null,
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
       m,
@@ -382,11 +383,12 @@ export function useThreadActionMenu(input: {
             copyBranchToClipboard(thread.branch, { branch: thread.branch });
           }
           return;
-        case "copy-thread":
-          void copyThreadReference(
-            threadChipCopyTarget(threadRef, thread.title, configuredHostedAppUrl(), m),
-          );
+        case "copy-thread": {
+          const hostedAppUrl = configuredHostedAppUrl();
+          if (hostedAppUrl === null) return;
+          void copyThreadReference(threadChipCopyTarget(threadRef, thread.title, hostedAppUrl, m));
           return;
+        }
         case "copy-thread-id":
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
           return;
