@@ -139,8 +139,6 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     if (Option.isNone(installed)) return yield* fail("Could not install the T3 relay client.");
   }
 
-  // Saved first, so a server that starts after this always has them when it links.
-  const settingsChanged = yield* saveOnPremServiceEnv();
   const record = yield* HostEnrollment.createHostRequest({
     relayUrl: yield* relayUrlConfig,
     address,
@@ -152,6 +150,9 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
       HostEnrollmentUnavailableError: (error) => fail(error.message),
     }),
   );
+  // Only after the relay accepts, so a refused request keeps the working settings. A server that
+  // is already running links from the saved request alone.
+  const settingsChanged = yield* saveOnPremServiceEnv();
   const service = yield* ensureBackgroundServer(flags.baseDir, settingsChanged);
   const statusCommand = yield* resolveHostCliHint("connect request status", flags.baseDir);
   yield* Console.log(

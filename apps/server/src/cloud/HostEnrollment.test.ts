@@ -138,18 +138,44 @@ it.effect.each([
     managedTunnelsEnabled: false,
     directEndpointUrl: "http://10.0.0.43:3773",
   },
+  { env: { RIPARIAN_AUTH_MODE: "riparian" }, managedTunnelsEnabled: false },
 ])("asks for a managed tunnel: $managedTunnelsEnabled with $env", (input) => {
   const relay = makeFakeRelay();
   return Effect.gen(function* () {
     yield* create;
     assert.strictEqual(relay.state.managedTunnelsEnabled, input.managedTunnelsEnabled);
     const saved = yield* HostEnrollment.readLocalHostRequest;
+    assert.strictEqual(saved?.managedTunnelsEnabled, input.managedTunnelsEnabled);
     assert.strictEqual(saved?.directEndpointUrl, input.directEndpointUrl);
   }).pipe(
     Effect.provide(
       Layer.merge(
         makeLayer(relay),
         ConfigProvider.layer(ConfigProvider.fromEnv({ env: input.env })),
+      ),
+    ),
+  );
+});
+
+it.effect("refuses a malformed On-Prem endpoint before asking the relay or saving anything", () => {
+  const relay = makeFakeRelay();
+  return Effect.gen(function* () {
+    const error = yield* create.pipe(Effect.flip);
+    assert.include(error.message, "T3CODE_CONNECT_ENDPOINT_URL");
+    assert.strictEqual(relay.state.requests, 0);
+    assert.isNull(yield* HostEnrollment.readLocalHostRequest);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        makeLayer(relay),
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              RIPARIAN_AUTH_MODE: "riparian",
+              T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.43:3773/path",
+            },
+          }),
+        ),
       ),
     ),
   );

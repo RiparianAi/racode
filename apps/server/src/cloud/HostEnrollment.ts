@@ -55,6 +55,8 @@ export const LocalHostRequest = Schema.Struct({
   status: LocalHostRequestStatus,
   expiresAt: Schema.String,
   lastError: Schema.NullOr(Schema.String),
+  /** False for an On-Prem request, whatever mode the server that links it runs in. */
+  managedTunnelsEnabled: Schema.optional(Schema.Boolean),
   /** On-Prem: the address the request was made for. A running server may still have an older one. */
   directEndpointUrl: Schema.optional(Schema.String),
 });
@@ -314,11 +316,19 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
   const thumbprint = hostKeyThumbprint((yield* EnvironmentSigningKey).publicKey);
   if (thumbprint === null) return yield* Effect.die("environment signing key is not SPKI PEM");
   const onPrem = yield* onPremConnectEnabled;
-  const directEndpointUrl = onPrem
-    ? normalizeConnectEndpointUrl(
-        yield* connectEndpointUrlRawConfig.pipe(Effect.orElseSucceed(() => "")),
-      )
-    : null;
+  const configuredEndpoint = onPrem
+    ? (yield* connectEndpointUrlRawConfig.pipe(Effect.orElseSucceed(() => ""))).trim()
+    : "";
+  const directEndpointUrl = normalizeConnectEndpointUrl(configuredEndpoint);
+  if (configuredEndpoint !== "" && directEndpointUrl === null) {
+    return yield* new HostEnrollmentRefusedError({
+      code: "invalid_connect_endpoint",
+      reason: null,
+      status: null,
+      message:
+        "T3CODE_CONNECT_ENDPOINT_URL must be an http or https origin without a path, such as http://10.0.0.42:3773.",
+    });
+  }
   // Hold the lock across the relay call so an unlink cannot finish between create and save.
   const { record, previous } = yield* withHostRequestLock(
     Effect.gen(function* () {
@@ -338,6 +348,7 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
         status: view.status,
         expiresAt: view.expiresAt,
         lastError: null,
+        managedTunnelsEnabled: !onPrem,
         ...(directEndpointUrl === null ? {} : { directEndpointUrl }),
       };
       yield* writeLocalHostRequest(record);

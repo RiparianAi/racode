@@ -1394,7 +1394,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             parsedOrigin,
             request.relayUrl,
             request.challenge,
-            directEndpointUrl === undefined && !(yield* onPremConnectEnabled),
+            // Records without a mode follow this server's own.
+            saved.managedTunnelsEnabled !== false &&
+              directEndpointUrl === undefined &&
+              !(yield* onPremConnectEnabled),
             directEndpointUrl,
           );
           const link = yield* relayClientRequest({

@@ -580,11 +580,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           ),
         );
         /** Runs one command and returns the service.env it leaves. */
-        const run = (command: "connect" | "up --no-lan") =>
-          (command === "connect"
+        const run = (command: "connect" | "connect --for" | "up --no-lan") =>
+          (command !== "up --no-lan"
             ? Command.runWith(connectCommand, { version: packageJson.version })([
                 "--base-dir",
                 baseDir,
+                ...(command === "connect" ? [] : ["--for", "me@example.com"]),
               ])
             : Command.runWith(upCommand, { version: packageJson.version })([
                 "--base-dir",
@@ -678,6 +679,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         );
         yield* run("connect");
         expect(events).toEqual(["link", "restart", "pair"]);
+      }),
+    );
+
+    it.effect("keeps the working service.env when the new relay refuses a --for request", () =>
+      Effect.gen(function* () {
+        const { run } = yield* makeOnPremHost(movedServer, false, false, false);
+        const fetchMock = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async () => new Response("unavailable", { status: 503 }));
+        yield* Effect.addFinalizer(() => Effect.sync(() => fetchMock.mockRestore()));
+        expect(yield* run("connect --for")).toBe(ON_PREM_SERVICE_ENV);
+        expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://10.0.0.9:8091/v1/host-requests");
+        expect(events).toEqual([]);
       }),
     );
 

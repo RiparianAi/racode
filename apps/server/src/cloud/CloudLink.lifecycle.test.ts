@@ -2259,6 +2259,12 @@ describe("checkLinkStatus and revocation invariants", () => {
       env: {},
       host: "10.0.0.43",
     },
+    {
+      name: "loopback, when an On-Prem request named none and this server has no On-Prem settings",
+      saved: { managedTunnelsEnabled: false },
+      env: {},
+      host: "127.0.0.1",
+    },
   ])("links an approved host request at a direct endpoint: $name", ({ saved, env, host }) => {
     let endpoint: unknown;
     const harness = makeRealAuthCloudHarness({
