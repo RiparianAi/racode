@@ -77,16 +77,32 @@ describe("desktop preload bundle verifier", () => {
     }
   });
 
-  it.each(["Promise.resolve()", 'electron.ipcRenderer.invoke("desktop:probe")'])(
-    "rejects a Clerk global exposed in a microtask after %s in On-Prem",
-    (promise) => {
+  it.each([
+    "Promise.resolve().then(exposeClerk);",
+    'electron.ipcRenderer.invoke("a").then(exposeClerk);',
+    '(async () => { await electron.ipcRenderer.invoke("a"); exposeClerk(); })();',
+    'Promise.resolve().then(() => electron.ipcRenderer.invoke("a")).then(exposeClerk);',
+    'Promise.all([electron.ipcRenderer.invoke("a")]).then(exposeClerk);',
+    'electron.ipcRenderer.invoke("a").then(electron.contextBridge.exposeInMainWorld.bind(null, "__Clerk_bridge", {}));',
+  ])("rejects a Clerk global exposed in a microtask by %s in On-Prem", (deferredExposure) => {
+    assert.throws(
+      () =>
+        verifyPreloadBundle(
+          `${onpremPreload}
+          const exposeClerk = () => electron.contextBridge.exposeInMainWorld("__Clerk_bridge", {});
+          ${deferredExposure}`,
+          { edition: "onprem" },
+        ),
+      /On-Prem desktop preload bundle exposes Clerk: __Clerk_bridge/,
+    );
+  });
+
+  it.each(["while (true) {}", 'electron.ipcRenderer.invoke("a").then(() => { while (true) {} });'])(
+    "stops a preload that never finishes: %s",
+    (endlessWork) => {
       assert.throws(
-        () =>
-          verifyPreloadBundle(
-            `${onpremPreload}\n${promise}.then(() => electron.contextBridge.exposeInMainWorld("__Clerk_bridge", {}));`,
-            { edition: "onprem" },
-          ),
-        /On-Prem desktop preload bundle exposes Clerk: __Clerk_bridge/,
+        () => verifyPreloadBundle(`${validPreload}\n${endlessWork}`),
+        /Script execution timed out/,
       );
     },
   );
@@ -130,6 +146,7 @@ describe("desktop preload bundle verifier", () => {
     ["an unknown stamped edition", '{"edition":"other"}', undefined, /edition stamp "other"/],
     ["a non-canonical stamped edition", '{"edition":"OnPrem"}', "onprem", /edition stamp "OnPrem"/],
     ["an unknown requested edition", '{"edition":"cloud"}', "other", /requested edition "other"/],
+    ["a non-string requested edition", '{"edition":"cloud"}', 42, /Unknown requested edition 42/],
   ])("fails closed on %s", (_case, stamp, requestedEdition, message) => {
     assert.throws(() => parseBundleEditionStamp(stamp, requestedEdition), message);
   });
