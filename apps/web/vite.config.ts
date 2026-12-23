@@ -22,6 +22,7 @@ import {
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
+import { resolveRiparianUpdateBuildConfig } from "../../scripts/lib/riparian-update-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
@@ -35,6 +36,11 @@ const riparianEdition = resolveBuildRiparianEdition(repoEnv);
 // An On-Prem build carries no Clerk code and no Cloud or hosted-app values.
 const onPremBuild = riparianEdition === "onprem";
 const riparianIdentity = getRiparianEditionIdentity(riparianEdition);
+// The desktop main process bakes the same feed. Empty on On-Prem.
+const riparianUpdateFeedUrl = resolveRiparianUpdateBuildConfig({
+  env: repoEnv,
+  edition: riparianEdition,
+}).feedUrl;
 
 // Signal single-origin dev explicitly; loadRepoEnv can restore deleted URL keys from .env.
 const isSingleOriginDev = process.env.T3CODE_SINGLE_ORIGIN_DEV === "1";
@@ -517,6 +523,7 @@ export default defineConfig(({ command, mode }) => {
     },
     define: {
       __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(riparianEdition),
+      __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: JSON.stringify(riparianUpdateFeedUrl),
       ...(onPremBuild
         ? { "import.meta.env.VITE_RIPARIAN_AUTH_MODE": JSON.stringify(riparianIdentity.authMode) }
         : {}),

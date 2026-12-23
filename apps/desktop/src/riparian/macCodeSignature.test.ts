@@ -72,6 +72,13 @@ describe("isAdHocOrUnsignedCodesignOutput", () => {
     ["another path's unsigned message", 1, unsigned, "/Applications/Other.app", false],
     ["an ad-hoc line from a failed run", 1, "Signature=adhoc\n", BUNDLE, false],
     ["an unknown error", 1, `${BUNDLE}: internal error in Code Signing subsystem\n`, BUNDLE, false],
+    [
+      "an unsigned line beside an internal error",
+      1,
+      `${unsigned}${BUNDLE}: internal error in Code Signing subsystem\n`,
+      BUNDLE,
+      false,
+    ],
     ["no output", 0, "", BUNDLE, false],
   ] as const)("reads %s", (_name, exitCode, output, bundlePath, expected) => {
     assert.equal(isAdHocOrUnsignedCodesignOutput(exitCode, output, bundlePath), expected);

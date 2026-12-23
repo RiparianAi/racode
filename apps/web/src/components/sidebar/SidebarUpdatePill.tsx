@@ -269,7 +269,11 @@ function ManualUpdateNotice({
             {downloadUrl === null ? null : (
               <Button
                 size="sm"
-                onClick={() => void ensureLocalApi().shell.openExternal(downloadUrl)}
+                onClick={() => {
+                  // The On-Prem server can change while this offer is open.
+                  const freshUrl = resolveRiparianManualUpdateDownloadUrl(channel);
+                  if (freshUrl !== null) void ensureLocalApi().shell.openExternal(freshUrl);
+                }}
               >
                 <T>Open downloads</T>
               </Button>

@@ -29,9 +29,7 @@ export function isAdHocOrUnsignedCodesignOutput(
 ): boolean {
   if (/^(?:Authority|Signature size)=/mu.test(output)) return false;
   if (exitCode === 0) return /^Signature=adhoc$/mu.test(output);
-  return output
-    .split(/\r?\n/u)
-    .some((line) => line.trim() === `${bundlePath}: code object is not signed at all`);
+  return output.trim() === `${bundlePath}: code object is not signed at all`;
 }
 
 /** Squirrel.Mac can't update an ad-hoc signed or unsigned app, so those builds update by hand. */

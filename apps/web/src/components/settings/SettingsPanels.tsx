@@ -258,20 +258,24 @@ function AboutVersionSection() {
     updateState?.status === "manual" && updateState.availableVersion && !updatesDenial
       ? {
           version: updateState.availableVersion,
+          channel: updateState.channel,
           downloadUrl: resolveRiparianManualUpdateDownloadUrl(updateState.channel),
         }
       : null;
-  const manualDownloadUrl = manualOffer?.downloadUrl ?? null;
   const description =
     manualOffer !== null ? (
       <>
         {gt`Update ${{ version: manualOffer.version }} available`}.{" "}
         {getManualUpdateGuidance(undefined, messages)}{" "}
-        {manualDownloadUrl === null ? null : (
+        {manualOffer.downloadUrl === null ? null : (
           <Button
             size="xs"
             variant="link"
-            onClick={() => void ensureLocalApi().shell.openExternal(manualDownloadUrl)}
+            onClick={() => {
+              // The On-Prem server can change while this offer is open.
+              const freshUrl = resolveRiparianManualUpdateDownloadUrl(manualOffer.channel);
+              if (freshUrl !== null) void ensureLocalApi().shell.openExternal(freshUrl);
+            }}
           >
             <T>Open downloads</T>
           </Button>

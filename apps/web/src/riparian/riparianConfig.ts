@@ -16,6 +16,8 @@ import {
 
 import { desktopRiparianEdition, isRiparianOnPremEdition } from "./edition";
 
+declare const __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: string | undefined;
+
 export type RiparianAuthMode = "clerk" | "riparian";
 
 export interface RiparianRuntimeConfig {
@@ -232,6 +234,23 @@ function validDownloadPage(value: string): string | null {
     : null;
 }
 
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** The site behind Cloud's baked update feed, matching the desktop menu. Never read on On-Prem. */
+function cloudUpdateFeedSite(): string | null {
+  const feed = URL.parse(
+    typeof __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__ === "undefined"
+      ? ""
+      : __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__,
+  );
+  return feed?.protocol === "https:" &&
+    !feed.username &&
+    !feed.password &&
+    !LOOPBACK_HOSTNAMES.has(feed.hostname)
+    ? validDownloadPage(`${feed.origin}/`)
+    : null;
+}
+
 /**
  * Where a desktop build that can't install updates sends people, or `null` when On-Prem has no
  * server to download from. On-Prem never falls back to a Cloud or GitHub page, so it ignores
@@ -256,6 +275,7 @@ export function resolveRiparianManualUpdateDownloadUrl(
   return (
     validDownloadPage(configured || normalizeString(env.VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL)) ??
     validDownloadPage(`${resolveInstallBaseUrl(cfg)}/`) ??
+    cloudUpdateFeedSite() ??
     desktopDownloadPage(channel)
   );
 }
