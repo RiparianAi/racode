@@ -27,9 +27,12 @@ import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import { desktopProviderAuthReturnUrlOptions } from "../riparian/DesktopRiparianConfig.ts";
 import { createDesktopClerkBridge } from "../riparian/clerkMainBridge.ts";
 
 declare const __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
+declare const __T3CODE_BUILD_HOSTED_APP_URL__: string | undefined;
 
 export class DesktopClerkBridgeInitializationError extends Schema.TaggedError<DesktopClerkBridgeInitializationError>()(
   "DesktopClerkBridgeInitializationError",
@@ -73,6 +76,7 @@ export class DesktopClerk extends Context.Service<
       | ElectronApp.ElectronApp
       | ElectronDialog.ElectronDialog
       | ElectronWindow.ElectronWindow
+      | DesktopAppSettings.DesktopAppSettings
       | DesktopState.DesktopState
       | DesktopWebLinks.DesktopWebLinks
       | Scope.Scope
@@ -193,10 +197,23 @@ export const make = Effect.gen(function* () {
       const electronDialog = yield* ElectronDialog.ElectronDialog;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+      const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
       const { quitClosedWindows } = yield* DesktopState.DesktopState;
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
+      const runSync = Effect.runSyncWith(context);
       let channelSwitchPromptOpen = false;
+
+      // Read on every use: the On-Prem server can be changed or cleared while a sign-in is open.
+      const returnUrlOptions = () =>
+        desktopProviderAuthReturnUrlOptions(
+          environment.riparianEdition,
+          runSync(desktopSettings.get),
+          env,
+          typeof __T3CODE_BUILD_HOSTED_APP_URL__ === "undefined"
+            ? undefined
+            : __T3CODE_BUILD_HOSTED_APP_URL__,
+        );
 
       const promptChannelSwitch = (additionalData: unknown) => {
         const incoming = decodeLaunchInstanceMetadata(additionalData);
@@ -266,7 +283,7 @@ export const make = Effect.gen(function* () {
 
       const startProviderAuthHandoff = (value: string | undefined) => {
         if (!value) return false;
-        const request = readCodexAuthHandoff(value, environment.isDevelopment);
+        const request = readCodexAuthHandoff(value, environment.isDevelopment, returnUrlOptions());
         if (!request) return false;
         void runPromise(
           Effect.gen(function* () {
@@ -276,7 +293,7 @@ export const make = Effect.gen(function* () {
                 receiveCodexAuthCallback(
                   request.authorizationUrl,
                   (url) => runPromise(shell.openExternal(url)),
-                  (callbackUrl) => codexAuthDeliveryUrl(request, callbackUrl),
+                  (callbackUrl) => codexAuthDeliveryUrl(request, callbackUrl, returnUrlOptions()),
                   signal,
                 ),
               catch: () =>

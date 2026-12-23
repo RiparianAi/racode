@@ -2,6 +2,7 @@
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Scope from "effect/Scope";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
 import * as NodeHttp from "node:http";
@@ -676,6 +677,50 @@ it.effect(
         assert.notInclude(response.body, "hidden@example.test");
       }),
     ),
+);
+it.effect.each([
+  {
+    edition: "Cloud",
+    env: { T3CODE_HOSTED_APP_URL: "https://code.riparianai.dev" },
+    trusted: "https://code.riparianai.dev",
+    untrusted: [
+      "https://code.riparianai.dev:8443",
+      "https://code.riparianai.dev.evil.com",
+      "https://attacker.example",
+    ],
+  },
+  {
+    edition: "On-Prem",
+    env: {
+      RIPARIAN_EDITION: "onprem",
+      RIPARIAN_SERVER_URL: "https://riparian.example.com",
+      T3CODE_HOSTED_APP_URL: "https://app.t3.codes",
+    },
+    trusted: "https://riparian.example.com",
+    untrusted: ["https://app.t3.codes", "https://attacker.example"],
+  },
+] as const)(
+  "returns $edition sign-ins only to its configured web origin",
+  ({ env, trusted, untrusted }) =>
+    provision(
+      Effect.gen(function* () {
+        const h = yield* makeHarness;
+        for (const origin of [trusted, ...untrusted]) {
+          h.setReturnUrl(`${origin}/welcome`);
+          yield* h.signIn;
+          yield* h.phase("succeeded");
+          const { body } = h.callbackResponses.at(-1)!;
+          if (origin === trusted) {
+            assert.include(body, `<meta http-equiv="refresh" content="1;url=${origin}/welcome">`);
+          } else {
+            assert.notInclude(body, 'http-equiv="refresh"', origin);
+            assert.notInclude(body, `${origin}/`);
+          }
+          yield* h.auth.controller.logout(Effect.void);
+        }
+        assert.strictEqual(h.callbackResponses.length, 1 + untrusted.length);
+      }),
+    ).pipe(Effect.provideService(HostProcess.Environment, env)),
 );
 it.effect(
   "does not redirect to an arbitrary return URL or claim success after verification fails",

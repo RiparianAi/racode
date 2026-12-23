@@ -5,6 +5,7 @@ import {
   pairingAppLinkScheme,
   resolveBuildModelManifestUrl,
   resolveModelManifestUrl,
+  resolveProviderAuthReturnUrlOptions,
   resolveRiparianServerBaseUrl,
   resolveTelemetryIngestHost,
 } from "./endpoints.ts";
@@ -227,6 +228,64 @@ describe("resolveTelemetryIngestHost", () => {
         buildEdition: "onprem",
       }),
     ).toBe("https://riparian.corp.internal/ingest");
+  });
+});
+
+describe("resolveProviderAuthReturnUrlOptions", () => {
+  const stage = "https://code.riparianai.dev";
+  const server = "https://riparian.example.com";
+
+  it("trusts Cloud's runtime hosted app, then the built-in one", () => {
+    const build = { ...cloud, buildHostedAppUrl: stage };
+    expect(resolveProviderAuthReturnUrlOptions({}, build)).toEqual({
+      allowedOrigins: [stage],
+      allowDefaultHostedOrigin: true,
+    });
+    const origins = (T3CODE_HOSTED_APP_URL: string) =>
+      resolveProviderAuthReturnUrlOptions({ T3CODE_HOSTED_APP_URL }, build).allowedOrigins;
+    expect(origins("http://localhost:5173")).toEqual(["http://localhost:5173"]);
+    for (const value of [
+      "http://code.riparianai.dev",
+      "http://10.0.0.5:8080",
+      "https://user:pass@code.riparianai.dev",
+    ]) {
+      expect(origins(value), value).toEqual([]);
+    }
+  });
+
+  it("trusts only On-Prem's own server, in order of precedence", () => {
+    const build = { ...onPrem, buildHostedAppUrl: stage, buildAuthBaseUrl: server };
+    for (const [env, origin] of [
+      [{}, server],
+      [{ RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080/" }, "http://10.0.0.5:8080"],
+      [
+        {
+          RIPARIAN_SERVER_URL: "https://server.example.com",
+          RIPARIAN_AUTH_BASE_URL: "https://auth.example.com",
+          T3CODE_HOSTED_APP_URL: stage,
+        },
+        "https://server.example.com",
+      ],
+    ] as const) {
+      expect(resolveProviderAuthReturnUrlOptions(env, build)).toEqual({
+        allowedOrigins: [origin],
+        allowDefaultHostedOrigin: false,
+      });
+    }
+  });
+
+  it("never trusts upstream's hosted app in On-Prem", () => {
+    const upstream = "https://app.t3.codes";
+    for (const env of [
+      { RIPARIAN_SERVER_URL: upstream },
+      { RIPARIAN_AUTH_BASE_URL: upstream },
+      { T3CODE_HOSTED_APP_URL: upstream },
+    ]) {
+      expect(resolveProviderAuthReturnUrlOptions(env, onPrem)).toEqual({
+        allowedOrigins: [],
+        allowDefaultHostedOrigin: false,
+      });
+    }
   });
 });
 

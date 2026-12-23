@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   RIPARIAN_ONPREM_OWNED_ENV_NAMES,
+  desktopProviderAuthReturnUrlOptions,
   resolveRiparianServerConfig,
   riparianBackendEnvPatch,
   riparianPreservedOrigins,
@@ -54,6 +55,40 @@ describe("resolveRiparianServerConfig", () => {
       serverUrl: null,
       relayUrl: null,
     });
+  });
+});
+
+describe("desktopProviderAuthReturnUrlOptions", () => {
+  const stage = "https://code.riparianai.dev";
+  const origins = (...args: Parameters<typeof desktopProviderAuthReturnUrlOptions>) =>
+    desktopProviderAuthReturnUrlOptions(...args).allowedOrigins;
+
+  it("trusts Cloud's runtime hosted app, then the built-in one", () => {
+    expect(desktopProviderAuthReturnUrlOptions("cloud", {}, {}, stage)).toEqual({
+      allowedOrigins: [stage],
+      allowDefaultHostedOrigin: true,
+    });
+    const runtime = { T3CODE_HOSTED_APP_URL: "http://localhost:5173" };
+    expect(origins("cloud", {}, runtime, stage)).toEqual(["http://localhost:5173"]);
+    expect(origins("cloud", {}, { T3CODE_HOSTED_APP_URL: " " }, stage)).toEqual([stage]);
+    expect(origins("cloud", { riparianServerUrl: "https://a.example.com" }, env, "")).toEqual([]);
+    for (const value of ["http://10.0.0.5:8080", "https://user:pass@code.riparianai.dev"]) {
+      expect(origins("cloud", {}, { T3CODE_HOSTED_APP_URL: value }, stage), value).toEqual([]);
+    }
+  });
+
+  it("trusts only the current On-Prem server, never a hosted app", () => {
+    const hosted = { ...env, T3CODE_HOSTED_APP_URL: stage };
+    expect(desktopProviderAuthReturnUrlOptions("onprem", {}, hosted, stage)).toEqual({
+      allowedOrigins: ["https://env.example.com"],
+      allowDefaultHostedOrigin: false,
+    });
+    const saved = { riparianServerUrl: "http://10.0.0.5:8080" };
+    expect(origins("onprem", saved, hosted, stage)).toEqual(["http://10.0.0.5:8080"]);
+    expect(origins("onprem", { riparianServerUrl: null }, hosted, stage)).toEqual([]);
+    expect(origins("onprem", {}, { RIPARIAN_SERVER_URL: "https://app.t3.codes" }, stage)).toEqual(
+      [],
+    );
   });
 });
 

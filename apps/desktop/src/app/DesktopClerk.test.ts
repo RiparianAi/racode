@@ -43,10 +43,12 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { cancelCodexAuthCallback } from "./CodexAuthCallback.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopPreReadyFileSystem from "./DesktopPreReadyFileSystem.ts";
 
 const ignoreWebLinks = DesktopWebLinks.DesktopWebLinks.of({
@@ -128,6 +130,7 @@ const layerDesktopClerk = (
         fileSystemLayer,
       ),
     ),
+    Layer.merge(DesktopAppSettings.layerTest()),
   );
 };
 
@@ -544,93 +547,248 @@ it.effect(
   },
 );
 
-it.effect.each(["startup", "open-url", "early-second-instance"] as const)(
-  "receives hosted web sign-in through the desktop %s handler",
-  (entry) =>
-    Effect.gen(function* () {
-      storageMock.mockReturnValue(storageAdapter);
-      createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
-      const port = yield* Effect.promise(async () => {
-        const server = NodeHttp.createServer();
-        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-        const address = server.address();
-        if (!address || typeof address === "string") throw new Error("address");
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        return address.port;
-      });
-      const authorize = new URL("https://auth.openai.com/api/accounts/authorize");
-      authorize.search = new URLSearchParams({
-        client_id: "dynamic_agent_client",
-        response_type: "code",
-        redirect_uri: `http://127.0.0.1:${port}/auth/callback`,
-        state: "a".repeat(43),
-        code_challenge_method: "S256",
-        code_challenge: "b".repeat(43),
-      }).toString();
-      const request = {
-        authorizationUrl: authorize.toString(),
-        returnUrl: "https://app.t3.codes/welcome#agents:remote-one",
-        environmentId: EnvironmentId.make("remote-one"),
-        instanceId: ProviderInstanceId.make("work"),
-        flowId: "flow-one",
-      };
-      const link = codexAuthHandoffUrl(request, true);
-      const delivered = Promise.withResolvers<string>();
-      const shell = ElectronShell.ElectronShell.of({
-        openExternal: (value) =>
-          Effect.promise(async () => {
-            const url = new URL(String(value));
-            const callback = new URL(url.searchParams.get("redirect_uri")!);
-            callback.search = new URLSearchParams({
-              state: url.searchParams.get("state")!,
-              code: "test-code",
-              client_id: "oaiapp_test",
-            }).toString();
-            const response = await fetch(callback, { redirect: "manual" });
-            delivered.resolve(response.headers.get("location")!);
-            return true;
-          }),
-        openSystemSettings: () => Effect.succeed(false),
-        copyText: () => Effect.void,
-        showItemInFolder: () => Effect.void,
-      });
-      const listeners = new Map<string, (...args: unknown[]) => void>();
-      const electronApp = {
-        whenReady: Effect.void,
-        on: (name: string, listener: (...args: unknown[]) => void) =>
-          Effect.sync(() => {
-            listeners.set(name, listener);
-          }),
-      } as unknown as ElectronApp.ElectronApp["Service"];
-      yield* Effect.gen(function* () {
-        const clerk = yield* DesktopClerk.DesktopClerk;
-        if (entry === "early-second-instance") {
-          listeners.get("second-instance")?.({}, ["t3", link]);
-        }
-        yield* clerk.configure();
-        if (entry === "open-url") {
+const handoffRequest = Effect.fnUntraced(function* (returnUrl: string) {
+  const port = yield* Effect.promise(async () => {
+    const server = NodeHttp.createServer();
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("address");
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    return address.port;
+  });
+  const authorize = new URL("https://auth.openai.com/api/accounts/authorize");
+  authorize.search = new URLSearchParams({
+    client_id: "dynamic_agent_client",
+    response_type: "code",
+    redirect_uri: `http://127.0.0.1:${port}/auth/callback`,
+    state: "a".repeat(43),
+    code_challenge_method: "S256",
+    code_challenge: "b".repeat(43),
+  }).toString();
+  return {
+    authorizationUrl: authorize.toString(),
+    returnUrl,
+    environmentId: EnvironmentId.make("remote-one"),
+    instanceId: ProviderInstanceId.make("work"),
+    flowId: "flow-one",
+  };
+});
+
+/** Configures the desktop handler with a browser that approves each sign-in it opens. */
+const withHandoffDesktop = <A, E, R>(
+  options: {
+    readonly edition?: "cloud" | "onprem";
+    readonly env?: NodeJS.ProcessEnv;
+    readonly riparianServerUrl?: string | null;
+    readonly args?: ReadonlyArray<string>;
+    readonly earlySecondInstance?: string;
+    readonly beforeCallback?: Effect.Effect<void, never, DesktopAppSettings.DesktopAppSettings>;
+  },
+  use: (desktop: {
+    readonly openUrl: (link: string) => boolean;
+    readonly callback: Effect.Effect<Response>;
+    readonly opened: ReadonlyArray<string>;
+  }) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    storageMock.mockReturnValue(storageAdapter);
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    const responded = Promise.withResolvers<Response>();
+    const opened: Array<string> = [];
+    const shell = ElectronShell.ElectronShell.of({
+      openExternal: (value) =>
+        Effect.gen(function* () {
+          opened.push(String(value));
+          if (options.beforeCallback) {
+            yield* Effect.provideService(
+              options.beforeCallback,
+              DesktopAppSettings.DesktopAppSettings,
+              settings,
+            );
+          }
+          const url = new URL(String(value));
+          const callback = new URL(url.searchParams.get("redirect_uri")!);
+          callback.search = new URLSearchParams({
+            state: url.searchParams.get("state")!,
+            code: "test-code",
+            client_id: "oaiapp_test",
+          }).toString();
+          responded.resolve(yield* Effect.promise(() => fetch(callback, { redirect: "manual" })));
+          return true;
+        }),
+      openSystemSettings: () => Effect.succeed(false),
+      copyText: () => Effect.void,
+      showItemInFolder: () => Effect.void,
+    });
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const electronApp = {
+      whenReady: Effect.void,
+      on: (name: string, listener: (...args: unknown[]) => void) =>
+        Effect.sync(() => {
+          listeners.set(name, listener);
+        }),
+    } as unknown as ElectronApp.ElectronApp["Service"];
+    return yield* Effect.gen(function* () {
+      const clerk = yield* DesktopClerk.DesktopClerk;
+      if (options.earlySecondInstance) {
+        listeners.get("second-instance")?.({}, ["t3", options.earlySecondInstance]);
+      }
+      yield* clerk.configure();
+      return yield* use({
+        openUrl: (link) => {
           const event = { preventDefault: vi.fn() };
           listeners.get("open-url")!(event, link);
-          assert.strictEqual(event.preventDefault.mock.calls.length, 1);
-        }
-        const delivery = readCodexAuthDelivery(yield* Effect.promise(() => delivered.promise));
-        assert.strictEqual(delivery?.environmentId, request.environmentId);
-        assert.strictEqual(delivery?.instanceId, request.instanceId);
-        assert.strictEqual(delivery?.flowId, request.flowId);
-        assert.strictEqual(delivery?.returnUrl, request.returnUrl);
-      }).pipe(
-        Effect.provide(layerDesktopClerk(true, [], "darwin", undefined, shell, listeners)),
-        Effect.provideService(HostProcess.Arguments, entry === "startup" ? ["t3", link] : ["t3"]),
-        Effect.provideService(ElectronApp.ElectronApp, electronApp),
-        Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
-        Effect.provideService(
-          ElectronWindow.ElectronWindow,
-          {} as ElectronWindow.ElectronWindow["Service"],
+          return event.preventDefault.mock.calls.length === 1;
+        },
+        callback: Effect.promise(() => responded.promise),
+        opened,
+      });
+    }).pipe(
+      Effect.provideService(DesktopAppSettings.DesktopAppSettings, settings),
+      Effect.provide(
+        layerDesktopClerk(
+          true,
+          [],
+          "darwin",
+          undefined,
+          shell,
+          listeners,
+          undefined,
+          undefined,
+          options.edition,
         ),
-        Effect.provide(DesktopState.layer),
-        Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+      ),
+      Effect.provideService(HostProcess.Environment, options.env ?? {}),
+      Effect.provideService(HostProcess.Arguments, ["t3", ...(options.args ?? [])]),
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
+      Effect.provideService(
+        ElectronWindow.ElectronWindow,
+        {} as ElectronWindow.ElectronWindow["Service"],
+      ),
+      Effect.provide(DesktopState.layer),
+      Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+    );
+  }).pipe(
+    Effect.provide(
+      DesktopAppSettings.layerTest({
+        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+        ...(options.riparianServerUrl === undefined
+          ? {}
+          : { riparianServerUrl: options.riparianServerUrl }),
+      }),
+    ),
+  );
+
+const STAGE = "https://code.riparianai.dev";
+const ON_PREM = "https://riparian.example.com";
+
+it.effect.each([
+  { entry: "startup", origin: "https://app.t3.codes" },
+  { entry: "open-url", origin: "https://app.t3.codes" },
+  { entry: "early-second-instance", origin: "https://app.t3.codes" },
+  { entry: "open-url", origin: STAGE, env: { T3CODE_HOSTED_APP_URL: STAGE } },
+  { entry: "startup", origin: ON_PREM, edition: "onprem", riparianServerUrl: ON_PREM },
+] as const)(
+  "receives hosted web sign-in from $origin through the desktop $entry handler",
+  ({ entry, origin, ...options }) =>
+    Effect.gen(function* () {
+      const request = yield* handoffRequest(`${origin}/welcome#agents:remote-one`);
+      const edition = "edition" in options ? options.edition : "cloud";
+      const link = codexAuthHandoffUrl(request, true, edition);
+      yield* withHandoffDesktop(
+        {
+          ...options,
+          ...(entry === "startup" ? { args: [link] } : {}),
+          ...(entry === "early-second-instance" ? { earlySecondInstance: link } : {}),
+        },
+        (desktop) =>
+          Effect.gen(function* () {
+            if (entry === "open-url") assert.isTrue(desktop.openUrl(link));
+            const response = yield* desktop.callback;
+            const delivery = readCodexAuthDelivery(response.headers.get("location")!, {
+              allowedOrigins: [origin],
+            });
+            assert.strictEqual(delivery?.environmentId, request.environmentId);
+            assert.strictEqual(delivery?.instanceId, request.instanceId);
+            assert.strictEqual(delivery?.flowId, request.flowId);
+            assert.strictEqual(delivery?.returnUrl, request.returnUrl);
+          }),
       );
     }),
+);
+
+it.effect.each([
+  {
+    name: "Cloud",
+    options: { env: { T3CODE_HOSTED_APP_URL: STAGE } },
+    origins: [
+      "https://attacker.example",
+      "https://code.riparianai.dev:8443",
+      "https://code.riparianai.dev.evil.com",
+      "http://code.riparianai.dev",
+      ON_PREM,
+    ],
+  },
+  {
+    name: "On-Prem",
+    options: {
+      edition: "onprem",
+      env: { T3CODE_HOSTED_APP_URL: STAGE },
+      riparianServerUrl: ON_PREM,
+    },
+    origins: [
+      "https://attacker.example",
+      "https://app.t3.codes",
+      STAGE,
+      "https://riparian.example.com:8443",
+      "https://riparian.example.com.evil.com",
+    ],
+  },
+  {
+    name: "On-Prem with its server cleared",
+    options: {
+      edition: "onprem",
+      env: { RIPARIAN_SERVER_URL: ON_PREM },
+      riparianServerUrl: null,
+    },
+    origins: [ON_PREM],
+  },
+] as const)("refuses $name sign-ins returning to another origin", ({ options, origins }) =>
+  withHandoffDesktop(options, (desktop) =>
+    Effect.gen(function* () {
+      const edition = "edition" in options ? options.edition : "cloud";
+      for (const origin of origins) {
+        const request = yield* handoffRequest(`${origin}/welcome`);
+        assert.isFalse(desktop.openUrl(codexAuthHandoffUrl(request, true, edition)), origin);
+      }
+      assert.deepEqual(desktop.opened, []);
+    }),
+  ),
+);
+
+it.effect("stops an open sign-in from returning to an On-Prem server cleared meanwhile", () =>
+  Effect.gen(function* () {
+    const request = yield* handoffRequest(`${ON_PREM}/welcome`);
+    const link = codexAuthHandoffUrl(request, true, "onprem");
+    const clearServer = Effect.gen(function* () {
+      const settings = yield* DesktopAppSettings.DesktopAppSettings;
+      yield* settings.setRiparianServerUrls({ serverUrl: null, relayUrl: null });
+    }).pipe(Effect.orDie);
+    yield* withHandoffDesktop(
+      { edition: "onprem", riparianServerUrl: ON_PREM, beforeCallback: clearServer },
+      (desktop) =>
+        Effect.gen(function* () {
+          assert.isTrue(desktop.openUrl(link));
+          const response = yield* desktop.callback;
+          assert.strictEqual(response.status, 400);
+          assert.isNull(response.headers.get("location"));
+          assert.isFalse(desktop.openUrl(link));
+        }),
+    );
+    cancelCodexAuthCallback(request.authorizationUrl);
+  }),
 );
 
 it.effect("hands web and app links to the renderer and leaves other links alone", () =>

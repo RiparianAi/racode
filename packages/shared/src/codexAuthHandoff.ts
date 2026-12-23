@@ -1,7 +1,10 @@
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { oauthCallbackUrl } from "./oauthCallback.ts";
-import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
+import {
+  providerAuthReturnUrl,
+  type ProviderAuthReturnUrlOptions,
+} from "./providerAuthReturnUrl.ts";
 import { riparianDesktopScheme, type RiparianEdition } from "./riparianEdition.ts";
 
 export const CodexAuthHandoff = Schema.Struct({
@@ -75,7 +78,11 @@ export function codexAuthHandoffUrl(
   return url.toString();
 }
 
-export function readCodexAuthHandoff(value: string, development: boolean) {
+export function readCodexAuthHandoff(
+  value: string,
+  development: boolean,
+  returnUrlOptions?: ProviderAuthReturnUrlOptions,
+) {
   try {
     const url = new URL(value);
     const expectedProtocols = development
@@ -94,7 +101,7 @@ export function readCodexAuthHandoff(value: string, development: boolean) {
       return undefined;
     const input = decodeHandoff(url.searchParams.get("request"));
     codexAuthorizationRequest(input.authorizationUrl);
-    if (!providerAuthReturnUrl(input.returnUrl)) return undefined;
+    if (!providerAuthReturnUrl(input.returnUrl, returnUrlOptions)) return undefined;
     return input;
   } catch {
     return undefined;
@@ -102,10 +109,14 @@ export function readCodexAuthHandoff(value: string, development: boolean) {
 }
 
 /** Codes travel in a fragment, never in hosted web requests or a token store on the helper. */
-export function codexAuthDeliveryUrl(input: CodexAuthHandoff, callbackUrl: string) {
+export function codexAuthDeliveryUrl(
+  input: CodexAuthHandoff,
+  callbackUrl: string,
+  returnUrlOptions?: ProviderAuthReturnUrlOptions,
+) {
   const request = codexAuthorizationRequest(input.authorizationUrl);
   codexCallbackUrl(callbackUrl, request.redirectUri, request.state);
-  const destination = providerAuthReturnUrl(input.returnUrl);
+  const destination = providerAuthReturnUrl(input.returnUrl, returnUrlOptions);
   if (!destination) throw new Error("Invalid T3 Code return address.");
   const url = new URL(destination);
   const delivery = {
@@ -119,16 +130,19 @@ export function codexAuthDeliveryUrl(input: CodexAuthHandoff, callbackUrl: strin
   return url.toString();
 }
 
-export function readCodexAuthDelivery(value: string) {
+export function readCodexAuthDelivery(
+  value: string,
+  returnUrlOptions?: ProviderAuthReturnUrlOptions,
+) {
   try {
     const url = new URL(value);
     if (!url.hash.startsWith("#codex-auth=") || url.hash.length > 32_768) return undefined;
     const input = decodeDelivery(decodeURIComponent(url.hash.slice("#codex-auth=".length)));
-    const destination = providerAuthReturnUrl(value);
+    const destination = providerAuthReturnUrl(value, returnUrlOptions);
     if (!destination) return undefined;
     const returnUrl = new URL(destination);
     returnUrl.hash = input.returnHash;
-    const sanitized = providerAuthReturnUrl(returnUrl.toString());
+    const sanitized = providerAuthReturnUrl(returnUrl.toString(), returnUrlOptions);
     if (!sanitized) return undefined;
     return { ...input, returnUrl: sanitized };
   } catch {
