@@ -4,6 +4,7 @@ import { Atom } from "effect/reactivity";
 import { getMessages, msg } from "gt-react";
 
 import { toastManager } from "./components/ui/toast";
+import { resolveProviderAuthReturnUrlOptions } from "./riparian/riparianConfig";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentPresentations, environmentUnreachableAtom } from "./state/presentation";
 import { serverEnvironment } from "./state/server";
@@ -18,7 +19,10 @@ type ProviderAuthDelivery = NonNullable<ReturnType<typeof readCodexAuthDelivery>
  */
 export function startProviderAuthDelivery(): void {
   if (!window.location.hash.startsWith("#codex-auth=")) return;
-  const delivery = readCodexAuthDelivery(window.location.href);
+  const delivery = readCodexAuthDelivery(
+    window.location.href,
+    resolveProviderAuthReturnUrlOptions(),
+  );
   window.history.replaceState(
     window.history.state,
     "",

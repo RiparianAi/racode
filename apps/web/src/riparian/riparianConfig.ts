@@ -1,4 +1,9 @@
 import {
+  cloudAuthReturnUrlOptions,
+  onPremAuthReturnUrlOptions,
+  type ProviderAuthReturnUrlOptions,
+} from "@t3tools/shared/providerAuthReturnUrl";
+import {
   RIPARIAN_DEFAULT_INSTALL_BASE_URL,
   RIPARIAN_RELEASES_URL,
 } from "@t3tools/shared/riparianBrand";
@@ -123,6 +128,20 @@ export function resolveRiparianDesktopEdition(): RiparianEdition {
 
 export function resolveRiparianDesktopScheme(): string {
   return riparianDesktopScheme(resolveRiparianDesktopEdition(), false);
+}
+
+/**
+ * Web origins provider sign-in may return to. On-Prem trusts only its configured server; an empty
+ * server means this page's own origin on the web, but no server at all in the desktop app.
+ */
+export function resolveProviderAuthReturnUrlOptions(): ProviderAuthReturnUrlOptions {
+  const { authMode, authBaseUrl } = resolveRiparianConfig();
+  if (authMode !== "riparian") {
+    return cloudAuthReturnUrlOptions(import.meta.env.VITE_HOSTED_APP_URL?.trim());
+  }
+  const sameOriginWeb =
+    authBaseUrl === "" && typeof window !== "undefined" && window.desktopBridge === undefined;
+  return onPremAuthReturnUrlOptions(sameOriginWeb ? window.location.origin : authBaseUrl);
 }
 
 /** Where the user puts this machine's LAN or VPN address; T3 Code listens on port 3773. */

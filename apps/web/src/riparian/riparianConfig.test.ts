@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../cloud/publicConfig";
 import {
   isRiparianOnPremMode,
+  resolveProviderAuthReturnUrlOptions,
   resolveRiparianConfig,
   resolveRiparianDesktopDownloadUrl,
   resolveRiparianDesktopScheme,
@@ -206,5 +207,75 @@ describe("riparianConfig", () => {
         "T3CODE_RELAY_URL=http://192.168.1.50:8091 T3CODE_SELF_HOSTED_RELAY=1 " +
         "T3CODE_CONNECT_ENDPOINT_URL=http://<this-machine-ip>:3773 racode up --connect --lan",
     );
+  });
+});
+
+describe("resolveProviderAuthReturnUrlOptions", () => {
+  const onPremWeb = (href: string, authBaseUrl: string) =>
+    vi.stubGlobal("window", {
+      location: new URL(href),
+      __RIPARIAN_CONFIG__: { authMode: "riparian", authBaseUrl },
+    });
+  const onPremOnly = (...allowedOrigins: string[]) => ({
+    allowedOrigins,
+    allowDefaultHostedOrigin: false,
+  });
+
+  it("trusts Cloud's hosted app only on HTTPS or loopback", () => {
+    vi.stubEnv("VITE_HOSTED_APP_URL", " https://code.riparianai.dev ");
+    expect(resolveProviderAuthReturnUrlOptions()).toEqual({
+      allowedOrigins: ["https://code.riparianai.dev"],
+      allowDefaultHostedOrigin: true,
+    });
+    for (const value of [
+      "",
+      "https://user:pass@code.riparianai.dev",
+      "http://code.riparianai.dev",
+      "http://10.0.0.5:8080",
+    ]) {
+      vi.stubEnv("VITE_HOSTED_APP_URL", value);
+      expect(resolveProviderAuthReturnUrlOptions(), value).toEqual({
+        allowedOrigins: [],
+        allowDefaultHostedOrigin: true,
+      });
+    }
+  });
+
+  it("trusts only the configured On-Prem server and ignores the Cloud hosted app", () => {
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://code.riparianai.dev");
+    for (const server of ["https://riparian.example.com", "http://10.0.0.5:8080"]) {
+      onPremWeb(`${server}/`, `${server}/`);
+      expect(resolveProviderAuthReturnUrlOptions()).toEqual(onPremOnly(server));
+    }
+  });
+
+  it("uses the page's origin for same-origin On-Prem web", () => {
+    onPremWeb("http://10.0.0.5:8080/settings/providers", "");
+    expect(resolveProviderAuthReturnUrlOptions()).toEqual(onPremOnly("http://10.0.0.5:8080"));
+    for (const href of ["https://app.t3.codes/", "http://riparian.example.com/"]) {
+      onPremWeb(href, "");
+      expect(resolveProviderAuthReturnUrlOptions(), href).toEqual(onPremOnly());
+    }
+  });
+
+  it("fails closed on an invalid On-Prem server instead of using the page's origin", () => {
+    for (const server of [
+      "not a url",
+      "http://riparian.example.com",
+      "https://riparian.example.com/base",
+      "https://app.t3.codes",
+    ]) {
+      onPremWeb("https://riparian.example.com/", server);
+      expect(resolveProviderAuthReturnUrlOptions(), server).toEqual(onPremOnly());
+    }
+  });
+
+  it("trusts nothing in an On-Prem desktop app with no server", () => {
+    // The dev renderer loads from loopback HTTP, which would otherwise pass as a page origin.
+    vi.stubGlobal("window", {
+      location: new URL("http://localhost:5733/"),
+      desktopBridge: { riparianEdition: "onprem", getRiparianServerConfig: () => null },
+    });
+    expect(resolveProviderAuthReturnUrlOptions()).toEqual(onPremOnly());
   });
 });

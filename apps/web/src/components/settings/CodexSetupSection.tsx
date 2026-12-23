@@ -17,7 +17,10 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
-import { resolveRiparianDesktopEdition } from "../../riparian/riparianConfig";
+import {
+  resolveProviderAuthReturnUrlOptions,
+  resolveRiparianDesktopEdition,
+} from "../../riparian/riparianConfig";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -531,7 +534,10 @@ function ManagedCodexSetup({
   );
 
   const handoffUrl =
-    needsManualCallback && url && auth?.flowId && providerAuthReturnUrl(returnUrl.toString())
+    needsManualCallback &&
+    url &&
+    auth?.flowId &&
+    providerAuthReturnUrl(returnUrl.toString(), resolveProviderAuthReturnUrlOptions())
       ? codexAuthHandoffUrl(
           {
             authorizationUrl: url,
