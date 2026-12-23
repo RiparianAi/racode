@@ -687,7 +687,7 @@ function ConfiguredCloudLinkRow({
     isSignedIn,
     linkState: cloudLinkState,
     linkRevoked,
-    managedTunnelActive,
+    connectActive,
     managedTunnelOutOfSync,
     publishAgentActivity,
     holdWebhooksWhileOffline,
@@ -706,7 +706,7 @@ function ConfiguredCloudLinkRow({
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
   // Turning on needs relay configuration permission; turning off works from anywhere.
-  const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
+  const showSwitch = turnOn.kind !== "on-host" || connectActive;
   const [isUpdating, setIsUpdating] = useState(false);
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
 
@@ -722,11 +722,11 @@ function ConfiguredCloudLinkRow({
     isBusy;
   const configureReason = gt`This connection needs the relay configuration permission to configure T3 Connect.`;
   const tunnelNeedsConfigure = needsRelayConfiguration({
-    managedTunnel: !managedTunnelActive,
+    managedTunnel: !connectActive,
     publish: publishAgentActivity,
   });
   const publishNeedsConfigure = needsRelayConfiguration({
-    managedTunnel: managedTunnelActive,
+    managedTunnel: connectActive,
     publish: !publishAgentActivity,
   });
   // `isSignedIn` is undefined until Clerk loads. Signed out, one row shows a
@@ -752,7 +752,7 @@ function ConfiguredCloudLinkRow({
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
     return () => window.clearInterval(interval);
   }, []);
-  const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
+  const reachability = connectActive ? cloudLinkState.data?.reachability : undefined;
   const reachabilityStatus =
     reachability?.status === "reachable" ? (
       formatConnectReachable(reachability)
@@ -797,7 +797,7 @@ function ConfiguredCloudLinkRow({
   const updatePublishAgentActivity = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
+    const ok = await reconcileCloudState({ managedTunnel: connectActive, publish: enabled });
     if (ok) {
       toastManager.add({
         type: "success",
@@ -813,7 +813,7 @@ function ConfiguredCloudLinkRow({
   const updateHoldWebhooks = async (enabled: boolean) => {
     setIsUpdatingPreference(true);
     const ok = await reconcileCloudState({
-      managedTunnel: managedTunnelActive,
+      managedTunnel: connectActive,
       publish: publishAgentActivity,
       holdWebhooksWhileOffline: enabled,
     });
@@ -835,13 +835,13 @@ function ConfiguredCloudLinkRow({
         <SettingsRow
           title={setting("t3-connect").title}
           description={
-            connectDenial !== undefined && !managedTunnelActive
+            connectDenial !== undefined && !connectActive
               ? connectDenial
               : signedOut
                 ? gt`Sign in to make this environment available to your other devices through T3 Connect.`
                 : linkRevoked
                   ? gt`This environment was removed from T3 Connect. Turn it on to link it again.`
-                  : managedTunnelActive
+                  : connectActive
                     ? reachability?.status === "unreachable"
                       ? gt`T3 Connect is on, but other devices cannot reach this environment.`
                       : reachability?.status === "reachable"
@@ -852,13 +852,13 @@ function ConfiguredCloudLinkRow({
                       : gt`Make this environment available to your other devices through T3 Connect.`
           }
           status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
-          managed={managedTunnelActive ? undefined : connectDenial}
+          managed={connectActive ? undefined : connectDenial}
           control={
             signedOut ? (
               signInButton
             ) : (
               <CloudLinkSwitch
-                checked={managedTunnelActive}
+                checked={connectActive}
                 disabled={switchDisabled || tunnelNeedsConfigure}
                 disabledReason={disabledReason ?? (tunnelNeedsConfigure ? configureReason : null)}
                 onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
@@ -905,7 +905,7 @@ function ConfiguredCloudLinkRow({
           }
         />
       )}
-      {managedTunnelActive && !signedOut ? (
+      {connectActive && !signedOut ? (
         <SettingsRow
           title={setting("hold-webhooks-while-offline").title}
           description={gt`Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: T3 Connect only forwards requests and stores nothing.`}
@@ -921,7 +921,7 @@ function ConfiguredCloudLinkRow({
           }
         />
       ) : null}
-      {managedTunnelActive && connectDeviceApproval ? (
+      {connectActive && connectDeviceApproval ? (
         <SettingsRow
           title={setting("connect-device-approval").title}
           description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}

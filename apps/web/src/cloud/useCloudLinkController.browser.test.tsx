@@ -96,6 +96,7 @@ vi.mock(import("./publicConfig"), async (original) => ({
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
+import { RIPARIAN_CONFIG_STORAGE_KEY } from "../riparian/riparianConfig";
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
 
@@ -229,5 +230,61 @@ describe("useCloudLinkController", () => {
     expect(screen.controller()?.tunnelLimit).toBe(3);
     expect(screen.controller()?.operationError).toBeNull();
     expect(testState.toast).not.toHaveBeenCalled();
+  });
+
+  describe("On-Prem", () => {
+    const directLink = { ...linkedState, managedTunnelActive: false };
+    function setupOnPrem(state: EnvironmentCloudLinkStateResult) {
+      const consoleError = setup();
+      testState.snapshot = state;
+      testState.renderedSnapshot = state;
+      testState.relayProviderKind = "manual";
+      window.localStorage.setItem(
+        RIPARIAN_CONFIG_STORAGE_KEY,
+        JSON.stringify({ authMode: "riparian", relayUrl: "https://relay.example.com" }),
+      );
+      return {
+        [Symbol.dispose]: () => {
+          window.localStorage.removeItem(RIPARIAN_CONFIG_STORAGE_KEY);
+          consoleError.mockRestore();
+        },
+      };
+    }
+
+    it("saves the activity preference without a relay token, a relink or the relay's list", async () => {
+      using _setup = setupOnPrem(directLink);
+      testState.getToken.mockRejectedValue(new Error("Relay token unavailable"));
+      testState.refreshDiscovery.mockResolvedValue(
+        AsyncResult.failure(Cause.fail(new Error("Relay unavailable"))),
+      );
+      await using screen = await mountController();
+
+      expect(screen.controller()?.connectActive).toBe(true);
+      expect(await screen.reconcile({ managedTunnel: true, publish: true })).toBe(true);
+      expect(testState.preferences).toHaveBeenCalledExactlyOnceWith({
+        target,
+        publishAgentActivity: true,
+      });
+      expect(testState.link).not.toHaveBeenCalled();
+      expect(testState.unlink).not.toHaveBeenCalled();
+      expect(testState.toast).not.toHaveBeenCalled();
+    });
+
+    it("unlinks when registration is turned off", async () => {
+      using _setup = setupOnPrem(directLink);
+      await using screen = await mountController();
+
+      expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
+      expect(testState.unlink).toHaveBeenCalledOnce();
+      expect(testState.link).not.toHaveBeenCalled();
+    });
+
+    it("does not register or unlink to publish activity alone", async () => {
+      using _setup = setupOnPrem({ ...directLink, linked: false });
+      await using screen = await mountController();
+
+      expect(await screen.reconcile({ managedTunnel: false, publish: true })).toBe(false);
+      expectNoMutations();
+    });
   });
 });

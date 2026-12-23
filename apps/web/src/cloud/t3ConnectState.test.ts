@@ -56,9 +56,38 @@ describe("cloudChangeReplacesLink", () => {
       publish: false,
       expected: false,
     },
-  ])("$name → $expected", ({ state, tunnel, publish, expected }) => {
+    {
+      name: "On-Prem: registering",
+      onPrem: true,
+      state: { linked: false, tunnel: false },
+      tunnel: true,
+      publish: false,
+      expected: true,
+    },
+    {
+      name: "On-Prem: toggling publish on a direct link",
+      onPrem: true,
+      state: { linked: true, tunnel: false },
+      tunnel: true,
+      publish: false,
+      expected: false,
+    },
+    {
+      name: "On-Prem: registering again after a revoked link",
+      onPrem: true,
+      state: { linked: true, tunnel: false, revoked: true },
+      tunnel: true,
+      publish: true,
+      expected: true,
+    },
+  ])("$name → $expected", ({ onPrem, state, tunnel, publish, expected }) => {
     expect(
-      cloudChangeReplacesLink(linkState(state), undefined, { managedTunnel: tunnel, publish }),
+      cloudChangeReplacesLink(
+        linkState(state),
+        undefined,
+        { managedTunnel: tunnel, publish },
+        onPrem,
+      ),
     ).toBe(expected);
   });
 });

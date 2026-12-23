@@ -31,10 +31,12 @@ import {
   updateEnvironmentPreferences as updateEnvironmentPreferencesAtom,
 } from "./linkEnvironmentAtoms";
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
+import { isRiparianOnPremMode } from "../riparian/riparianConfig";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState";
+import { cloudChangeReplacesLink, isConnectActive, isManagedTunnelActive } from "./t3ConnectState";
 
 export interface CloudLinkDesiredState {
+  /** On-Prem, whether the environment is registered with the relay; it has no tunnels. */
   readonly managedTunnel: boolean;
   readonly publish: boolean;
   readonly holdWebhooksWhileOffline?: boolean;
@@ -55,6 +57,7 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const m = useMessages();
+  const onPrem = isRiparianOnPremMode();
   const { getToken, isSignedIn } = useAuth();
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
@@ -102,9 +105,9 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
   const linkData = cloudLinkState.data;
   const linkRevoked = linkData?.linkRevoked ?? false;
-  const managedTunnelActive = linkData ? isManagedTunnelActive(linkData, relayProviderKind) : false;
+  const connectActive = linkData ? isConnectActive(linkData, relayProviderKind, onPrem) : false;
   const managedTunnelOutOfSync =
-    linkData !== null && !managedTunnelActive && isManagedTunnelActive(linkData, undefined);
+    !onPrem && linkData !== null && !connectActive && isManagedTunnelActive(linkData, undefined);
   const publishAgentActivity = cloudLinkState.data?.publishAgentActivity ?? false;
   const holdWebhooksWhileOffline = cloudLinkState.data?.holdWebhooksWhileOffline ?? false;
   const linked = !linkRevoked && (cloudLinkState.data?.linked ?? false);
@@ -112,7 +115,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const needsRelayConfiguration = (desired: CloudLinkDesiredState) =>
     !canConfigureRelay &&
     linkData !== null &&
-    cloudChangeReplacesLink(linkData, relayProviderKind, desired);
+    cloudChangeReplacesLink(linkData, relayProviderKind, desired, onPrem);
 
   const reconcileCloudState = async (desired: CloudLinkDesiredState): Promise<boolean> => {
     setOperationError(null);
@@ -147,9 +150,23 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       return state;
     };
     if (!canManageLink()) return false;
+    if (onPrem && desired.publish && !desired.managedTunnel) {
+      reportUpdateFailure(
+        new Error(m(msg("Turn on T3 Connect before publishing agent activity."))),
+      );
+      return false;
+    }
     const wantsLink = desired.managedTunnel || desired.publish;
-    if (wantsLink && readLinkState() === null) return false;
-    const tokenResult = await settlePromise(() => getToken(resolveRelayClerkTokenOptions()));
+    const initialLinkState = wantsLink ? readLinkState() : null;
+    if (wantsLink && initialLinkState === null) return false;
+    // An On-Prem preference change stays between this client and the environment.
+    const needsToken =
+      !onPrem ||
+      initialLinkState === null ||
+      cloudChangeReplacesLink(initialLinkState, relayProviderKind, desired, onPrem);
+    const tokenResult = await settlePromise(async () =>
+      needsToken ? await getToken(resolveRelayClerkTokenOptions()) : null,
+    );
     if (!canManageLink()) return false;
 
     // A failed mutation may have partially applied, so refresh server state on every exit.
@@ -185,11 +202,17 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         return false;
       }
       const clerkToken = tokenResult.value;
-      if (!clerkToken) {
+      const replacesLink = cloudChangeReplacesLink(
+        currentLinkState,
+        relayProviderKind,
+        desired,
+        onPrem,
+      );
+      if (!clerkToken && (needsToken || replacesLink)) {
         reportUpdateFailure(new Error(m(msg("Sign in to T3 Connect before enabling this."))));
         return false;
       }
-      if (cloudChangeReplacesLink(currentLinkState, relayProviderKind, desired)) {
+      if (clerkToken && replacesLink) {
         if (!readEnvironmentCanConfigureRelay(environmentId)) {
           reportUpdateFailure(
             new Error(
@@ -213,7 +236,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
           if (!isAtomCommandInterrupted(linkResult)) {
             const cause = squashAtomCommandFailure(linkResult);
             // The caller shows an upgrade prompt instead of an error.
-            const limit = tunnelLimitFromLinkFailure(cause);
+            const limit = onPrem ? null : tunnelLimitFromLinkFailure(cause);
             if (limit === null) reportUpdateFailure(cause);
             else setTunnelLimit(limit);
           }
@@ -243,7 +266,8 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
     cloudLinkState.refresh();
     const refreshResult = await refreshRelayEnvironments();
-    if (refreshResult._tag === "Failure" && !isAtomCommandInterrupted(refreshResult)) {
+    // On-Prem, the change is saved even when the relay list cannot be read right now.
+    if (!onPrem && refreshResult._tag === "Failure" && !isAtomCommandInterrupted(refreshResult)) {
       reportUpdateFailure(squashAtomCommandFailure(refreshResult));
       return false;
     }
@@ -255,7 +279,8 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     linkState: cloudLinkState,
     linked,
     linkRevoked,
-    managedTunnelActive,
+    onPrem,
+    connectActive,
     managedTunnelOutOfSync,
     publishAgentActivity,
     holdWebhooksWhileOffline,

@@ -19,6 +19,20 @@ export function isManagedTunnelActive(
 }
 
 /**
+ * Whether T3 Connect is on for this environment. An On-Prem relay has no tunnels: registering
+ * the environment turns it on, whoever can reach its address.
+ */
+export function isConnectActive(
+  linkState: EnvironmentCloudLinkStateResult,
+  relayProviderKind: RelayManagedEndpointProviderKind | undefined,
+  onPrem: boolean,
+) {
+  return onPrem
+    ? linkState.linked && linkState.linkRevoked !== true
+    : isManagedTunnelActive(linkState, relayProviderKind);
+}
+
+/**
  * Whether reaching `desired` links or relinks the environment, which needs `relay:configure`.
  * Unlinking and preference changes on the current link only need `relay:write`.
  */
@@ -26,7 +40,9 @@ export function cloudChangeReplacesLink(
   linkState: EnvironmentCloudLinkStateResult,
   relayProviderKind: RelayManagedEndpointProviderKind | undefined,
   desired: { readonly managedTunnel: boolean; readonly publish: boolean },
+  onPrem = false,
 ) {
+  if (onPrem) return desired.managedTunnel && !isConnectActive(linkState, undefined, true);
   return (
     (desired.managedTunnel || desired.publish) &&
     (!linkState.linked ||
