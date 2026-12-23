@@ -9,6 +9,7 @@ import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
@@ -150,6 +151,22 @@ export const onPremConnectEnabled = onPremEnvConfig.pipe(
 // An On-Prem install never falls back to the build's Cloud relay.
 export const relayUrlConfig = onPremEnvConfig.pipe(
   Config.flatMap((env) => makeRelayUrlConfig(isRiparianAuthMode(env) ? "" : buildTimeRelayUrl)),
+);
+
+/** `None` when an On-Prem install has no relay URL. An invalid one still fails. */
+export const optionalRelayUrlConfig = onPremEnvConfig.pipe(
+  Config.flatMap((env) =>
+    isRiparianAuthMode(env)
+      ? Config.String("T3CODE_RELAY_URL").pipe(
+          Config.option,
+          Config.mapEffect((raw) =>
+            Option.isNone(raw) || raw.value.trim() === ""
+              ? Effect.succeed(Option.none<string>())
+              : Effect.asSome(validateRelayUrl(raw.value)),
+          ),
+        )
+      : relayUrlConfig.pipe(Config.map(Option.some)),
+  ),
 );
 
 const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
@@ -305,6 +322,21 @@ export function makeCliOAuthConfig(clerk = cloudCliOAuthConfig) {
 }
 
 export const cliOAuthConfig = makeCliOAuthConfig();
+
+/** `None` when an On-Prem install has no RIPARIAN_AUTH_BASE_URL. An invalid one still fails. */
+export function makeOptionalCliOAuthConfig(clerk = cloudCliOAuthConfig) {
+  return onPremEnvConfig.pipe(
+    Config.flatMap((env): Config.Config<Option.Option<CliOAuthConfig>> => {
+      if (isRiparianAuthMode(env)) {
+        const resolved = resolveRiparianCliAuthConfig(env);
+        if (!resolved.ok && resolved.reason === "missing") return Config.succeed(Option.none());
+      }
+      return makeCliOAuthConfig(clerk).pipe(Config.map(Option.some));
+    }),
+  );
+}
+
+export const optionalCliOAuthConfig = makeOptionalCliOAuthConfig();
 
 export function resolveConnectEndpointUrl(
   env: Readonly<Record<string, string | undefined>> = process.env,

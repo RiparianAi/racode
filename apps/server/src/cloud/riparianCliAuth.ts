@@ -100,11 +100,16 @@ export function resolveRiparianCliAuthConfig(
   defaults: Readonly<Record<string, string>> = buildTimeOnPremDefaults,
 ):
   | { readonly ok: true; readonly config: RiparianCliAuthConfig }
-  | { readonly ok: false; readonly message: string } {
+  | {
+      readonly ok: false;
+      readonly reason: "missing" | "invalid";
+      readonly message: string;
+    } {
   const raw = env.RIPARIAN_AUTH_BASE_URL ?? defaults.RIPARIAN_AUTH_BASE_URL;
   if (!raw?.trim()) {
     return {
       ok: false,
+      reason: "missing",
       message:
         "RIPARIAN_AUTH_BASE_URL is not set. Set it to your Riparian server's URL, such as https://riparian.example.com.",
     };
@@ -113,6 +118,7 @@ export function resolveRiparianCliAuthConfig(
   if (authOrigin === null) {
     return {
       ok: false,
+      reason: "invalid",
       message:
         "RIPARIAN_AUTH_BASE_URL must be an HTTPS origin, or an HTTP origin on a private or loopback address, with no path.",
     };

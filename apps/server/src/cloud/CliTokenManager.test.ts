@@ -417,13 +417,14 @@ const provideManager = (
   env: Readonly<Record<string, string>>,
   httpClient: HttpClient.HttpClient,
   store: Map<string, Uint8Array>,
+  secrets = memorySecrets(store),
 ) =>
   Effect.provide(
     CliTokenManager.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(HttpClient.HttpClient, httpClient),
-          memorySecrets(store),
+          secrets,
           Layer.mock(ExternalLauncher.ExternalLauncher)({}),
           NodeServices.layer,
           NodeCrypto.layer,
@@ -712,7 +713,7 @@ it.effect("revokes the refresh token at its own server on logout, then forgets i
         refreshToken: "rip_drt_1",
         expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
       });
-      yield* manager.clear;
+      assert.equal(yield* manager.clear, "cleared");
       assert.isFalse(yield* manager.hasCredential);
     }).pipe(provideManager(riparianEnv(RIPARIAN_A), http, store));
     assert.equal(store.size, 0);
@@ -721,6 +722,101 @@ it.effect("revokes the refresh token at its own server on logout, then forgets i
       [["POST", `${RIPARIAN_A}/api/v1/auth/logout`, "Bearer rip_drt_1"]],
     );
   }),
+);
+
+const seedClerkAndRiparianCredentials = Effect.fn("test.seedCredentials")(function* () {
+  const store = new Map([["cloud-cli-oauth-token", expiredStoredToken]]);
+  yield* Effect.gen(function* () {
+    yield* (yield* CliTokenManager.CloudCliTokenManager).store({
+      accessToken: "relay-jwt-1",
+      refreshToken: "rip_drt_1",
+      expiresAtEpochMs: Number.MAX_SAFE_INTEGER,
+    });
+  }).pipe(provideManager(riparianEnv(RIPARIAN_A), riparianServer({}, []), store));
+  assert.equal(store.size, 2);
+  return store;
+});
+
+const { RIPARIAN_AUTH_BASE_URL: _authUrl, ...withoutAuthUrl } = riparianEnv(RIPARIAN_A);
+const { T3CODE_RELAY_URL: _relayUrl, ...withoutRelayUrl } = riparianEnv(RIPARIAN_A);
+
+it.effect.each([withoutAuthUrl, withoutRelayUrl, { RIPARIAN_AUTH_MODE: "riparian" }])(
+  "has no credential, but keeps every stored one, without On-Prem sign-in settings: %j",
+  (env) =>
+    Effect.gen(function* () {
+      const store = yield* seedClerkAndRiparianCredentials();
+      const requests: Array<RecordedJsonRequest> = [];
+      yield* Effect.gen(function* () {
+        const manager = yield* CliTokenManager.CloudCliTokenManager;
+        assert.isFalse(yield* manager.hasCredential);
+        assert.isTrue(Option.isNone(yield* manager.getExisting));
+        assert.equal(yield* manager.clear, "unconfigured");
+        assert.equal(store.size, 2);
+
+        const token = { accessToken: "a", refreshToken: "r", expiresAtEpochMs: 0 };
+        assert.instanceOf(
+          yield* Effect.flip(manager.store(token)),
+          CliTokenManager.CloudCliAuthorizationError,
+        );
+        assert.instanceOf(
+          yield* Effect.flip(manager.get),
+          CliTokenManager.CloudCliAuthorizationError,
+        );
+      }).pipe(provideManager(env, riparianServer({}, requests), store));
+      assert.equal(store.size, 2);
+      assert.lengthOf(requests, 0);
+    }),
+);
+
+it.effect.each([
+  riparianEnv("http://public.example.com"),
+  riparianEnv(RIPARIAN_A, "http://public.example.com"),
+  // One missing setting must not hide the other's invalid value.
+  { ...withoutAuthUrl, T3CODE_RELAY_URL: "http://public.example.com" },
+  { ...withoutRelayUrl, RIPARIAN_AUTH_BASE_URL: "http://public.example.com" },
+])("fails, and keeps every stored credential, on an invalid On-Prem URL: %j", (env) =>
+  Effect.gen(function* () {
+    const store = yield* seedClerkAndRiparianCredentials();
+    yield* Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      assert.instanceOf(
+        yield* Effect.flip(manager.hasCredential),
+        CliTokenManager.CloudCliCredentialReadError,
+      );
+      assert.instanceOf(
+        yield* Effect.flip(manager.clear),
+        CliTokenManager.CloudCliCredentialRemovalError,
+      );
+    }).pipe(provideManager(env, riparianServer({}, []), store));
+    assert.equal(store.size, 2);
+  }),
+);
+
+it.effect.each([TEST_ENV, riparianEnv(RIPARIAN_A)])(
+  "reports a corrupt credential or a failing secret store, never a missing sign-in: %j",
+  (env) =>
+    Effect.gen(function* () {
+      const store = yield* seedClerkAndRiparianCredentials();
+      for (const name of store.keys()) store.set(name, new TextEncoder().encode("{"));
+      const readError = Effect.gen(function* () {
+        return yield* Effect.flip((yield* CliTokenManager.CloudCliTokenManager).hasCredential);
+      });
+      assert.instanceOf(
+        yield* readError.pipe(provideManager(env, riparianServer({}, []), store)),
+        CliTokenManager.CloudCliCredentialReadError,
+      );
+
+      const failingStore = Layer.mock(ServerSecretStore.ServerSecretStore)({
+        get: (name) =>
+          Effect.fail(
+            new ServerSecretStore.SecretStoreReadError({ resource: name, cause: "unreadable" }),
+          ),
+      });
+      assert.instanceOf(
+        yield* readError.pipe(provideManager(env, riparianServer({}, []), store, failingStore)),
+        CliTokenManager.CloudCliCredentialReadError,
+      );
+    }),
 );
 
 it.live("serializes rotation across processes with a file lock, so only one refresh is sent", () =>

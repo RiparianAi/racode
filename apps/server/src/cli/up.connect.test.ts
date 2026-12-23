@@ -695,6 +695,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       }),
     );
 
+    it.effect("stops before any change when service.env holds an invalid relay URL", () =>
+      Effect.gen(function* () {
+        const { baseDir, run } = yield* makeOnPremHost({}, false, false, true);
+        const fs = yield* FileSystem.FileSystem;
+        const invalid = ON_PREM_SERVICE_ENV.replace("http://10.0.0.5:8091", "http://public.test");
+        yield* fs.writeFileString(`${baseDir}/service.env`, invalid);
+        expect(yield* run("up --no-lan")).toBe(invalid);
+        expect(events).toEqual([]);
+      }),
+    );
+
     it.effect("reads the On-Prem settings from service.env in a fresh shell", () =>
       Effect.gen(function* () {
         // No On-Prem settings in this shell: service.env's are in effect, so setup

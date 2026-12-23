@@ -39,6 +39,8 @@ import {
   cloudCliOAuthConfig,
   hostedAppUrlConfig,
   onPremEnvConfig,
+  optionalCliOAuthConfig,
+  optionalRelayUrlConfig,
   relayUrlConfig,
   type CliOAuthConfig,
   type CloudCliOAuthConfig,
@@ -317,7 +319,8 @@ export class CloudCliTokenManager extends Context.Service<
     readonly getExisting: Effect.Effect<Option.Option<PersistedToken>, CloudCliTokenManagerError>;
     readonly hasCredential: Effect.Effect<boolean, CloudCliTokenManagerError>;
     readonly store: (token: PersistedToken) => Effect.Effect<void, CloudCliTokenManagerError>;
-    readonly clear: Effect.Effect<void, CloudCliTokenManagerError>;
+    /** `unconfigured` when On-Prem URLs are missing, so a saved sign-in could not be located. */
+    readonly clear: Effect.Effect<"cleared" | "unconfigured", CloudCliTokenManagerError>;
   }
 >()("t3/cloud/CliTokenManager/CloudCliTokenManager") {}
 
@@ -611,16 +614,16 @@ interface CredentialBinding {
   readonly relayOrigin?: string;
 }
 
-/** Where the credential for the configured sign-in lives, and which server it belongs to. */
-const resolveCredentialBinding = Effect.gen(function* () {
-  const clerk = {
-    provider: "clerk",
-    secretName: CLOUD_CLI_OAUTH_TOKEN_SECRET,
-  } as CredentialBinding;
-  if (!isRiparianAuthMode(yield* onPremEnvConfig)) return clerk;
-  const auth = yield* cliOAuthConfig;
-  if (auth.provider !== "riparian") return clerk;
-  const relayOrigin = new URL(yield* relayUrlConfig).origin;
+const clerkCredentialBinding: CredentialBinding = {
+  provider: "clerk",
+  secretName: CLOUD_CLI_OAUTH_TOKEN_SECRET,
+};
+
+function makeRiparianCredentialBinding(
+  auth: RiparianCliAuthConfig,
+  relayUrl: string,
+): CredentialBinding {
+  const relayOrigin = new URL(relayUrl).origin;
   const digest = NodeCrypto.createHash("sha256")
     .update(`${auth.authOrigin}\n${relayOrigin}`)
     .digest("hex")
@@ -631,7 +634,32 @@ const resolveCredentialBinding = Effect.gen(function* () {
     riparian: auth,
     authOrigin: auth.authOrigin,
     relayOrigin,
-  } as CredentialBinding;
+  };
+}
+
+/** Where the credential for the configured sign-in lives, and which server it belongs to. */
+const resolveCredentialBinding = Effect.gen(function* () {
+  if (!isRiparianAuthMode(yield* onPremEnvConfig)) return clerkCredentialBinding;
+  const auth = yield* cliOAuthConfig;
+  if (auth.provider !== "riparian") return clerkCredentialBinding;
+  return makeRiparianCredentialBinding(auth, yield* relayUrlConfig);
+});
+
+/**
+ * `None` when On-Prem has no auth or relay URL. One saved earlier with both URLs
+ * set may still be on disk, but its name derives from them, so it can't be located.
+ * An invalid URL fails, so a stored credential is never taken for absent.
+ */
+const resolveOptionalCredentialBinding = Effect.gen(function* () {
+  if (!isRiparianAuthMode(yield* onPremEnvConfig)) return Option.some(clerkCredentialBinding);
+  const auth = yield* optionalCliOAuthConfig;
+  const relayUrl = yield* optionalRelayUrlConfig;
+  if (Option.isNone(auth) || Option.isNone(relayUrl)) return Option.none<CredentialBinding>();
+  return Option.some(
+    auth.value.provider === "riparian"
+      ? makeRiparianCredentialBinding(auth.value, relayUrl.value)
+      : clerkCredentialBinding,
+  );
 });
 
 const matchesBinding = (token: PersistedToken, binding: CredentialBinding): boolean =>
@@ -768,14 +796,16 @@ export const make = Effect.gen(function* () {
   });
 
   const removeCredential = Effect.fn("cloud.cli_token.remove")(function* () {
-    const binding = yield* resolveCredentialBinding.pipe(Effect.orElseSucceed(() => null));
-    if (binding?.provider === "riparian") {
-      const stored = yield* read(binding).pipe(
+    const binding = yield* resolveOptionalCredentialBinding;
+    if (Option.isNone(binding)) return "unconfigured" as const;
+    if (binding.value.provider === "riparian") {
+      const stored = yield* read(binding.value).pipe(
         Effect.orElseSucceed(() => Option.none<PersistedToken>()),
       );
       if (Option.isSome(stored)) yield* revokeRiparianRefreshToken(stored.value);
     }
-    yield* secrets.remove(binding?.secretName ?? CLOUD_CLI_OAUTH_TOKEN_SECRET);
+    yield* secrets.remove(binding.value.secretName);
+    return "cleared" as const;
   });
 
   const clear = semaphore.withPermits(1)(
@@ -917,8 +947,13 @@ export const make = Effect.gen(function* () {
   });
 
   const getExisting = semaphore.withPermits(1)(
-    resolveCredentialBinding.pipe(
-      Effect.flatMap(getExistingNoLock),
+    resolveOptionalCredentialBinding.pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: getExistingNoLock,
+        }),
+      ),
       Effect.mapError((cause) =>
         isCloudCliCredentialRefreshError(cause)
           ? cause
@@ -934,9 +969,13 @@ export const make = Effect.gen(function* () {
     ),
   );
   const hasCredential = semaphore.withPermits(1)(
-    resolveCredentialBinding.pipe(
-      Effect.flatMap(read),
-      Effect.map(Option.isSome),
+    resolveOptionalCredentialBinding.pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(false),
+          onSome: (binding) => read(binding).pipe(Effect.map(Option.isSome)),
+        }),
+      ),
       Effect.mapError((cause) => new CloudCliCredentialReadError({ cause })),
     ),
   );

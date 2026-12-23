@@ -53,9 +53,11 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import {
+  cliOAuthConfig,
   connectEndpointUrlRawConfig,
   normalizeConnectEndpointUrl,
   onPremConnectEnabled,
+  optionalRelayUrlConfig,
   relayUrlConfig,
 } from "../cloud/publicConfig.ts";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
@@ -118,6 +120,11 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   readonly headless: boolean;
 }) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
+  if (yield* onPremConnectEnabled) {
+    // Storing the credential needs both URLs, so check them before the user approves a sign-in.
+    yield* cliOAuthConfig;
+    yield* relayUrlConfig;
+  }
   // Without a terminal, no key press can open a browser, so sign in with a code.
   const useOutOfBandOAuth =
     options.headless ||
@@ -213,7 +220,9 @@ function formatCloudStatus(
   const provisioned = status.revoked
     ? "removed from T3 Connect"
     : status.linked
-      ? "provisioned"
+      ? status.onPremPairing === "not-linked"
+        ? "pairing incomplete"
+        : "provisioned"
       : status.desired && status.authenticated
         ? "pending server startup"
         : "not provisioned";
@@ -284,15 +293,15 @@ function formatOnPremPairing(pairing: OnPremPairing, relayUrl: string | null): s
 }
 
 /**
- * Whether this machine is paired with the configured self-hosted relay: linked,
- * not revoked, and to that relay. With `previousCredential`, the link must also be
+ * Whether this machine is paired with a self-hosted relay: linked, not revoked,
+ * and to the configured relay when there is one. A desktop-made link has none. With `previousCredential`, the link must also be
  * new, so a link from before `t3 connect` doesn't count.
  */
 export const readOnPremPairing = Effect.fn("cloud.cli.read_on_prem_pairing")(function* (
   previousCredential?: string | null,
 ) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const expected = normalizeSecureRelayUrl(yield* relayUrlConfig);
+  const expected = Option.getOrNull(yield* optionalRelayUrlConfig);
   const [linkedUser, revoked, relayUrl, credential] = yield* Effect.all([
     secrets.get(CLOUD_LINKED_USER_ID),
     secrets.get(CLOUD_LINK_REVOKED),
@@ -304,7 +313,10 @@ export const readOnPremPairing = Effect.fn("cloud.cli.read_on_prem_pairing")(fun
   const linkedRelay = Option.isSome(relayUrl)
     ? normalizeSecureRelayUrl(bytesToString(relayUrl.value))
     : null;
-  if (linkedRelay === null || linkedRelay !== expected) return "other-relay" as const;
+  if (linkedRelay === null) {
+    return expected === null ? ("not-linked" as const) : ("other-relay" as const);
+  }
+  if (expected !== null && linkedRelay !== expected) return "other-relay" as const;
   if (previousCredential !== undefined && bytesToString(credential.value) === previousCredential) {
     return "stale" as const;
   }
@@ -607,7 +619,7 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
       );
       yield* Console.warn(
         input.clearAuthorization
-          ? "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
+          ? "Could not revoke the relay-side environment record.\nDeregister it from the T3 Connect page of your T3 account."
           : `Could not revoke the relay-side environment record yet.\nRun \`${yield* resolveHostCliHint("connect unlink", input.baseDir)}\` again when the relay is reachable, or deregister it from the T3 Connect page of your T3 account.`,
       );
     } else if (input.relayResult.value.status === "not-authenticated") {
@@ -643,11 +655,7 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const revokeAccessResult = yield* Effect.exit(environmentAuth.revokeCloudConnectAccess());
 
-  if (options.clearAuthorization) {
-    const tokens = yield* CliTokenManager.CloudCliTokenManager;
-    yield* tokens.clear;
-  }
-
+  // Reported before sign-out, which can still fail once the local unlink is done.
   yield* reportCloudDisconnectResults({
     ...options,
     liveResult,
@@ -656,9 +664,15 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   });
 
   if (options.clearAuthorization) {
-    yield* Console.log(
-      "Signed out of T3 Connect locally.\nThe background service is managed separately with `t3 service`.",
-    );
+    const tokens = yield* CliTokenManager.CloudCliTokenManager;
+    if ((yield* tokens.clear) === "unconfigured") {
+      yield* Console.warn(
+        `Any CLI sign-in saved for an On-Prem server could not be located or cleared without RIPARIAN_AUTH_BASE_URL and T3CODE_RELAY_URL.\nTo clear it, set both URLs and run \`${yield* resolveHostCliHint("connect logout", options.baseDir)}\` again.`,
+      );
+    } else {
+      yield* Console.log("Signed out of T3 Connect locally.");
+    }
+    yield* Console.log("The background service is managed separately with `t3 service`.");
   }
   if (liveResult.status !== "failed" && Exit.isFailure(revokeAccessResult)) {
     return { status: "failed", cause: revokeAccessResult.cause } satisfies LiveCloudActionResult;
