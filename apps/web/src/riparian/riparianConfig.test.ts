@@ -5,6 +5,7 @@ import {
   isRiparianOnPremMode,
   resolveRiparianConfig,
   resolveRiparianDesktopDownloadUrl,
+  resolveRiparianDesktopScheme,
   resolveRiparianInstallCommands,
   RIPARIAN_CONFIG_STORAGE_KEY,
 } from "./riparianConfig";
@@ -12,6 +13,7 @@ import {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.resetModules();
 });
 
 describe("riparianConfig", () => {
@@ -22,6 +24,15 @@ describe("riparianConfig", () => {
       relayUrl: "",
     });
     expect(isRiparianOnPremMode()).toBe(false);
+    expect(resolveRiparianDesktopScheme()).toBe("racode");
+    expect(resolveRiparianDesktopScheme(true)).toBe("racode-dev");
+  });
+
+  it("opens deep links in RA Code On-Prem from an On-Prem build", async () => {
+    vi.stubGlobal("__T3CODE_BUILD_RIPARIAN_EDITION__", "onprem");
+    vi.resetModules();
+    const onPremBuild = await import("./riparianConfig");
+    expect(onPremBuild.resolveRiparianDesktopScheme()).toBe("racode-onprem");
   });
 
   it("reads runtime config from window.__RIPARIAN_CONFIG__ and enables on-prem cloud config without Clerk keys", () => {
@@ -35,6 +46,7 @@ describe("riparianConfig", () => {
     });
 
     expect(isRiparianOnPremMode()).toBe(true);
+    expect(resolveRiparianDesktopScheme()).toBe("racode-onprem");
     expect(resolveRiparianConfig()).toEqual({
       authMode: "riparian",
       authBaseUrl: "http://192.168.1.50:8081",

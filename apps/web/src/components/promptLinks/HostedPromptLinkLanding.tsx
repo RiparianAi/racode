@@ -5,8 +5,7 @@ import {
   promptLinkDeepLink,
   promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { riparianDesktopScheme } from "@t3tools/shared/riparianEdition";
-import { BUILD_RIPARIAN_EDITION } from "../../riparian/edition";
+import { resolveRiparianDesktopScheme } from "../../riparian/riparianConfig";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -149,10 +148,7 @@ function HostedPromptLinkLanding({
   const locale = useFormattingLocale();
   const summary = summarize(appPath, m, locale);
   const [remember, setRemember] = useState(false);
-  const deepLink = promptLinkDeepLink(
-    appPath,
-    BUILD_RIPARIAN_EDITION === "onprem" ? riparianDesktopScheme("onprem", false) : undefined,
-  );
+  const deepLink = promptLinkDeepLink(appPath, resolveRiparianDesktopScheme());
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
 
