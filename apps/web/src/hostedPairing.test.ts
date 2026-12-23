@@ -2,13 +2,16 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildHostedPairingUrl,
+  configuredHostedAppUrl,
   hasHostedPairingRequest,
+  isHostedStaticApp,
   readHostedPairingRequest,
 } from "./hostedPairing";
 
 describe("hostedPairing", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("reads hosted pairing host and query token parameters", () => {
@@ -30,7 +33,7 @@ describe("hostedPairing", () => {
         host: "https://backend.example.com:3773",
         token: "pairing-token",
         label: "Workstation",
-      }),
+      })!,
     );
 
     expect(url.origin).toBe("https://preview.t3.codes");
@@ -39,5 +42,74 @@ describe("hostedPairing", () => {
     expect(url.searchParams.get("label")).toBe("Workstation");
     expect(url.searchParams.has("token")).toBe(false);
     expect(url.hash).toBe("#token=pairing-token");
+  });
+
+  it("keeps the Cloud default and its origin comparison", () => {
+    vi.stubGlobal("window", { location: new URL("https://app.t3.codes/") });
+
+    expect(configuredHostedAppUrl()).toBe("https://app.t3.codes");
+    expect(isHostedStaticApp()).toBe(true);
+    expect(isHostedStaticApp(new URL("http://127.0.0.1:3773/"))).toBe(false);
+  });
+
+  it.each([
+    ["same origin", "https://code.example.org", "", "https://code.example.org"],
+    [
+      "split LAN ports",
+      "http://192.168.1.50:8080",
+      "http://192.168.1.50:8081",
+      "http://192.168.1.50:8080",
+    ],
+    [
+      "localhost",
+      "http://localhost:8080",
+      "https://riparian.example.org",
+      "https://riparian.example.org",
+    ],
+    [
+      ".localhost subdomain",
+      "https://code.localhost",
+      "https://riparian.example.org",
+      "https://riparian.example.org",
+    ],
+    ["localhost without a server", "http://localhost:8080", "", "http://localhost:8080"],
+    ["public HTTP", "http://code.example.org", "", null],
+    ["upstream hosts", "https://app.t3.codes", "https://app.t3.codes", null],
+  ])("resolves the On-Prem web container origin: %s", (_name, page, authBaseUrl, expected) => {
+    vi.stubGlobal("window", {
+      location: new URL(page),
+      __RIPARIAN_CONFIG__: { authMode: "riparian", authBaseUrl, relayUrl: "" },
+    });
+
+    expect(configuredHostedAppUrl()).toBe(expected);
+    // The deployment decides this, even when no link origin is trusted.
+    expect(isHostedStaticApp()).toBe(true);
+  });
+
+  it.each([
+    ["configured", { serverUrl: "https://riparian.example.org" }, "https://riparian.example.org"],
+    ["cleared", null, null],
+  ])("uses only the On-Prem desktop app's server: %s", (_name, serverConfig, expected) => {
+    vi.stubEnv("VITE_HOSTED_APP_CHANNEL", "latest");
+    vi.stubGlobal("window", {
+      location: new URL("http://127.0.0.1:3773/"),
+      desktopBridge: { riparianEdition: "onprem", getRiparianServerConfig: () => serverConfig },
+    });
+
+    expect(configuredHostedAppUrl()).toBe(expected);
+    expect(isHostedStaticApp()).toBe(false);
+  });
+
+  it.each([
+    ["LAN", "http://10.0.0.5:3773", "http://10.0.0.5:3773"],
+    ["reverse proxy", "https://proxy.example.org", "https://proxy.example.org"],
+    ["unconfigured", "http://10.0.0.5:3773", ""],
+  ])("keeps On-Prem `racode serve` on its local backend: %s", (_name, page, authBaseUrl) => {
+    vi.stubEnv("VITE_RIPARIAN_AUTH_MODE", "riparian");
+    vi.stubEnv("VITE_RIPARIAN_AUTH_BASE_URL", authBaseUrl);
+    vi.stubGlobal("window", { location: new URL(page), __RIPARIAN_CONFIG__: {} });
+
+    expect(configuredHostedAppUrl()).toBe(authBaseUrl || null);
+    expect(isHostedStaticApp()).toBe(false);
   });
 });

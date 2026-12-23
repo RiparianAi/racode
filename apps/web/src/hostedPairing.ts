@@ -2,6 +2,9 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 
+import { isOnPremHostedStaticApp, resolveOnPremHostedAppUrl } from "./riparian/onPremHostedAppUrl";
+import { resolveRiparianConfig } from "./riparian/riparianConfig";
+
 export interface HostedPairingRequest {
   readonly host: string;
   readonly token: string;
@@ -10,8 +13,20 @@ export interface HostedPairingRequest {
 
 export type HostedAppChannel = "latest" | "nightly";
 
-export function configuredHostedAppUrl(): string {
+function hasHostedAppChannel(): boolean {
+  return Boolean(import.meta.env.VITE_HOSTED_APP_CHANNEL?.trim());
+}
+
+function cloudHostedAppUrl(): string {
   return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+}
+
+/** The hosted app that links open in, or `null` when On-Prem has no trusted origin for them. */
+export function configuredHostedAppUrl(): string | null {
+  const config = resolveRiparianConfig();
+  return config.authMode === "riparian"
+    ? resolveOnPremHostedAppUrl(config, hasHostedAppChannel())
+    : cloudHostedAppUrl();
 }
 
 function configuredBackendUrl(): string {
@@ -36,6 +51,10 @@ export function isHostedStaticApp(url?: URL): boolean {
     return false;
   }
 
+  if (resolveRiparianConfig().authMode === "riparian") {
+    return isOnPremHostedStaticApp(hasHostedAppChannel());
+  }
+
   if (configuredHostedAppChannel()) {
     return true;
   }
@@ -44,7 +63,7 @@ export function isHostedStaticApp(url?: URL): boolean {
     return false;
   }
 
-  const hostedOrigin = originFromUrl(configuredHostedAppUrl());
+  const hostedOrigin = originFromUrl(cloudHostedAppUrl());
   return hostedOrigin !== null && (url ?? new URL(window.location.href)).origin === hostedOrigin;
 }
 
@@ -72,8 +91,11 @@ export function buildHostedPairingUrl(input: {
   readonly host: string;
   readonly token: string;
   readonly label?: string | null;
-}): string {
-  const url = new URL("/pair", configuredHostedAppUrl());
+}): string | null {
+  const hostedAppUrl = configuredHostedAppUrl();
+  if (hostedAppUrl === null) return null;
+
+  const url = new URL("/pair", hostedAppUrl);
   url.searchParams.set("host", input.host);
 
   const label = input.label?.trim();
