@@ -35,6 +35,7 @@ import {
   headlessFlag,
   layerServiceEnvOnPrem,
   linkEnvironmentForConnect,
+  readOnPremPairing,
   readRelayCredential,
   requireConnectAllowed,
   runCloudCommand,
@@ -341,17 +342,33 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       }, or use --yes for the default. See \`t3 up --help\`.`,
     });
   }
-  const onPremChanged =
-    onPrem &&
-    routes.connect &&
-    current.connect &&
-    onPremSettingsChanged(onPremEnv, serviceEnvBefore);
+  const onPremStaysOn = onPrem && routes.connect && current.connect;
+  const explicitConnect = Option.getOrElse(flags.connect, () => false);
+  const linkedToOtherRelay =
+    onPremStaysOn &&
+    (yield* readOnPremPairing().pipe(
+      Effect.catchTags({ ConfigError: () => Effect.succeed(null) }),
+    )) === "other-relay";
+  // A link the app made has no CLI sign-in to renew, so only --connect replaces it. Until then
+  // service.env keeps describing that link, or a later `t3 connect` would see nothing to change.
+  const keepsAppLink =
+    onPremStaysOn && !explicitConnect && !(yield* CliState.readCliDesiredCloudLink);
   // A new server, relay or endpoint needs a new sign-in and link, even with T3 Connect on.
-  // A link the app made has no CLI sign-in to renew, so only --connect replaces it.
+  // service.env can already name a relay this machine never linked to, so --connect checks the link.
   const relinkOnPrem =
-    onPremChanged &&
-    ((yield* CliState.readCliDesiredCloudLink) || Option.getOrElse(flags.connect, () => false));
-  const onPremEntries = onPrem && routes.connect ? onPremEnv : {};
+    onPremStaysOn &&
+    !keepsAppLink &&
+    (onPremSettingsChanged(onPremEnv, serviceEnvBefore) || (explicitConnect && linkedToOtherRelay));
+  const { T3CODE_CONNECT_ENDPOINT_URL: _unlinkedEndpoint, ...onPremEnvForAppLink } = onPremEnv;
+  const onPremEntries: Record<string, string> =
+    !onPrem || !routes.connect
+      ? {}
+      : !keepsAppLink
+        ? onPremEnv
+        : // A first service still needs the settings of the relay the app linked to.
+          serviceEnvBefore.T3CODE_RELAY_URL === undefined && !linkedToOtherRelay
+          ? onPremEnvForAppLink
+          : {};
   const previousOnPremEntries = Object.fromEntries(
     Object.keys(onPremEntries).map((key) => [key, serviceEnvBefore[key]]),
   );
@@ -386,7 +403,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (needsRestart(current, routes) || stopped || onPremChanged);
+    (needsRestart(current, routes) || stopped || relinkOnPrem);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
