@@ -23497,8 +23497,10 @@
     ". Check the Relay URL in your Riparian server settings."
   ],
   "5f565d8092f7570a": "This environment is registered with your relay. Only devices that can reach this machine can open it; Network access is a separate setting.",
+  "91d04e54c405dd93": "This environment is registered with another account or relay. Turn this on to replace that registration with yours.",
   "bf19630563fb2f72": "Register this environment with your relay so your other devices can find it.",
   "b033f9b980436c64": "Sign in to register this environment with your relay.",
+  "61707a6d063d84b0": "This environment is registered with your relay. Only devices that can reach this machine can open it. If you turn on Network access later, turn T3 Connect off and on again to update the registered address.",
   "c747da5dd4ed043a": "Send activity to mobile notifications and Live Activities.",
   "2c0571d5ef43b089": "Turn on T3 Connect to send activity to mobile notifications and Live Activities.",
   "ca68e708f6306ec7": "Email and password are required.",

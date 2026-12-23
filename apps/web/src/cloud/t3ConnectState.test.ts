@@ -19,6 +19,8 @@ function linkState(input: {
   };
 }
 
+const owner = { userId: "user", relayUrl: "https://relay.example.test/" };
+
 describe("cloudChangeReplacesLink", () => {
   it.each([
     {
@@ -58,7 +60,7 @@ describe("cloudChangeReplacesLink", () => {
     },
     {
       name: "On-Prem: registering",
-      onPrem: true,
+      onPrem: owner,
       state: { linked: false, tunnel: false },
       tunnel: true,
       publish: false,
@@ -66,7 +68,7 @@ describe("cloudChangeReplacesLink", () => {
     },
     {
       name: "On-Prem: toggling publish on a direct link",
-      onPrem: true,
+      onPrem: owner,
       state: { linked: true, tunnel: false },
       tunnel: true,
       publish: false,
@@ -74,8 +76,24 @@ describe("cloudChangeReplacesLink", () => {
     },
     {
       name: "On-Prem: registering again after a revoked link",
-      onPrem: true,
+      onPrem: owner,
       state: { linked: true, tunnel: false, revoked: true },
+      tunnel: true,
+      publish: true,
+      expected: true,
+    },
+    {
+      name: "On-Prem: publishing on another account's registration",
+      onPrem: { ...owner, userId: "other-user" },
+      state: { linked: true, tunnel: false },
+      tunnel: true,
+      publish: true,
+      expected: true,
+    },
+    {
+      name: "On-Prem: publishing on another relay's registration",
+      onPrem: { ...owner, relayUrl: "https://other-relay.example.test" },
+      state: { linked: true, tunnel: false },
       tunnel: true,
       publish: true,
       expected: true,

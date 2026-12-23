@@ -172,7 +172,10 @@ function ConfiguredConnectOnboardingDialog() {
   const linkStateData = controller.linkState.data;
   if (openForAccount !== null && !prefilledFromLinkState && linkStateData !== null) {
     setPrefilledFromLinkState(true);
-    if (
+    if (controller.registeredElsewhere) {
+      // Replacing someone else's registration must be a choice, not the default.
+      setExposeEnvironment(false);
+    } else if (
       linkStateData.linked &&
       linkStateData.linkRevoked !== true &&
       linkStateData.cloudUserId === openForAccount
@@ -285,6 +288,7 @@ function ConfiguredConnectOnboardingDialog() {
           {step === "publish" ? (
             <PublishStep
               onPrem={controller.onPrem}
+              registeredElsewhere={controller.registeredElsewhere}
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
               requireDeviceApproval={
@@ -350,6 +354,7 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 
 function PublishStep({
   onPrem,
+  registeredElsewhere,
   exposeEnvironment,
   publishAgentActivity,
   requireDeviceApproval,
@@ -363,6 +368,7 @@ function PublishStep({
   onPublishAgentActivityChange,
 }: {
   readonly onPrem: boolean;
+  readonly registeredElsewhere: boolean;
   readonly exposeEnvironment: boolean;
   readonly publishAgentActivity: boolean;
   /** Null when this session cannot change who may connect. */
@@ -386,7 +392,7 @@ function PublishStep({
           title={onPrem ? gt`Register this environment` : gt`Publish this environment`}
           description={
             onPrem
-              ? onPremRegisterMessage(m)
+              ? onPremRegisterMessage(m, registeredElsewhere)
               : gt`Make this environment available to your other devices through T3 Connect.`
           }
           checked={exposeEnvironment}

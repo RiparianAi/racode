@@ -31,8 +31,9 @@ import {
   updateEnvironmentPreferences as updateEnvironmentPreferencesAtom,
 } from "./linkEnvironmentAtoms";
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
+import { isOnPremLinkOfOtherAccount } from "../riparian/onPremConnect";
 import { isRiparianOnPremMode } from "../riparian/riparianConfig";
-import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import { resolveCloudPublicConfig, resolveRelayClerkTokenOptions } from "./publicConfig";
 import { cloudChangeReplacesLink, isConnectActive, isManagedTunnelActive } from "./t3ConnectState";
 
 export interface CloudLinkDesiredState {
@@ -58,7 +59,8 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
   const m = useMessages();
   const onPrem = isRiparianOnPremMode();
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, isSignedIn, userId } = useAuth();
+  const onPremOwner = onPrem ? { userId, relayUrl: resolveCloudPublicConfig().relayUrl } : null;
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -105,17 +107,23 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
 
   const linkData = cloudLinkState.data;
   const linkRevoked = linkData?.linkRevoked ?? false;
-  const connectActive = linkData ? isConnectActive(linkData, relayProviderKind, onPrem) : false;
+  const connectActive = linkData
+    ? isConnectActive(linkData, relayProviderKind, onPremOwner)
+    : false;
   const managedTunnelOutOfSync =
     !onPrem && linkData !== null && !connectActive && isManagedTunnelActive(linkData, undefined);
-  const publishAgentActivity = cloudLinkState.data?.publishAgentActivity ?? false;
+  // Another account's preference must not carry over when this account registers.
+  const publishAgentActivity =
+    linkData !== null &&
+    linkData.publishAgentActivity &&
+    !(onPremOwner && isOnPremLinkOfOtherAccount(linkData, onPremOwner));
   const holdWebhooksWhileOffline = cloudLinkState.data?.holdWebhooksWhileOffline ?? false;
   const linked = !linkRevoked && (cloudLinkState.data?.linked ?? false);
   const canConfigureRelay = useEnvironmentCanConfigureRelay(environmentId);
   const needsRelayConfiguration = (desired: CloudLinkDesiredState) =>
     !canConfigureRelay &&
     linkData !== null &&
-    cloudChangeReplacesLink(linkData, relayProviderKind, desired, onPrem);
+    cloudChangeReplacesLink(linkData, relayProviderKind, desired, onPremOwner);
 
   const reconcileCloudState = async (desired: CloudLinkDesiredState): Promise<boolean> => {
     setOperationError(null);
@@ -163,7 +171,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     const needsToken =
       !onPrem ||
       initialLinkState === null ||
-      cloudChangeReplacesLink(initialLinkState, relayProviderKind, desired, onPrem);
+      cloudChangeReplacesLink(initialLinkState, relayProviderKind, desired, onPremOwner);
     const tokenResult = await settlePromise(async () =>
       needsToken ? await getToken(resolveRelayClerkTokenOptions()) : null,
     );
@@ -206,7 +214,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
         currentLinkState,
         relayProviderKind,
         desired,
-        onPrem,
+        onPremOwner,
       );
       if (!clerkToken && (needsToken || replacesLink)) {
         reportUpdateFailure(new Error(m(msg("Sign in to T3 Connect before enabling this."))));
@@ -224,6 +232,17 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
             ),
           );
           return false;
+        }
+        // The environment refuses a new account over a live link, so remove the old one first.
+        if (onPremOwner && isOnPremLinkOfOtherAccount(currentLinkState, onPremOwner)) {
+          const unlinkResult = await unlinkEnvironment({ target, clerkToken: null });
+          if (unlinkResult._tag === "Failure") {
+            if (!isAtomCommandInterrupted(unlinkResult)) {
+              reportUpdateFailure(squashAtomCommandFailure(unlinkResult));
+            }
+            cloudLinkState.refresh();
+            return false;
+          }
         }
         const linkResult = await linkEnvironment({
           target,
@@ -281,6 +300,8 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     linkRevoked,
     onPrem,
     connectActive,
+    /** On-Prem: another account, or another relay, holds this environment's registration. */
+    registeredElsewhere: onPrem && isSignedIn === true && linked && !connectActive,
     managedTunnelOutOfSync,
     publishAgentActivity,
     holdWebhooksWhileOffline,

@@ -49,7 +49,11 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 }));
 vi.mock(import("@clerk/react"), async (original) => ({
   ...(await original()),
-  useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
+  useAuth: (() => ({
+    getToken: testState.getToken,
+    isSignedIn: true,
+    userId: "account-1",
+  })) as never,
 }));
 vi.mock(import("../components/ui/toast"), async (original) => {
   const actual = await original();
@@ -270,13 +274,23 @@ describe("useCloudLinkController", () => {
       expect(testState.toast).not.toHaveBeenCalled();
     });
 
-    it("unlinks when registration is turned off", async () => {
-      using _setup = setupOnPrem(directLink);
+    it("replaces another account's registration instead of publishing through it", async () => {
+      using _setup = setupOnPrem({ ...directLink, cloudUserId: "account-2" });
       await using screen = await mountController();
 
-      expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(true);
-      expect(testState.unlink).toHaveBeenCalledOnce();
-      expect(testState.link).not.toHaveBeenCalled();
+      expect(screen.controller()?.connectActive).toBe(false);
+      expect(screen.controller()?.registeredElsewhere).toBe(true);
+      // What onboarding submits with both switches on.
+      expect(await screen.reconcile({ managedTunnel: true, publish: true })).toBe(true);
+      // The other account's relay entry is not this account's to delete.
+      expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target, clerkToken: null });
+      expect(testState.link).toHaveBeenCalledExactlyOnceWith({
+        target,
+        clerkToken: "clerk-token",
+        mode: "managed",
+      });
+      expect(testState.unlink).toHaveBeenCalledBefore(testState.link);
+      expect(testState.link).toHaveBeenCalledBefore(testState.preferences);
     });
 
     it("does not register or unlink to publish activity alone", async () => {

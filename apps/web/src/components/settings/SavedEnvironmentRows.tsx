@@ -687,9 +687,11 @@ function ConfiguredCloudLinkRow({
   const {
     isSignedIn,
     linkState: cloudLinkState,
+    linked,
     linkRevoked,
     onPrem,
     connectActive,
+    registeredElsewhere,
     managedTunnelOutOfSync,
     publishAgentActivity,
     holdWebhooksWhileOffline,
@@ -708,7 +710,8 @@ function ConfiguredCloudLinkRow({
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
   // Turning on needs relay configuration permission; turning off works from anywhere.
-  const showSwitch = turnOn.kind !== "on-host" || connectActive;
+  const showSwitch =
+    turnOn.kind !== "on-host" || connectActive || (onPrem && linked && isSignedIn !== true);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
 
@@ -736,17 +739,9 @@ function ConfiguredCloudLinkRow({
   // a fresh sign-in offers both linking and publishing.
   const signedOut = isSignedIn === false;
   const onPremCopy = onPrem
-    ? onPremConnectRowCopy({ signedOut, registered: connectActive }, messages)
+    ? onPremConnectRowCopy({ signedOut, registered: connectActive, registeredElsewhere }, messages)
     : null;
-  // A registered On-Prem environment saves this preference itself, without the relay account.
-  const publishSignedOut = signedOut && !(onPrem && connectActive);
-  const publishDisabled = onPrem
-    ? !connectActive ||
-      !canManageRelay ||
-      cloudLinkState.data === null ||
-      cloudLinkState.isPending ||
-      isBusy
-    : switchDisabled;
+  const publishDisabled = switchDisabled || (onPrem && !connectActive);
   const signInButton = (
     <Button size="sm" variant="outline" onClick={openAuthPrompt}>
       <T>Sign in</T>
@@ -901,18 +896,18 @@ function ConfiguredCloudLinkRow({
           description={gt`Run \`t3 connect link\` on the host, then restart T3 Code there.`}
         />
       )}
-      {publishSignedOut && showSwitch ? null : (
+      {signedOut && showSwitch ? null : (
         <SettingsRow
           title={setting("publish-agent-activity").title}
           description={
-            publishSignedOut
+            signedOut
               ? gt`Sign in to send activity to mobile notifications and Live Activities.`
               : (onPremCopy?.activity ??
                 gt`Send activity to mobile notifications and Live Activities without T3 Connect.`)
           }
           managed={connectDenial}
           control={
-            publishSignedOut ? (
+            signedOut ? (
               signInButton
             ) : (
               <CloudLinkSwitch
@@ -942,7 +937,7 @@ function ConfiguredCloudLinkRow({
           }
         />
       ) : null}
-      {connectActive && connectDeviceApproval ? (
+      {(onPrem ? linked : connectActive) && connectDeviceApproval ? (
         <SettingsRow
           title={setting("connect-device-approval").title}
           description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}

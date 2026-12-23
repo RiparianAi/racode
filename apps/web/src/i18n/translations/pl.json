@@ -25484,8 +25484,10 @@
     " nie odpowiedział żaden przekaźnik. Sprawdź URL przekaźnika w ustawieniach serwera Riparian."
   ],
   "5f565d8092f7570a": "To środowisko jest zarejestrowane w twoim przekaźniku. Otworzą je tylko urządzenia, które mogą połączyć się z tym komputerem; Dostęp sieciowy to osobne ustawienie.",
+  "91d04e54c405dd93": "To środowisko jest zarejestrowane na innym koncie lub w innym przekaźniku. Włącz tę opcję, aby zastąpić tamtą rejestrację swoją.",
   "bf19630563fb2f72": "Zarejestruj to środowisko w swoim przekaźniku, aby inne twoje urządzenia mogły je znaleźć.",
   "b033f9b980436c64": "Zaloguj się, aby zarejestrować to środowisko w swoim przekaźniku.",
+  "61707a6d063d84b0": "To środowisko jest zarejestrowane w twoim przekaźniku. Otworzą je tylko urządzenia, które mogą połączyć się z tym komputerem. Jeśli później włączysz Dostęp sieciowy, wyłącz i ponownie włącz T3 Connect, aby zaktualizować zarejestrowany adres.",
   "c747da5dd4ed043a": "Wysyła aktywność do powiadomień mobilnych i Live Activities.",
   "2c0571d5ef43b089": "Włącz T3 Connect, aby wysyłać aktywność do powiadomień mobilnych i Live Activities.",
   "ca68e708f6306ec7": "Email and password are required.",

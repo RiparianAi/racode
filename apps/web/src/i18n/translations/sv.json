@@ -23630,8 +23630,10 @@
     ". Kontrollera relä-URL:en i inställningarna för din Riparian-server."
   ],
   "5f565d8092f7570a": "Den här miljön är registrerad hos ditt relä. Bara enheter som kan nå den här datorn kan öppna den; Nätverksåtkomst är en separat inställning.",
+  "91d04e54c405dd93": "Den här miljön är registrerad med ett annat konto eller relä. Slå på detta för att ersätta den registreringen med din.",
   "bf19630563fb2f72": "Registrera den här miljön hos ditt relä så att dina andra enheter kan hitta den.",
   "b033f9b980436c64": "Logga in för att registrera den här miljön hos ditt relä.",
+  "61707a6d063d84b0": "Den här miljön är registrerad hos ditt relä. Bara enheter som kan nå den här datorn kan öppna den. Om du slår på Nätverksåtkomst senare slår du av och på T3 Connect igen för att uppdatera den registrerade adressen.",
   "c747da5dd4ed043a": "Skicka aktivitet till mobilaviseringar och liveaktiviteter.",
   "2c0571d5ef43b089": "Slå på T3 Connect för att skicka aktivitet till mobilaviseringar och liveaktiviteter.",
   "ca68e708f6306ec7": "Email and password are required.",

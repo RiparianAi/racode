@@ -23802,8 +23802,10 @@
     ". Verifique a URL do relay nas configurações do servidor Riparian."
   ],
   "5f565d8092f7570a": "Este ambiente está registrado no seu relay. Só dispositivos que conseguem acessar esta máquina podem abri-lo; Acesso à rede é uma configuração separada.",
+  "91d04e54c405dd93": "Este ambiente está registrado em outra conta ou outro relay. Ative esta opção para substituir esse registro pelo seu.",
   "bf19630563fb2f72": "Registre este ambiente no seu relay para que seus outros dispositivos possam encontrá-lo.",
   "b033f9b980436c64": "Entre para registrar este ambiente no seu relay.",
+  "61707a6d063d84b0": "Este ambiente está registrado no seu relay. Só dispositivos que conseguem acessar esta máquina podem abri-lo. Se você ativar Acesso à rede depois, desative e ative o T3 Connect novamente para atualizar o endereço registrado.",
   "c747da5dd4ed043a": "Envia a atividade às notificações móveis e às Live Activities.",
   "2c0571d5ef43b089": "Ative o T3 Connect para enviar a atividade às notificações móveis e às Live Activities.",
   "ca68e708f6306ec7": "Email and password are required.",

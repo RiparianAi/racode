@@ -5,6 +5,8 @@ import type {
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
 
+import { isOnPremLinkActive, type OnPremOwner } from "../riparian/onPremConnect";
+
 // Require managed discovery: stale tunnel config after a publish-only switch causes endpoint_provider_not_managed.
 export function isManagedTunnelActive(
   linkState: EnvironmentCloudLinkStateResult,
@@ -20,15 +22,15 @@ export function isManagedTunnelActive(
 
 /**
  * Whether T3 Connect is on for this environment. An On-Prem relay has no tunnels: registering
- * the environment turns it on, whoever can reach its address.
+ * the environment for the signed-in account turns it on, whoever can reach its address.
  */
 export function isConnectActive(
   linkState: EnvironmentCloudLinkStateResult,
   relayProviderKind: RelayManagedEndpointProviderKind | undefined,
-  onPrem: boolean,
+  onPrem: OnPremOwner | null,
 ) {
   return onPrem
-    ? linkState.linked && linkState.linkRevoked !== true
+    ? isOnPremLinkActive(linkState, onPrem)
     : isManagedTunnelActive(linkState, relayProviderKind);
 }
 
@@ -40,9 +42,9 @@ export function cloudChangeReplacesLink(
   linkState: EnvironmentCloudLinkStateResult,
   relayProviderKind: RelayManagedEndpointProviderKind | undefined,
   desired: { readonly managedTunnel: boolean; readonly publish: boolean },
-  onPrem = false,
+  onPrem: OnPremOwner | null = null,
 ) {
-  if (onPrem) return desired.managedTunnel && !isConnectActive(linkState, undefined, true);
+  if (onPrem) return desired.managedTunnel && !isOnPremLinkActive(linkState, onPrem);
   return (
     (desired.managedTunnel || desired.publish) &&
     (!linkState.linked ||

@@ -1,10 +1,39 @@
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
-import type { AdvertisedEndpoint } from "@t3tools/contracts";
+import type { AdvertisedEndpoint, EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { type M, msg } from "gt-react";
 
 import { resolveRiparianConfig } from "./riparianConfig";
+
+/** The signed-in account and configured relay an On-Prem registration is checked against. */
+export interface OnPremOwner {
+  readonly userId: string | null | undefined;
+  readonly relayUrl: string | null;
+}
+
+/** Whether another account made this registration, so its credentials publish for that account. */
+export function isOnPremLinkOfOtherAccount(
+  linkState: EnvironmentCloudLinkStateResult,
+  owner: OnPremOwner,
+): boolean {
+  return linkState.linked && linkState.cloudUserId !== owner.userId;
+}
+
+/** Whether the signed-in account holds a live registration with the configured relay. */
+export function isOnPremLinkActive(
+  linkState: EnvironmentCloudLinkStateResult,
+  owner: OnPremOwner,
+): boolean {
+  return (
+    linkState.linked &&
+    linkState.linkRevoked !== true &&
+    !isOnPremLinkOfOtherAccount(linkState, owner) &&
+    owner.relayUrl !== null &&
+    normalizeSecureRelayUrl(linkState.relayUrl ?? "") === normalizeSecureRelayUrl(owner.relayUrl)
+  );
+}
 
 export interface OnPremDirectEndpoint {
   readonly httpBaseUrl: string;
@@ -87,21 +116,36 @@ export function onPremRegisteredMessage(m: M): string {
   );
 }
 
-export function onPremRegisterMessage(m: M): string {
-  return m(msg("Register this environment with your relay so your other devices can find it."));
+/** `registeredElsewhere`: another account or relay holds the registration this would replace. */
+export function onPremRegisterMessage(m: M, registeredElsewhere: boolean): string {
+  return registeredElsewhere
+    ? m(
+        msg(
+          "This environment is registered with another account or relay. Turn this on to replace that registration with yours.",
+        ),
+      )
+    : m(msg("Register this environment with your relay so your other devices can find it."));
 }
 
 /** Settings copy for the T3 Connect and activity rows, where registration gates publishing. */
 export function onPremConnectRowCopy(
-  input: { readonly signedOut: boolean; readonly registered: boolean },
+  input: {
+    readonly signedOut: boolean;
+    readonly registered: boolean;
+    readonly registeredElsewhere: boolean;
+  },
   m: M,
 ): { readonly connect: string; readonly activity: string } {
   return {
     connect: input.signedOut
       ? m(msg("Sign in to register this environment with your relay."))
       : input.registered
-        ? onPremRegisteredMessage(m)
-        : onPremRegisterMessage(m),
+        ? m(
+            msg(
+              "This environment is registered with your relay. Only devices that can reach this machine can open it. If you turn on Network access later, turn T3 Connect off and on again to update the registered address.",
+            ),
+          )
+        : onPremRegisterMessage(m, input.registeredElsewhere),
     activity: input.registered
       ? m(msg("Send activity to mobile notifications and Live Activities."))
       : m(msg("Turn on T3 Connect to send activity to mobile notifications and Live Activities.")),

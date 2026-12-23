@@ -23789,8 +23789,10 @@
     ". Comprueba la URL del relay en los ajustes de tu servidor Riparian."
   ],
   "5f565d8092f7570a": "Este entorno está registrado en tu relay. Solo pueden abrirlo los dispositivos que puedan acceder a este equipo; Acceso a la red es un ajuste aparte.",
+  "91d04e54c405dd93": "Este entorno está registrado con otra cuenta u otro relay. Activa esta opción para reemplazar ese registro por el tuyo.",
   "bf19630563fb2f72": "Registra este entorno en tu relay para que tus otros dispositivos puedan encontrarlo.",
   "b033f9b980436c64": "Inicia sesión para registrar este entorno en tu relay.",
+  "61707a6d063d84b0": "Este entorno está registrado en tu relay. Solo pueden abrirlo los dispositivos que puedan acceder a este equipo. Si activas Acceso a la red más adelante, desactiva T3 Connect y vuelve a activarlo para actualizar la dirección registrada.",
   "c747da5dd4ed043a": "Envía la actividad a las notificaciones móviles y a las Actividades en directo.",
   "2c0571d5ef43b089": "Activa T3 Connect para enviar la actividad a las notificaciones móviles y a las Actividades en directo.",
   "ca68e708f6306ec7": "Email and password are required.",

@@ -23901,8 +23901,10 @@
     ". Vérifiez l’URL du relais dans les réglages de votre serveur Riparian."
   ],
   "5f565d8092f7570a": "Cet environnement est enregistré auprès de votre relais. Seuls les appareils qui peuvent joindre cette machine peuvent l’ouvrir ; Accès réseau est un réglage distinct.",
+  "91d04e54c405dd93": "Cet environnement est enregistré avec un autre compte ou un autre relais. Activez cette option pour remplacer cet enregistrement par le vôtre.",
   "bf19630563fb2f72": "Enregistrez cet environnement auprès de votre relais pour que vos autres appareils puissent le trouver.",
   "b033f9b980436c64": "Connectez-vous pour enregistrer cet environnement auprès de votre relais.",
+  "61707a6d063d84b0": "Cet environnement est enregistré auprès de votre relais. Seuls les appareils qui peuvent joindre cette machine peuvent l’ouvrir. Si vous activez Accès réseau plus tard, désactivez puis réactivez T3 Connect pour mettre à jour l’adresse enregistrée.",
   "c747da5dd4ed043a": "Envoie l’activité vers les notifications mobiles et les Live Activities.",
   "2c0571d5ef43b089": "Activez T3 Connect pour envoyer l’activité vers les notifications mobiles et les Live Activities.",
   "ca68e708f6306ec7": "Email and password are required.",

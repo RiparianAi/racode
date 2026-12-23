@@ -23851,8 +23851,10 @@
     " hat kein Relay geantwortet. Prüfe die Relay-URL in den Einstellungen deines Riparian-Servers."
   ],
   "5f565d8092f7570a": "Diese Umgebung ist bei deinem Relay registriert. Nur Geräte, die diesen Computer erreichen können, können sie öffnen; Netzwerkzugriff ist eine eigene Einstellung.",
+  "91d04e54c405dd93": "Diese Umgebung ist bei einem anderen Konto oder Relay registriert. Aktiviere dies, um diese Registrierung durch deine zu ersetzen.",
   "bf19630563fb2f72": "Registriere diese Umgebung bei deinem Relay, damit deine anderen Geräte sie finden.",
   "b033f9b980436c64": "Melde dich an, um diese Umgebung bei deinem Relay zu registrieren.",
+  "61707a6d063d84b0": "Diese Umgebung ist bei deinem Relay registriert. Nur Geräte, die diesen Computer erreichen können, können sie öffnen. Wenn du Netzwerkzugriff später aktivierst, schalte T3 Connect aus und wieder ein, um die registrierte Adresse zu aktualisieren.",
   "c747da5dd4ed043a": "Aktivität an mobile Benachrichtigungen und Live-Aktivitäten senden.",
   "2c0571d5ef43b089": "Aktiviere T3 Connect, um Aktivität an mobile Benachrichtigungen und Live-Aktivitäten zu senden.",
   "ca68e708f6306ec7": "Email and password are required.",
