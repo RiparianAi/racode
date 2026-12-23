@@ -14,7 +14,7 @@ export interface OnPremDirectEndpoint {
 const LOCAL_ONLY_HOSTNAME = /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1?\])$/iu;
 
 /** The address other devices can use, or null while this machine only serves itself. */
-export function selectOnPremDirectEndpoint(
+function selectOnPremDirectEndpoint(
   endpoints: ReadonlyArray<AdvertisedEndpoint>,
 ): OnPremDirectEndpoint | null {
   const reachable = endpoints.filter(
