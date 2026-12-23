@@ -78,6 +78,7 @@ import {
   PUBLISH_AGENT_ACTIVITY_SECRET,
   readRelayConnection,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
 } from "./config.ts";
 import * as CloudLink from "./CloudLink.ts";
@@ -977,12 +978,15 @@ describe("checkLinkStatus and revocation invariants", () => {
       request: HttpClientRequest.HttpClientRequest,
     ) => Effect.Effect<Response, HttpClientError.HttpClientError>;
     readonly onSecretCreate?: (name: string) => Effect.Effect<void>;
-    readonly onSecretSet?: (name: string) => Effect.Effect<void>;
+    readonly onSecretSet?: (
+      name: string,
+    ) => Effect.Effect<void, ServerSecretStore.SecretStorePersistError>;
     readonly onApplyConfig?: (
       config: Parameters<
         ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["applyConfig"]
       >[0],
     ) => Effect.Effect<ManagedEndpointRuntime.CloudManagedEndpointRuntimeStatus>;
+    readonly connector?: ManagedEndpointRuntime.ConnectorFacts;
     readonly failRevokeCloudConnectAccess?: () => boolean;
     readonly requireConnectDeviceApproval?: boolean;
     readonly env?: Readonly<Record<string, string>>;
@@ -1121,7 +1125,7 @@ describe("checkLinkStatus and revocation invariants", () => {
                 restartConnector: () => Effect.succeed(false),
                 drainPendingInstall: Effect.void,
                 tunnelConnected: Stream.empty,
-                inspectConnector: Effect.succeed(null),
+                inspectConnector: Effect.succeed(options.connector ?? null),
                 readinessChanged: Stream.empty,
                 withLinkStateLock: linkStateLock.withPermits(1),
               }),
@@ -2267,6 +2271,116 @@ describe("checkLinkStatus and revocation invariants", () => {
     }).pipe(Effect.provide(harness.layer), Effect.scoped);
   });
 
+  it.effect("keeps the previous link when its replacement cannot be saved", () => {
+    const harness = makeRealAuthCloudHarness({
+      initialSecrets: [
+        ...linkedSecrets(),
+        [RELAY_ISSUER_SECRET, "https://relay.example.test"],
+        [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(cloudflareRuntime)],
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+        [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+        [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"],
+      ],
+      connector: { pid: 456, readyConnections: 1, hostname: null, origin: null, protocol: null },
+      // The write lands before it fails, so the rollback also has to undo the credential.
+      onSecretSet: (name) =>
+        name === RELAY_ENVIRONMENT_CREDENTIAL_SECRET && failWrite
+          ? Effect.suspend(() => {
+              failWrite = false;
+              return new ServerSecretStore.SecretStorePersistError({
+                resource: name,
+                cause: new Error("disk full"),
+              });
+            })
+          : Effect.void,
+    });
+    let failWrite = true;
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const before = new Map(harness.values);
+      const error = yield* link
+        .applyRelayConfig({
+          relayUrl: "https://relay-b.example.test",
+          cloudUserId: "user-456",
+          environmentCredential: "env-cred-2",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: null,
+          replaceExisting: true,
+          publishAgentActivity: false,
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "CloudLinkInternalError",
+        operation: "persist-relay-config",
+      });
+      expect(harness.values).toEqual(before);
+      // The old tunnel was running, so it comes back too.
+      expect(harness.applyConfigCalls).toEqual([null, cloudflareRuntime]);
+      expect(yield* link.linkState()).toMatchObject({
+        linked: true,
+        cloudUserId: "user-123",
+        relayUrl: "https://relay.example.test/",
+        relayIssuer: "https://relay.example.test",
+        publishAgentActivity: true,
+        holdWebhooksWhileOffline: true,
+      });
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect.each([
+    { mode: "managed", publishes: false },
+    { mode: "publish_only", publishes: true },
+  ])("moves a $mode CLI link to another relay without its old preferences", (input) => {
+    const relayUrl = onPremEnv.T3CODE_RELAY_URL;
+    const harness = makeRealAuthCloudHarness({
+      env: onPremEnv,
+      initialSecrets: [
+        ...linkedSecrets(),
+        [CLOUD_CLI_DESIRED_LINK_SECRET, input.mode],
+        [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+        [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"],
+      ],
+      onHttpRequest: (request) =>
+        Effect.succeed(
+          request.url.endsWith("/v1/client/environment-link-challenges")
+            ? Response.json({ challenge: "challenge-1", expiresAt: "2099-01-01T00:00:00.000Z" })
+            : request.url.endsWith("/v1/client/environment-links")
+              ? Response.json({
+                  ok: true,
+                  cloudUserId: "user-123",
+                  environmentId: "env_123",
+                  endpoint: {
+                    httpBaseUrl: "http://10.0.0.42:3773",
+                    wsBaseUrl: "ws://10.0.0.42:3773",
+                    providerKind: "manual",
+                  },
+                  endpointRuntime: null,
+                  relayIssuer: relayUrl,
+                  environmentCredential: "env-cred-onprem",
+                  cloudMintPublicKey: cloudMintKeys.publicKey,
+                })
+              : Response.json({ ok: true }),
+        ),
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+        input.mode,
+      );
+      expect(yield* link.linkState()).toMatchObject({
+        linked: true,
+        cloudUserId: "user-123",
+        relayUrl,
+        // Only `t3 connect link --publish-only` asks to publish on the new relay.
+        publishAgentActivity: input.publishes,
+        holdWebhooksWhileOffline: false,
+      });
+      expect(new TextDecoder().decode(harness.values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe(
+        input.mode,
+      );
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
   it.effect("never starts a leftover managed tunnel On-Prem, and still detects revocation", () => {
     const harness = makeRealAuthCloudHarness({
       env: onPremEnv,
@@ -2332,6 +2446,18 @@ describe("checkLinkStatus and revocation invariants", () => {
       name: "loopback, when an On-Prem request named none and this server has no On-Prem settings",
       saved: { managedTunnelsEnabled: false },
       env: {},
+      host: "127.0.0.1",
+    },
+    {
+      name: "loopback, when an On-Prem request named none and this server's own is stale",
+      saved: { managedTunnelsEnabled: false },
+      env: onPremEnv,
+      host: "127.0.0.1",
+    },
+    {
+      name: "loopback, when an On-Prem request named none and this server's own is malformed",
+      saved: { managedTunnelsEnabled: false },
+      env: { ...onPremEnv, T3CODE_CONNECT_ENDPOINT_URL: "/wrong" },
       host: "127.0.0.1",
     },
   ])("links an approved host request at a direct endpoint: $name", ({ saved, env, host }) => {

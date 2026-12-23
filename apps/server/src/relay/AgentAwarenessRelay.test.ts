@@ -174,6 +174,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       name: string,
       store: ServerSecretStore.ServerSecretStore["Service"],
     ) => Effect.Effect<void> | void;
+    readonly onLinkStateLockRequest?: () => void;
     readonly linked?: boolean;
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
@@ -312,7 +313,11 @@ const makeTestRelay = Effect.fnUntraced(function* (
       tunnelConnected: Stream.empty,
       inspectConnector: Effect.succeed(null),
       readinessChanged: Stream.empty,
-      withLinkStateLock,
+      withLinkStateLock: (effect) =>
+        Effect.suspend(() => {
+          options.onLinkStateLockRequest?.();
+          return withLinkStateLock(effect);
+        }),
     }),
   );
   const relayEnvLayer = Layer.mergeAll(
@@ -1316,59 +1321,56 @@ it.effect(
       assert.equal(midRead.publications.length, 0);
 
       // Case 2: in-process switch holding withLinkStateLock blocks publishThread until the
-      // replacement URL, issuer, and credential commit together.
-      const workerReadPreference = yield* Deferred.make<void>();
-      const serialized = yield* makeTestRelay({
-        onSecretRead: (name) => {
-          if (name === PUBLISH_AGENT_ACTIVITY_SECRET) {
-            Deferred.doneUnsafe(workerReadPreference, Exit.void);
-          }
-        },
-      });
-      const midSwitch = yield* Deferred.make<void>();
-      const releaseSwitch = yield* Deferred.make<void>();
-      const switchFiber = yield* Effect.forkScoped(
-        serialized.withLinkStateLock(
-          Effect.gen(function* () {
-            yield* serialized.secrets.remove(RELAY_URL_SECRET);
-            yield* serialized.secrets.set(
-              RELAY_ISSUER_SECRET,
-              encode("https://new-relay.example.test"),
-            );
-            yield* serialized.secrets.set(
-              RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-              encode("credential-new-relay"),
-            );
-            yield* Deferred.succeed(midSwitch, undefined);
-            yield* Deferred.await(releaseSwitch);
-            yield* serialized.secrets.set(
-              RELAY_URL_SECRET,
-              encode("https://new-relay.example.test"),
-            );
-          }),
-        ),
-      );
-      yield* Deferred.await(midSwitch);
+      // replacement URL, issuer, credential, and publish preference commit together.
+      for (const publishAgentActivity of [true, false]) {
+        const workerAwaitsLock = yield* Deferred.make<void>();
+        const serialized = yield* makeTestRelay({
+          onLinkStateLockRequest: () => Deferred.doneUnsafe(workerAwaitsLock, Exit.void),
+        });
+        const midSwitch = yield* Deferred.make<void>();
+        const switchFiber = yield* Effect.forkScoped(
+          serialized.withLinkStateLock(
+            Effect.gen(function* () {
+              yield* serialized.secrets.remove(RELAY_URL_SECRET);
+              yield* serialized.secrets.set(
+                RELAY_ISSUER_SECRET,
+                encode("https://new-relay.example.test"),
+              );
+              yield* serialized.secrets.set(
+                RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+                encode("credential-new-relay"),
+              );
+              yield* Deferred.succeed(midSwitch, undefined);
+              // Anything the worker reads before asking for the lock still describes the old link.
+              yield* Deferred.await(workerAwaitsLock);
+              yield* serialized.secrets.set(
+                PUBLISH_AGENT_ACTIVITY_SECRET,
+                encode(String(publishAgentActivity)),
+              );
+              yield* serialized.secrets.set(
+                RELAY_URL_SECRET,
+                encode("https://new-relay.example.test"),
+              );
+            }),
+          ),
+        );
+        yield* Deferred.await(midSwitch);
+        const publishFiber = yield* Effect.forkScoped(serialized.relay.publishThread(THREAD_ID));
+        yield* Fiber.join(switchFiber);
+        yield* Fiber.join(publishFiber);
+        yield* serialized.relay.drain;
 
-      const publishFiber = yield* Effect.forkScoped(serialized.relay.publishThread(THREAD_ID));
-      yield* Deferred.await(workerReadPreference);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-      // The publish worker has read PUBLISH_AGENT_ACTIVITY_SECRET and must now be parked on
-      // withLinkStateLock before reading RELAY_URL_SECRET.
-      assert.isFalse(serialized.secretReads.includes(RELAY_URL_SECRET));
-      assert.equal(serialized.publications.length, 0);
-
-      yield* Deferred.succeed(releaseSwitch, undefined);
-      yield* Fiber.join(switchFiber);
-      yield* Fiber.join(publishFiber);
-      yield* serialized.relay.drain;
-
-      assert.equal(serialized.publications.length, 1);
-      assert.equal(
-        serialized.publications[0]?.url,
-        `https://new-relay.example.test/v1/environments/${serialized.environmentId}/threads/${THREAD_ID}/agent-activity`,
-      );
-      assert.equal(serialized.publications[0]?.authorization, "Bearer credential-new-relay");
+        assert.deepEqual(
+          serialized.publications.map(({ url, authorization }) => ({ url, authorization })),
+          publishAgentActivity
+            ? [
+                {
+                  url: `https://new-relay.example.test/v1/environments/${serialized.environmentId}/threads/${THREAD_ID}/agent-activity`,
+                  authorization: "Bearer credential-new-relay",
+                },
+              ]
+            : [],
+        );
+      }
     }),
 );
