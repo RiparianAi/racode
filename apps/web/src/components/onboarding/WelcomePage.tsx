@@ -50,6 +50,7 @@ import { MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
+import { isRiparianOnPremMode } from "../../riparian/riparianConfig";
 import { useCloudLinkState } from "../../cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -1303,15 +1304,16 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
     return () => window.clearInterval(interval);
   }, []);
   const link = linkState.data;
+  const onPrem = isRiparianOnPremMode();
   // The phone reaches this computer through its tunnel; older servers leave that flag out.
   const shared =
     link !== null &&
     link.linked &&
     link.linkRevoked !== true &&
     link.cloudUserId === userId &&
-    link.managedTunnelActive !== false;
+    (onPrem || link.managedTunnelActive !== false);
   // The server checks the tunnel on its own; until it has, the result is unknown.
-  const reachability = shared ? link.reachability?.status : undefined;
+  const reachability = shared && !onPrem ? link.reachability?.status : undefined;
   const settingsLink = (label: string) => (
     <Button variant="outline" size="xs" render={<Link to="/settings/access" />}>
       {label}
@@ -1345,7 +1347,14 @@ function PhoneConnectLink({ environmentId }: { readonly environmentId: Environme
   if (isSignedIn && shared && reachability === undefined) {
     return (
       <p className="text-sm text-foreground">
-        <T>T3 Connect is on for this computer. Sign in to the app with the same account.</T>
+        {onPrem ? (
+          <T>
+            This computer is registered with your relay. Sign in to the app with the same account,
+            on a phone that can reach this computer.
+          </T>
+        ) : (
+          <T>T3 Connect is on for this computer. Sign in to the app with the same account.</T>
+        )}
       </p>
     );
   }

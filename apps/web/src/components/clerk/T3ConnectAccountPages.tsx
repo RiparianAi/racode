@@ -4,11 +4,12 @@ import { msg, useMessages } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { isRiparianOnPremMode } from "../../riparian/riparianConfig";
 import { MobileClientsUserProfilePage } from "./MobileClientsUserProfilePage";
 import { T3ChatUserProfilePage } from "./T3ChatUserProfilePage";
 import { T3ConnectUserProfilePage } from "./T3ConnectUserProfilePage";
 
-export const T3_CONNECT_ACCOUNT_PAGES = [
+const T3_CONNECT_ACCOUNT_PAGES = [
   {
     label: msg("Mobile clients"),
     url: "mobile-clients",
@@ -29,6 +30,13 @@ export const T3_CONNECT_ACCOUNT_PAGES = [
   },
 ] as const;
 
+/** A T3 Chat plan only raises the Cloud tunnel cap, so On-Prem has no such page. */
+export function t3ConnectAccountPages() {
+  return isRiparianOnPremMode()
+    ? T3_CONNECT_ACCOUNT_PAGES.filter((page) => page.url !== "t3-chat")
+    : T3_CONNECT_ACCOUNT_PAGES;
+}
+
 export type T3ConnectAccountPageUrl = (typeof T3_CONNECT_ACCOUNT_PAGES)[number]["url"];
 
 type PortalTargets = Readonly<Record<string, HTMLDivElement | undefined>>;
@@ -48,7 +56,7 @@ export function useT3ConnectAccountPage(): {
       setTargets((current) => ({ ...current, [key]: element }));
     clerk.openUserProfile({
       __experimental_startPath: `/${page}`,
-      customPages: T3_CONNECT_ACCOUNT_PAGES.map((page) => ({
+      customPages: t3ConnectAccountPages().map((page) => ({
         label: m(page.label),
         url: page.url,
         mount: (element: HTMLDivElement) => setTarget(`content:${page.url}`, element),
@@ -59,7 +67,7 @@ export function useT3ConnectAccountPage(): {
     });
   };
 
-  const portals = T3_CONNECT_ACCOUNT_PAGES.flatMap((page) => {
+  const portals = t3ConnectAccountPages().flatMap((page) => {
     const content = targets[`content:${page.url}`];
     const icon = targets[`icon:${page.url}`];
     return [

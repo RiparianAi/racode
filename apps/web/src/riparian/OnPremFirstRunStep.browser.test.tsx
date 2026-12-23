@@ -32,10 +32,15 @@ describe("OnPremFirstRunStep", () => {
       candidateServerUrl: "https://riparian.corp.internal",
     });
 
-    await screen.getByRole("button", { name: "Use a separate relay URL" }).click();
+    await screen.getByRole("button", { name: "Save and connect" }).click();
+    expect(bridge.setRiparianServerConfig).toHaveBeenLastCalledWith({
+      serverUrl: "https://riparian.corp.internal",
+      relayUrl: null,
+    });
+
     await screen.getByLabelText("Relay URL (optional)").fill("https://riparian.corp.internal:8091");
     await screen.getByRole("button", { name: "Save and connect" }).click();
-    expect(bridge.setRiparianServerConfig).toHaveBeenCalledWith({
+    expect(bridge.setRiparianServerConfig).toHaveBeenLastCalledWith({
       serverUrl: "https://riparian.corp.internal",
       relayUrl: "https://riparian.corp.internal:8091",
     });

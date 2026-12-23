@@ -40,7 +40,6 @@ export function RiparianServerForm({
   const [relayUrl, setRelayUrl] = useState(
     initialRelayUrl === initialServerUrl ? "" : initialRelayUrl,
   );
-  const [showRelay, setShowRelay] = useState(relayUrl !== "");
   const [lastProbe, setProbe] = useState<ProbeState>({ kind: "idle" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,32 +126,32 @@ export function RiparianServerForm({
         ) : null}
       </div>
 
-      {showRelay ? (
-        <div className="space-y-1">
-          <label htmlFor="riparian-relay-url" className="block text-xs font-medium">
-            <T>Relay URL (optional)</T>
-          </label>
-          <Input
-            id="riparian-relay-url"
-            type="url"
-            spellCheck={false}
-            value={relayUrl}
-            disabled={saving}
-            placeholder={gt`Same as the server`}
-            aria-invalid={relayInvalid}
-            onChange={(event) => setRelayUrl(event.target.value)}
-          />
-          {relayInvalid ? (
-            <p role="alert" className="text-xs text-destructive">
-              <T>Use an HTTPS address, or HTTP on a private network, with no path.</T>
-            </p>
-          ) : null}
-        </div>
-      ) : (
-        <Button type="button" variant="link" size="xs" onClick={() => setShowRelay(true)}>
-          <T>Use a separate relay URL</T>
-        </Button>
-      )}
+      <div className="space-y-1">
+        <label htmlFor="riparian-relay-url" className="block text-xs font-medium">
+          <T>Relay URL (optional)</T>
+        </label>
+        <Input
+          id="riparian-relay-url"
+          type="url"
+          spellCheck={false}
+          value={relayUrl}
+          disabled={saving}
+          placeholder={gt`Same as the server`}
+          aria-invalid={relayInvalid}
+          onChange={(event) => setRelayUrl(event.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">
+          <T>
+            Leave blank if the relay shares the server's address. Enter it if your relay runs
+            separately, such as on another port.
+          </T>
+        </p>
+        {relayInvalid ? (
+          <p role="alert" className="text-xs text-destructive">
+            <T>Use an HTTPS address, or HTTP on a private network, with no path.</T>
+          </p>
+        ) : null}
+      </div>
 
       {error ? (
         <p role="alert" className="text-xs text-destructive">

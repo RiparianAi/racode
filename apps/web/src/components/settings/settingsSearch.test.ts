@@ -180,6 +180,7 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: true,
       hasPrimaryEnvironment: true,
       managedTunnelActive: true,
+      connectActive: true,
       hasPeerLinkHost: true,
       hasFastWorktreeCheckoutEnvironment: true,
       hasAgentFeedbackEnvironment: true,

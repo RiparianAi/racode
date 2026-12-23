@@ -20,6 +20,7 @@ import {
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import { onPremRegisteredMessage, onPremRegisterMessage } from "~/riparian/onPremConnect";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useUpdatePrimarySettings } from "~/hooks/useSettings";
 import { isHostedStaticApp } from "~/hostedPairing";
@@ -176,7 +177,9 @@ function ConfiguredConnectOnboardingDialog() {
       linkStateData.linkRevoked !== true &&
       linkStateData.cloudUserId === openForAccount
     ) {
-      setExposeEnvironment(linkStateData.managedTunnelActive ?? linkStateData.linked);
+      setExposeEnvironment(
+        controller.onPrem || (linkStateData.managedTunnelActive ?? linkStateData.linked),
+      );
       setPublishAgentActivity(linkStateData.publishAgentActivity);
     }
   }
@@ -215,7 +218,8 @@ function ConfiguredConnectOnboardingDialog() {
     }
     if (linkStateData === null || controller.linkState.error !== null) return;
     // Onboarding only enables links; both toggles off must preserve existing links.
-    if (!exposeEnvironment && !publishAgentActivity) {
+    // On-Prem, activity is published only by a registered environment.
+    if (!exposeEnvironment && (controller.onPrem || !publishAgentActivity)) {
       setStep("devices");
       return;
     }
@@ -229,9 +233,11 @@ function ConfiguredConnectOnboardingDialog() {
     toastManager.add({
       type: "success",
       title: gt`T3 Connect enabled`,
-      description: exposeEnvironment
-        ? gt`This environment is available to your other devices through T3 Connect.`
-        : gt`This environment publishes agent activity to your mobile clients.`,
+      description: controller.onPrem
+        ? onPremRegisteredMessage(m)
+        : exposeEnvironment
+          ? gt`This environment is available to your other devices through T3 Connect.`
+          : gt`This environment publishes agent activity to your mobile clients.`,
     });
     setStep("devices");
   };
@@ -278,6 +284,7 @@ function ConfiguredConnectOnboardingDialog() {
         <WizardPanel>
           {step === "publish" ? (
             <PublishStep
+              onPrem={controller.onPrem}
               exposeEnvironment={exposeEnvironment}
               publishAgentActivity={publishAgentActivity}
               requireDeviceApproval={
@@ -342,6 +349,7 @@ const STEP_LABELS: Record<OnboardingStep, string> = {
 };
 
 function PublishStep({
+  onPrem,
   exposeEnvironment,
   publishAgentActivity,
   requireDeviceApproval,
@@ -354,6 +362,7 @@ function PublishStep({
   onExposeEnvironmentChange,
   onPublishAgentActivityChange,
 }: {
+  readonly onPrem: boolean;
   readonly exposeEnvironment: boolean;
   readonly publishAgentActivity: boolean;
   /** Null when this session cannot change who may connect. */
@@ -368,12 +377,18 @@ function PublishStep({
   readonly onPublishAgentActivityChange: (enabled: boolean) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
+  const canPublishActivity = !onPrem || exposeEnvironment;
   return (
     <div className="space-y-3">
       <div className="rounded-lg border">
         <OnboardingToggleRow
-          title={gt`Publish this environment`}
-          description={gt`Make this environment available to your other devices through T3 Connect.`}
+          title={onPrem ? gt`Register this environment` : gt`Publish this environment`}
+          description={
+            onPrem
+              ? onPremRegisterMessage(m)
+              : gt`Make this environment available to your other devices through T3 Connect.`
+          }
           checked={exposeEnvironment}
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}
@@ -381,8 +396,8 @@ function PublishStep({
         <OnboardingToggleRow
           title={gt`Publish agent activity`}
           description={gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`}
-          checked={publishAgentActivity}
-          disabled={disabled}
+          checked={publishAgentActivity && canPublishActivity}
+          disabled={disabled || !canPublishActivity}
           onCheckedChange={onPublishAgentActivityChange}
         />
         {requireDeviceApproval !== null ? (

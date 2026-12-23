@@ -77,3 +77,33 @@ export function onPremRelayFailureMessage(cause: unknown, m: M): string | null {
   }
   return null;
 }
+
+/** Registering with the relay does not open this machine to the network, so the copy says both. */
+export function onPremRegisteredMessage(m: M): string {
+  return m(
+    msg(
+      "This environment is registered with your relay. Only devices that can reach this machine can open it; Network access is a separate setting.",
+    ),
+  );
+}
+
+export function onPremRegisterMessage(m: M): string {
+  return m(msg("Register this environment with your relay so your other devices can find it."));
+}
+
+/** Settings copy for the T3 Connect and activity rows, where registration gates publishing. */
+export function onPremConnectRowCopy(
+  input: { readonly signedOut: boolean; readonly registered: boolean },
+  m: M,
+): { readonly connect: string; readonly activity: string } {
+  return {
+    connect: input.signedOut
+      ? m(msg("Sign in to register this environment with your relay."))
+      : input.registered
+        ? onPremRegisteredMessage(m)
+        : onPremRegisterMessage(m),
+    activity: input.registered
+      ? m(msg("Send activity to mobile notifications and Live Activities."))
+      : m(msg("Turn on T3 Connect to send activity to mobile notifications and Live Activities.")),
+  };
+}

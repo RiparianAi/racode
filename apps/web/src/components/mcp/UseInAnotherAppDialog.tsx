@@ -265,6 +265,7 @@ function useGate(environment: EnvironmentPresentation) {
   const relayEntry = discovery.environments.get(environmentId);
   const gate = resolveMcpGate(
     {
+      onPrem: controller.onPrem,
       signedIn: isSignedIn,
       connected,
       approvalCodes:
@@ -318,7 +319,11 @@ function useGate(environment: EnvironmentPresentation) {
   };
   // A cached link state can name a tunnel on a disconnected machine; checking it would fail and
   // spend the one automatic check.
-  const canCheck = connected && linkState !== null && isManagedTunnelActive(linkState, undefined);
+  const canCheck =
+    !controller.onPrem &&
+    connected &&
+    linkState !== null &&
+    isManagedTunnelActive(linkState, undefined);
   const checkOnce = useEffectEvent(() => {
     if (check === "idle") void runReachabilityCheck();
   });
@@ -394,6 +399,15 @@ function GateScreen({
           <Spinner size="sm" tone="muted" />
           <T>Checking T3 Connect…</T>
         </p>
+      );
+    case "unsupported":
+      return (
+        <GateMessage
+          title={gt`Cloud apps are not available in T3 Code On-Prem`}
+          lines={[
+            gt`Apps like Poke and Claude run in the cloud and need a public address, which On-Prem does not provide.`,
+          ]}
+        />
       );
     case "sign-in":
       return (
