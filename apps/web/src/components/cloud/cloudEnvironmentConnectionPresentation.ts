@@ -5,6 +5,7 @@ import {
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
+import { onPremRelayErrorMessage } from "~/riparian/onPremConnect";
 
 export interface SavedCloudEnvironmentConnectionPresentation {
   readonly buttonLabel: string;
@@ -35,7 +36,11 @@ export function presentSavedCloudEnvironmentConnection(
         buttonLabel: connection.awaitingApproval
           ? resolve(msg("Waiting for approval…"))
           : resolve(msg("Reconnecting…")),
-        statusText: connectionStatusText(connection, resolve),
+        statusText:
+          (connection.awaitingApproval
+            ? null
+            : onPremRelayErrorMessage(connection.cause, resolve)) ??
+          connectionStatusText(connection, resolve),
         tone: "connecting",
       };
     case "unsupported":
@@ -47,7 +52,9 @@ export function presentSavedCloudEnvironmentConnection(
     case "error":
       return {
         buttonLabel: resolve(msg("Connection failed")),
-        statusText: connectionStatusText(connection, resolve),
+        statusText:
+          onPremRelayErrorMessage(connection.cause, resolve) ??
+          connectionStatusText(connection, resolve),
         tone: "error",
       };
     case "offline":

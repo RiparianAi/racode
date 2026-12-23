@@ -55,6 +55,7 @@ import { useNowMinute } from "~/hooks/useNowMinute";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { onPremRelayErrorMessage } from "~/riparian/onPremConnect";
 import { textDirection } from "~/textDirection";
 import {
   type EnvironmentPresentation,
@@ -258,11 +259,12 @@ function useConnectMachines() {
   }, []);
   const machines = useRetainedRelayEnvironments();
   // A failed listing is not an account with no machines: say so, with a way to ask again.
+  const discoveryError = Option.getOrNull(discovery.error);
   const message = discovery.refreshing
     ? null
     : discovery.offline && !discovery.listed
       ? gt`You appear to be offline.`
-      : thrownErrorMessage(Option.getOrNull(discovery.error), m);
+      : (onPremRelayErrorMessage(discoveryError, m) ?? thrownErrorMessage(discoveryError, m));
   return {
     machines,
     problem: message === null ? null : { message, retry: () => void refresh() },

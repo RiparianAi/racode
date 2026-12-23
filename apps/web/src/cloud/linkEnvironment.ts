@@ -27,7 +27,7 @@ import { request, runStream } from "@t3tools/client-runtime/rpc";
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 
-import { onPremRelayFailureMessage, readOnPremDirectEndpoint } from "../riparian/onPremConnect";
+import { onPremRelayErrorMessage, readOnPremDirectEndpoint } from "../riparian/onPremConnect";
 import { isRiparianOnPremMode } from "../riparian/riparianConfig";
 import { resolveCloudPublicConfig } from "./publicConfig";
 import {
@@ -134,7 +134,7 @@ function decodedRelayClientError(message: string, m: M) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
     const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
     const traceId = "traceId" in cause ? cause.traceId : undefined;
-    const onPremDetail = isRiparianOnPremMode() ? onPremRelayFailureMessage(cause, m) : null;
+    const onPremDetail = onPremRelayErrorMessage(cause, m);
     const detail = onPremDetail ?? (failed && relayRequestFailureDetail(failed)) ?? cause.message;
     return new CloudEnvironmentLinkError({
       message: detail ? m(msg`${{ message }}: ${{ detail }}`) : message,

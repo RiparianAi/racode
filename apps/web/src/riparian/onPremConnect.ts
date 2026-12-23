@@ -75,39 +75,50 @@ export const readOnPremDirectEndpoint: Effect.Effect<OnPremDirectEndpoint | null
 const isRequestFailed = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 const isRequestTimeout = Schema.is(ManagedRelay.ManagedRelayRequestTimeoutError);
 
-/**
- * What to check when the customer's own relay did not answer, or null when it did. Cloud's
- * DNS and firewall advice does not fit a self-hosted relay.
- */
-export function onPremRelayFailureMessage(cause: unknown, m: M): string | null {
+/** How the relay failed to answer, or null when it answered or the failure is not the relay's. */
+function findRelayFailure(cause: unknown): "unreachable" | "missing" | null {
   for (let current = cause, depth = 0; current instanceof Error && depth < 4; depth += 1) {
-    const { relayUrl, authBaseUrl } = resolveRiparianConfig();
-    const sharesServerUrl = relayUrl === authBaseUrl;
-    if (
-      isRequestTimeout(current) ||
-      (isRequestFailed(current) && current.transportFailed === true)
-    ) {
-      return sharesServerUrl
-        ? m(
-            msg`Could not reach the relay at ${{ relayUrl }}. If your relay has its own address, set the Relay URL in your Riparian server settings.`,
-          )
-        : m(
-            msg`Could not reach the relay at ${{ relayUrl }}. Check that it is running and that this device can reach it.`,
-          );
-    }
+    if (isRequestTimeout(current)) return "unreachable";
     if (isRequestFailed(current)) {
-      if (current.relayError || (current.status !== 404 && current.status !== 405)) return null;
-      return sharesServerUrl
-        ? m(
-            msg`No relay answered at ${{ relayUrl }}. If your relay has its own address, set the Relay URL in your Riparian server settings.`,
-          )
-        : m(
-            msg`No relay answered at ${{ relayUrl }}. Check the Relay URL in your Riparian server settings.`,
-          );
+      if (current.transportFailed === true) return "unreachable";
+      return !current.relayError && (current.status === 404 || current.status === 405)
+        ? "missing"
+        : null;
     }
     current = current.cause;
   }
   return null;
+}
+
+/**
+ * What to check when the customer's own relay did not answer, or null when it did or this is
+ * not On-Prem. Cloud's DNS and firewall advice does not fit a self-hosted relay.
+ *
+ * Safe to call in render: the desktop app reads its config over synchronous IPC, so this reads
+ * it once, and only for a relay failure.
+ */
+export function onPremRelayErrorMessage(cause: unknown, m: M): string | null {
+  const failure = findRelayFailure(cause);
+  if (failure === null) return null;
+  const { authMode, relayUrl, authBaseUrl } = resolveRiparianConfig();
+  if (authMode !== "riparian") return null;
+  const sharesServerUrl = relayUrl === authBaseUrl;
+  if (failure === "unreachable") {
+    return sharesServerUrl
+      ? m(
+          msg`Could not reach the relay at ${{ relayUrl }}. If your relay has its own address, set the Relay URL in your Riparian server settings.`,
+        )
+      : m(
+          msg`Could not reach the relay at ${{ relayUrl }}. Check that it is running and that this device can reach it.`,
+        );
+  }
+  return sharesServerUrl
+    ? m(
+        msg`No relay answered at ${{ relayUrl }}. If your relay has its own address, set the Relay URL in your Riparian server settings.`,
+      )
+    : m(
+        msg`No relay answered at ${{ relayUrl }}. Check the Relay URL in your Riparian server settings.`,
+      );
 }
 
 /** Registering with the relay does not open this machine to the network, so the copy says both. */

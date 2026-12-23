@@ -33,6 +33,7 @@ import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 import { environmentCatalog } from "~/connection/catalog";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { cn } from "~/lib/utils";
+import { onPremRelayErrorMessage } from "~/riparian/onPremConnect";
 import { relayEnvironmentDiscovery } from "~/state/relay";
 import { textDirection } from "~/textDirection";
 import { useRelayEnvironmentDiscovery, useRetainedRelayEnvironments } from "~/state/environments";
@@ -193,7 +194,9 @@ export function CloudEnvironmentConnectRows({
     }
     const cause = squashAtomCommandFailure(result);
     const message =
-      thrownErrorMessage(cause, m) ?? gt`Could not connect the T3 Connect environment.`;
+      onPremRelayErrorMessage(cause, m) ??
+      thrownErrorMessage(cause, m) ??
+      gt`Could not connect the T3 Connect environment.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not connect environment", { message, traceId, cause });
     toastManager.add({
@@ -277,9 +280,10 @@ export function CloudEnvironmentConnectRows({
   }
 
   if (standalone && visibleEnvironments.length === 0) {
+    const discoveryError = Option.getOrNull(environmentsState.error);
     const discoveryProblem = environmentsState.offline
       ? gt`You appear to be offline.`
-      : thrownErrorMessage(Option.getOrNull(environmentsState.error), m);
+      : (onPremRelayErrorMessage(discoveryError, m) ?? thrownErrorMessage(discoveryError, m));
     if (discoveryProblem !== null && !environmentsState.refreshing) {
       return (
         <div className={ITEM_ROW_CLASSNAME}>
@@ -321,6 +325,10 @@ export function CloudEnvironmentConnectRows({
       : savedEnvironment
         ? presentSavedCloudEnvironmentConnection(savedEnvironment.connection, m)
         : null;
+    const statusError =
+      savedConnection === null && availability === "error" ? Option.getOrNull(error) : null;
+    const statusErrorText =
+      onPremRelayErrorMessage(statusError, m) ?? errorDisplayMessage(statusError, m);
     const relayStatus = status === undefined ? null : Option.getOrNull(status);
     const descriptor = relayStatus?.descriptor;
     const offlineReason =
@@ -362,7 +370,7 @@ export function CloudEnvironmentConnectRows({
                 ? `${CONNECT_BRAND_NAME} · ${notAdded} · ${gt`Relay offline`}`
                 : availability === "checking"
                   ? `${CONNECT_BRAND_NAME} · ${notAdded} · ${gt`Checking relay status…`}`
-                  : (errorDisplayMessage(Option.getOrNull(error), m) ??
+                  : (statusErrorText ??
                     `${CONNECT_BRAND_NAME} · ${notAdded} · ${gt`Relay status unavailable`}`);
     if (selection) {
       return (
@@ -445,8 +453,7 @@ export function CloudEnvironmentConnectRows({
                             ? gt`Relay offline`
                             : availability === "checking"
                               ? gt`Checking relay status`
-                              : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                                gt`Relay status unavailable`)
+                              : (statusErrorText ?? gt`Relay status unavailable`)
                 }
               />
               <EnvironmentMachineIcon
