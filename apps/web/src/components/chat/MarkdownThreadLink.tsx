@@ -14,7 +14,6 @@ import {
 import { unknownThreadLinkLabel } from "@t3tools/shared/threadLinksCopy";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 
-import { configuredHostedAppUrl } from "../../hostedPairing";
 import { useThreadRefs } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -49,7 +48,10 @@ export function MarkdownThreadLink(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly link: ThreadLink;
   readonly label: string | null;
+  /** The hosted app a copied link opens in, or `null` to copy none. */
+  readonly hostedAppUrl: string | null;
 }) {
+  const { hostedAppUrl } = props;
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
@@ -133,7 +135,9 @@ export function MarkdownThreadLink(props: {
               />
             }
             aria-label={gt`Thread, ${{ title }}`}
-            data-markdown-copy={formatHostedThreadLink(writtenRef, title, configuredHostedAppUrl())}
+            {...(hostedAppUrl === null
+              ? {}
+              : { "data-markdown-copy": formatHostedThreadLink(writtenRef, title, hostedAppUrl) })}
           >
             <MessagesSquareIcon />
             <ContextChipLabel>{title}</ContextChipLabel>
@@ -153,7 +157,9 @@ export function MarkdownThreadLink(props: {
     <ThreadContextChip
       record={{ ...ref, title }}
       projectId={resolved?.metadata.projectId ?? null}
-      copyMarkdown={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
+      {...(hostedAppUrl === null
+        ? {}
+        : { copyMarkdown: formatHostedThreadLink(ref, title, hostedAppUrl) })}
     />
   );
 }

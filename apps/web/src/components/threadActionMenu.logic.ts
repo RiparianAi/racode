@@ -137,6 +137,8 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** The thread's machine offers links, this client may move threads, and no move is under way. */
   readonly canContinueElsewhere?: boolean;
+  /** False when no app address can open a copied thread link. */
+  readonly canCopyLink?: boolean;
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
@@ -507,7 +509,9 @@ export function buildSidebarThreadMenuItems(
         },
         handOff,
       ),
-      { id: "copy-thread", label: resolve(msg("Copy link")) },
+      ...(state.canCopyLink === false
+        ? []
+        : [{ id: "copy-thread" as const, label: resolve(msg("Copy link")) }]),
       {
         id: "copy",
         label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
@@ -680,16 +684,21 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    {
-      id: "copy-thread",
-      label: resolve(msg("Copy link")),
-      icon: "message-square",
-      separatorBefore: true,
-    },
+    ...(state.canCopyLink === false
+      ? []
+      : [
+          {
+            id: "copy-thread" as const,
+            label: resolve(msg("Copy link")),
+            icon: "message-square",
+            separatorBefore: true,
+          },
+        ]),
     {
       id: "copy",
       label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
       icon: "copy",
+      separatorBefore: state.canCopyLink === false,
       children: copyChildren(state.branch, resolve),
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },

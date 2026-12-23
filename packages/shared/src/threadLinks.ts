@@ -214,15 +214,18 @@ function parseHostedThreadLinkPath(path: string): ThreadLink | null {
   }
 }
 
-// First path segments the web app or its server serve as something other than `/$env/$thread`.
+// First path segments the web app or its server, including a Riparian server on the same origin,
+// serve as something other than `/$env/$thread`.
 const NON_THREAD_SEGMENTS = new Set([
   "api",
   "assets",
   "attachments",
+  "auth",
   "draft",
   "mcp",
   "oauth",
   "projects",
+  "releases",
   "settings",
 ]);
 

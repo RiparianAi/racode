@@ -2,13 +2,17 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId, type ComposerContextId } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useComposerDraftStore } from "~/composerDraftStore";
 
 import { composerPromptLink } from "./copyPromptLink";
 
 describe("composerPromptLink", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("shares a draft's context chips as their labels, as a sent message's link does", () => {
     const target = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
     const image = formatComposerContextReference({
@@ -54,5 +58,24 @@ describe("composerPromptLink", () => {
       ok: true,
       value: { prompt: { text: '    if ready:\n        print("go")' } },
     });
+  });
+
+  it("links to the On-Prem server, and to nothing without one", () => {
+    vi.stubEnv("VITE_RIPARIAN_AUTH_MODE", "riparian");
+    const target = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-3"));
+    useComposerDraftStore.getState().setPrompt(target, "Fix the build");
+    const link = () =>
+      composerPromptLink({
+        target,
+        project: undefined,
+        providers: [],
+        threadModelSelection: null,
+        threadStarted: false,
+        withContext: false,
+      });
+
+    expect(link()).toBeNull();
+    vi.stubEnv("VITE_RIPARIAN_AUTH_BASE_URL", "https://riparian.example.org");
+    expect(link()).toBe("https://riparian.example.org/new?prompt=Fix+the+build");
   });
 });

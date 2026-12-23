@@ -72,7 +72,8 @@ export interface ResolveActiveReferenceCopyTargetInput {
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly linkedPullRequestUrl?: string | null | undefined;
   } | null;
-  readonly hostedAppUrl?: string | undefined;
+  /** Null means no app can open a thread link, so thread targets resolve to null. */
+  readonly hostedAppUrl?: string | null | undefined;
 }
 
 function pullRequestCopyTarget(url: string, resolve: MessageResolver): ActiveReferenceCopyTarget {
@@ -298,6 +299,7 @@ export function resolveActiveReferenceCopyTarget(
       }
       case "thread": {
         if (input.panelEnvironmentId) {
+          if (input.hostedAppUrl === null) return null;
           const ref = scopeThreadRef(input.panelEnvironmentId, activeSurface.threadId);
           return threadCopyTarget(
             threadChipCopyTarget(ref, input.sideThreadTitle ?? "", input.hostedAppUrl, resolve),
@@ -307,6 +309,7 @@ export function resolveActiveReferenceCopyTarget(
         break;
       }
       case "linked-thread": {
+        if (input.hostedAppUrl === null) return null;
         const ref = scopeThreadRef(activeSurface.environmentId, activeSurface.threadId);
         const title = linkedThreadTitle(activeSurface, activeSurface.label);
         return threadCopyTarget(

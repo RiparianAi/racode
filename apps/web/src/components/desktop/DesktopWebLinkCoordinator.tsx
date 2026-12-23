@@ -26,6 +26,8 @@ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useOpenChangeRequestLink } from "../../lib/openPullRequestLink";
+import { configuredHostedAppUrl } from "../../hostedPairing";
+import { resolveRiparianConfig } from "../../riparian/riparianConfig";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
@@ -222,7 +224,11 @@ export function DesktopWebLinkCoordinator() {
       await pairFromLink(pairingUrl);
       return;
     }
-    const appPath = promptLinkAppPath(url);
+    const riparianConfig = resolveRiparianConfig();
+    const appPath =
+      riparianConfig.authMode === "riparian"
+        ? promptLinkAppPath(url, configuredHostedAppUrl(riparianConfig) ?? "")
+        : promptLinkAppPath(url);
     if (appPath !== null) {
       // router.navigate would reserialize the prompt query before history keeps it.
       router.history.push(appPath);

@@ -21,4 +21,10 @@ describe("settings pairing URL helpers", () => {
       "https://preview.t3.codes/pair?host=https%3A%2F%2Fhost.tailnet.example.ts.net%3A3773#token=PAIRCODE",
     );
   });
+
+  it("offers no hosted pairing URL when On-Prem has no server configured", () => {
+    vi.stubEnv("VITE_RIPARIAN_AUTH_MODE", "riparian");
+
+    expect(resolveHostedPairingUrl("https://host.example.org:3773", "PAIRCODE")).toBeNull();
+  });
 });
