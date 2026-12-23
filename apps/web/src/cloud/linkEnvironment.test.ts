@@ -1,4 +1,5 @@
 import {
+  type AdvertisedEndpoint,
   type DesktopBridge,
   EnvironmentId,
   type RelayClientInstallProgressEvent,
@@ -6,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { RelayWebClientId } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import { mSource } from "gt-react";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -26,7 +28,8 @@ import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 
-import { readCloudLinkState } from "./linkEnvironment";
+import { linkEnvironmentToCloud, readCloudLinkState } from "./linkEnvironment";
+import { relayFailureReason } from "./relayFailureReason";
 
 const TARGET = {
   environmentId: "environment-1",
@@ -75,7 +78,7 @@ function layerRelay() {
 }
 
 function layerRegistry(options?: {
-  readonly status?: { readonly status: "available"; readonly version: string };
+  readonly status?: { readonly status: "available" | "missing"; readonly version: string };
   readonly installEvents?: ReadonlyArray<RelayClientInstallProgressEvent>;
 }) {
   return Layer.effect(
@@ -240,4 +243,137 @@ describe("web cloud link environment client", () => {
       }
     }),
   );
+
+  const RELAY_URL = "https://relay.example.test";
+  const LOOPBACK = { httpBaseUrl: "http://127.0.0.1:3000", wsBaseUrl: "ws://127.0.0.1:3000" };
+  const LAN = { httpBaseUrl: "http://192.168.1.20:3000", wsBaseUrl: "ws://192.168.1.20:3000" };
+  const advertised = (
+    httpBaseUrl: string,
+    status: AdvertisedEndpoint["status"],
+    reachability: AdvertisedEndpoint["reachability"],
+  ) => ({ httpBaseUrl, status, reachability }) as AdvertisedEndpoint;
+  const loopbackEndpoint = advertised("http://127.0.0.1:3000/", "available", "loopback");
+  const customEndpoint = advertised("https://custom.example.test/", "unknown", "public");
+
+  /** Answers the whole link flow; the relay echoes the provider kind the client asked for. */
+  function stubLinkFlow(onPrem: boolean, endpoints: ReadonlyArray<AdvertisedEndpoint>) {
+    const bodies = new Map<string, any>();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        const { pathname } = new URL(request.url);
+        const body = await request.json();
+        bodies.set(pathname, body);
+        switch (pathname) {
+          case "/v1/client/environment-link-challenges":
+            return Response.json({ challenge: "challenge", expiresAt: "2026-12-22T00:00:00.000Z" });
+          case "/api/connect/link-proof":
+            return Response.json("signed-proof");
+          case "/v1/client/environment-links":
+            return Response.json({
+              ok: true,
+              cloudUserId: "user-1",
+              environmentId: TARGET.environmentId,
+              endpoint: {
+                ...LOOPBACK,
+                providerKind: body.managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+              },
+              endpointRuntime: null,
+              relayIssuer: RELAY_URL,
+              environmentCredential: "credential",
+              cloudMintPublicKey: "public-key",
+            });
+          default:
+            return Response.json({ ok: true, endpointRuntimeStatus: { status: "disabled" } });
+        }
+      }),
+    );
+    const setServerExposureMode = vi.fn();
+    vi.stubGlobal("window", {
+      location: { origin: "t3code://app" },
+      ...(onPrem
+        ? { __RIPARIAN_CONFIG__: { authMode: "riparian", relayUrl: RELAY_URL } }
+        : undefined),
+      desktopBridge: {
+        getAdvertisedEndpoints: async () => endpoints,
+        setServerExposureMode,
+      } as unknown as DesktopBridge,
+    });
+    return { bodies, setServerExposureMode };
+  }
+
+  it.effect.each([
+    {
+      name: "On-Prem registers the reachable address, never an unchecked custom one",
+      onPrem: true,
+      endpoints: [
+        loopbackEndpoint,
+        customEndpoint,
+        advertised("http://192.168.1.20:3000/", "available", "lan"),
+      ],
+      expected: { ...LAN, providerKind: "manual" },
+    },
+    {
+      name: "On-Prem keeps the loopback address while network access is off",
+      onPrem: true,
+      endpoints: [loopbackEndpoint, customEndpoint],
+      expected: { ...LOOPBACK, providerKind: "manual" },
+    },
+    {
+      name: "Cloud keeps requesting a managed tunnel",
+      onPrem: false,
+      endpoints: [advertised("http://192.168.1.20:3000/", "available", "lan")],
+      expected: { ...LOOPBACK, providerKind: "cloudflare_tunnel" },
+    },
+  ])("$name", ({ onPrem, endpoints, expected }) =>
+    Effect.gen(function* () {
+      const { bodies, setServerExposureMode } = stubLinkFlow(onPrem, endpoints);
+      relayClientInstallDialog.requestConfirmation.mockResolvedValue(false);
+
+      // The missing connector would fail the link if On-Prem still asked for one.
+      const result = yield* withServices(
+        linkEnvironmentToCloud({
+          target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+          clerkToken: "token",
+        }),
+        onPrem ? { status: { status: "missing", version: "2026.6.0" } } : undefined,
+      ).pipe(Effect.result);
+
+      expect(result._tag).toBe("Success");
+      expect(bodies.get("/api/connect/link-proof").endpoint).toEqual(expected);
+      for (const path of ["environment-link-challenges", "environment-links"]) {
+        expect(bodies.get(`/v1/client/${path}`).managedTunnelsEnabled).toBe(!onPrem);
+      }
+      expect(setServerExposureMode).not.toHaveBeenCalled();
+    }),
+  );
+
+  it("points a relay that does not answer at the On-Prem relay settings", () => {
+    const failed = (fields: { transportFailed?: boolean; status?: number }) =>
+      new ManagedRelay.ManagedRelayRequestFailedError({
+        action: "create relay environment link challenge",
+        cause: null,
+        ...fields,
+      });
+    const timedOut = new ManagedRelay.ManagedRelayRequestTimeoutError({
+      activity: "Relay environment link challenge",
+      timeoutMs: 1,
+      traceId: null,
+    });
+    const reasons = (authBaseUrl: string) => {
+      vi.stubGlobal("window", {
+        __RIPARIAN_CONFIG__: { authMode: "riparian", authBaseUrl, relayUrl: RELAY_URL },
+      });
+      return [failed({ transportFailed: true }), timedOut, failed({ status: 404 })].map((cause) =>
+        relayFailureReason(new Error("link failed", { cause }), mSource),
+      );
+    };
+
+    for (const reason of reasons(RELAY_URL)) expect(reason).toContain("set the Relay URL");
+    for (const reason of reasons("https://riparian.example.test")) {
+      expect(reason).toContain(RELAY_URL);
+      expect(reason).not.toContain("set the Relay URL");
+    }
+  });
 });
