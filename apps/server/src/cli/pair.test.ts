@@ -25,6 +25,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
 import {
+  SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
@@ -316,7 +317,6 @@ describe("t3 pair", () => {
     ).pipe(
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(HostProcess.Environment, {
-        ...process.env,
         [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify({
           protocol: SERVICE_LAUNCHER_PROTOCOL,
           childVersion: packageJson.version,
@@ -328,6 +328,32 @@ describe("t3 pair", () => {
         on: () => undefined,
         off: () => undefined,
       }),
+    ),
+  );
+
+  it.effect("prints the On-Prem app link when only service.env names the On-Prem edition", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-onprem-test-"));
+        NodeFS.writeFileSync(
+          NodePath.join(baseDir, SERVICE_ENV_FILE),
+          "RIPARIAN_AUTH_MODE=riparian\n",
+        );
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+          }),
+        });
+
+        const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+
+        assert.include(output, "App link: racode-onprem://pair?pairingUrl=");
+      }),
+    ).pipe(
+      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Effect.provideService(HostProcess.Environment, {}),
     ),
   );
 

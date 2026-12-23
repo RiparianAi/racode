@@ -266,13 +266,16 @@ export const renderTerminalQrCode = (value: string, margin = 2): string => {
   return rows.join("\n");
 };
 
-const formatHeadlessServeOutput = (accessInfo: HeadlessServeAccessInfo): string =>
+const formatHeadlessServeOutput = (
+  accessInfo: HeadlessServeAccessInfo,
+  appLinkScheme: string,
+): string =>
   [
     "T3 Code server is ready.",
     `Connection string: ${accessInfo.connectionString}`,
     `Token: ${accessInfo.token}`,
     `Pairing URL: ${accessInfo.pairingUrl}`,
-    `App link: ${buildPairingAppLink(accessInfo.pairingUrl, pairingAppLinkScheme(process.env))}`,
+    `App link: ${buildPairingAppLink(accessInfo.pairingUrl, appLinkScheme)}`,
     ...(accessInfo.connectionString.startsWith("https://") ||
     isLoopbackHost(new URL(accessInfo.connectionString).hostname)
       ? []
@@ -357,6 +360,7 @@ export const headlessServeOutput = Effect.fn("headlessServeOutput")(function* (o
       yield* issueHeadlessServeAccessInfo(
         options.awaitTailscaleServePublished ?? Effect.succeed(true),
       ),
+      pairingAppLinkScheme(yield* HostProcess.Environment),
     );
   }
   const { baseDir } = yield* ServerConfig.ServerConfig;
