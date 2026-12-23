@@ -17,6 +17,10 @@ const validPreload = `
 const exposePasskeys =
   'electron.contextBridge.exposeInMainWorld("__clerk_internal_electron_passkeys", {});';
 const clerkFreePreload = validPreload.replace(exposePasskeys, "");
+const onpremPreload = clerkFreePreload.replace(
+  "getClientPlatform:",
+  'riparianEdition: "onprem", getClientPlatform:',
+);
 
 describe("desktop preload bundle verifier", () => {
   it("rejects a required API whose exposed value is not callable", () => {
@@ -56,7 +60,7 @@ describe("desktop preload bundle verifier", () => {
   });
 
   it("rejects any exposed Clerk global in On-Prem", () => {
-    verifyPreloadBundle(clerkFreePreload, { edition: "onprem" });
+    verifyPreloadBundle(onpremPreload, { edition: "onprem" });
     for (const name of [
       "__clerk_internal_electron_passkeys",
       "__clerk_internal_electron",
@@ -65,7 +69,7 @@ describe("desktop preload bundle verifier", () => {
       assert.throws(
         () =>
           verifyPreloadBundle(
-            `${clerkFreePreload}\nelectron.contextBridge.exposeInMainWorld("${name}", {});`,
+            `${onpremPreload}\nelectron.contextBridge.exposeInMainWorld("${name}", {});`,
             { edition: "onprem" },
           ),
         `On-Prem desktop preload bundle exposes Clerk: ${name}`,
@@ -73,14 +77,36 @@ describe("desktop preload bundle verifier", () => {
     }
   });
 
+  it.each(["Promise.resolve()", 'electron.ipcRenderer.invoke("desktop:probe")'])(
+    "rejects a Clerk global exposed in a microtask after %s in On-Prem",
+    (promise) => {
+      assert.throws(
+        () =>
+          verifyPreloadBundle(
+            `${onpremPreload}\n${promise}.then(() => electron.contextBridge.exposeInMainWorld("__Clerk_bridge", {}));`,
+            { edition: "onprem" },
+          ),
+        /On-Prem desktop preload bundle exposes Clerk: __Clerk_bridge/,
+      );
+    },
+  );
+
   it("rejects a bridge that reports another edition", () => {
-    const cloudBridge = clerkFreePreload.replace(
-      "getClientPlatform:",
-      'riparianEdition: "cloud", getClientPlatform:',
-    );
+    const cloudBridge = onpremPreload.replace('"onprem"', '"cloud"');
     assert.throws(
       () => verifyPreloadBundle(cloudBridge, { edition: "onprem" }),
       /edition mismatch: expected onprem, but desktopBridge reports cloud/,
+    );
+    assert.throws(
+      () => verifyPreloadBundle(`${onpremPreload}\n${exposePasskeys}`),
+      /edition mismatch: expected cloud, but desktopBridge reports onprem/,
+    );
+  });
+
+  it("requires an On-Prem bridge to report its edition", () => {
+    assert.throws(
+      () => verifyPreloadBundle(clerkFreePreload, { edition: "onprem" }),
+      /edition mismatch: expected onprem, but desktopBridge reports undefined/,
     );
   });
 
@@ -90,11 +116,19 @@ describe("desktop preload bundle verifier", () => {
     assert.equal(parseBundleEditionStamp(undefined), "cloud");
   });
 
+  it("normalizes the requested edition like the build does", () => {
+    assert.equal(parseBundleEditionStamp('{"edition":"onprem"}', " OnPrem "), "onprem");
+    assert.equal(parseBundleEditionStamp('{"edition":"cloud"}', "CLOUD"), "cloud");
+    assert.equal(parseBundleEditionStamp('{"edition":"onprem"}', " "), "onprem");
+  });
+
   it.each([
     ["a missing stamp when On-Prem was requested", undefined, "onprem", /no edition stamp/],
+    ["a missing stamp when mixed-case On-Prem was requested", undefined, " OnPrem ", /no edition/],
     ["a stamp for another edition", '{"edition":"cloud"}', "onprem", /edition mismatch/],
     ["a malformed stamp", "{", undefined, /not valid JSON/],
     ["an unknown stamped edition", '{"edition":"other"}', undefined, /edition stamp "other"/],
+    ["a non-canonical stamped edition", '{"edition":"OnPrem"}', "onprem", /edition stamp "OnPrem"/],
     ["an unknown requested edition", '{"edition":"cloud"}', "other", /requested edition "other"/],
   ])("fails closed on %s", (_case, stamp, requestedEdition, message) => {
     assert.throws(() => parseBundleEditionStamp(stamp, requestedEdition), message);

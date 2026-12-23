@@ -118,6 +118,8 @@ const executeBundle = (source, sandboxModules) => {
     },
     {
       filename: "desktop-preload.cjs",
+      // Drains promise callbacks before returning, so deferred exposures are inspected too.
+      microtaskMode: "afterEvaluate",
       timeout: preloadExecutionTimeoutMs,
     },
   );
@@ -140,7 +142,8 @@ const readStampedEdition = (text) => {
 };
 
 /** A bundle without a stamp predates editions and is Cloud, so it can never satisfy an On-Prem request. */
-export const parseBundleEditionStamp = (text, requestedEdition) => {
+export const parseBundleEditionStamp = (text, rawRequestedEdition) => {
+  const requestedEdition = rawRequestedEdition?.trim().toLowerCase() || undefined;
   if (requestedEdition) assertEdition(requestedEdition, "requested edition");
 
   if (text === undefined) {
@@ -197,9 +200,11 @@ export const verifyPreloadBundle = (source, { edition = "cloud" } = {}) => {
     }
   }
 
-  if (desktopBridge?.riparianEdition !== undefined && desktopBridge.riparianEdition !== edition) {
+  const reportedEdition = desktopBridge.riparianEdition;
+  // Only the main-process build writes the stamp, so an On-Prem preload must name its own edition.
+  if (reportedEdition !== edition && (edition === "onprem" || reportedEdition !== undefined)) {
     throw new Error(
-      `Desktop preload bundle edition mismatch: expected ${edition}, but desktopBridge reports ${desktopBridge.riparianEdition}`,
+      `Desktop preload bundle edition mismatch: expected ${edition}, but desktopBridge reports ${reportedEdition}`,
     );
   }
 };
@@ -212,6 +217,6 @@ if (process.argv[1] && NodeURL.pathToFileURL(process.argv[1]).href === import.me
     if (error.code === "ENOENT") return undefined;
     throw error;
   });
-  const edition = parseBundleEditionStamp(stamp, process.env.RIPARIAN_EDITION?.trim() || undefined);
+  const edition = parseBundleEditionStamp(stamp, process.env.RIPARIAN_EDITION);
   verifyPreloadBundle(source, { edition });
 }
