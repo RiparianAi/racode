@@ -25,7 +25,6 @@ describe("riparianConfig", () => {
     });
     expect(isRiparianOnPremMode()).toBe(false);
     expect(resolveRiparianDesktopScheme()).toBe("racode");
-    expect(resolveRiparianDesktopScheme(true)).toBe("racode-dev");
   });
 
   it("opens deep links in RA Code On-Prem from an On-Prem build", async () => {

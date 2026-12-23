@@ -121,8 +121,8 @@ export function resolveRiparianDesktopEdition(): RiparianEdition {
   return isRiparianOnPremMode() ? "onprem" : "cloud";
 }
 
-export function resolveRiparianDesktopScheme(isDevelopment = false): string {
-  return riparianDesktopScheme(resolveRiparianDesktopEdition(), isDevelopment);
+export function resolveRiparianDesktopScheme(): string {
+  return riparianDesktopScheme(resolveRiparianDesktopEdition(), false);
 }
 
 /** Where the user puts this machine's LAN or VPN address; T3 Code listens on port 3773. */
