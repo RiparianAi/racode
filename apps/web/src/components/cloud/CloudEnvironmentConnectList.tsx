@@ -4,7 +4,6 @@ import {
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
 import {
-  connectionErrorText,
   type ConnectionTarget,
   type EnvironmentConnectionPresentation,
   RelayConnectionRegistration,
@@ -310,21 +309,20 @@ export function CloudEnvironmentConnectRows({
     const compatibilityError = discoveredCompatibilityError(status);
     const unsupported =
       compatibilityError !== null || savedEnvironment?.connection.phase === "unsupported";
-    const unsupportedDetail =
-      thrownErrorMessage(compatibilityError, m) ??
-      (savedEnvironment ? connectionErrorText(savedEnvironment.connection, m) : null);
-    const savedConnection = unsupported
-      ? presentSavedCloudEnvironmentConnection(
-          {
-            phase: "unsupported",
-            error: unsupportedDetail,
-            traceId: null,
-          },
-          m,
-        )
-      : savedEnvironment
-        ? presentSavedCloudEnvironmentConnection(savedEnvironment.connection, m)
-        : null;
+    const savedConnection =
+      compatibilityError !== null
+        ? presentSavedCloudEnvironmentConnection(
+            {
+              phase: "unsupported",
+              error: thrownErrorMessage(compatibilityError, m),
+              traceId: null,
+            },
+            m,
+          )
+        : savedEnvironment
+          ? presentSavedCloudEnvironmentConnection(savedEnvironment.connection, m)
+          : null;
+    const connectionDetail = savedConnection?.detail ?? null;
     const statusError =
       savedConnection === null && availability === "error" ? Option.getOrNull(error) : null;
     const statusErrorText =
@@ -397,10 +395,8 @@ export function CloudEnvironmentConnectRows({
           />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{environment.label}</span>
-            {unsupportedDetail !== null ? (
-              <span className="mt-0.5 block text-xs text-muted-foreground">
-                {unsupportedDetail}
-              </span>
+            {connectionDetail !== null ? (
+              <span className="mt-0.5 block text-xs text-muted-foreground">{connectionDetail}</span>
             ) : null}
           </span>
           <Tooltip>
@@ -422,7 +418,7 @@ export function CloudEnvironmentConnectRows({
                         ? gt`Unavailable`
                         : gt`Checking…`))}
             </TooltipTrigger>
-            <TooltipPopup>{unsupportedDetail ?? statusText}</TooltipPopup>
+            <TooltipPopup>{connectionDetail ?? statusText}</TooltipPopup>
           </Tooltip>
         </label>
       );
@@ -441,8 +437,8 @@ export function CloudEnvironmentConnectRows({
                     : null
                 }
                 tooltipText={
-                  unsupportedDetail !== null
-                    ? unsupportedDetail
+                  connectionDetail !== null
+                    ? connectionDetail
                     : offlineReason !== null
                       ? offlineReason
                       : savedConnection
@@ -483,7 +479,7 @@ export function CloudEnvironmentConnectRows({
           {unsupported && !savedEnvironment ? (
             <SharedTooltipTrigger
               render={<span className="inline-flex" tabIndex={0} />}
-              label={unsupportedDetail ?? gt`Client not supported`}
+              label={connectionDetail ?? gt`Client not supported`}
             >
               <Button size="sm" disabled>
                 <T context="verb, adds an environment">Add</T>
