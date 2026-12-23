@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
@@ -17,6 +17,8 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { applyLanguage, m, onLocaleChange } from "../i18n/messages.ts";
+import { resolveDesktopManualUpdateDownloadUrl } from "../riparian/DesktopRiparianConfig.ts";
+import { RiparianDesktopUpdateBuild } from "../riparian/riparianUpdateConfig.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
@@ -43,6 +45,7 @@ export class DesktopApplicationMenu extends Context.Service<
 >()("@t3tools/desktop/window/DesktopApplicationMenu") {}
 
 type DesktopApplicationMenuRuntimeServices =
+  | DesktopAppSettings.DesktopAppSettings
   | DesktopUpdates.DesktopUpdates
   | DesktopWindow.DesktopWindow
   | ElectronShell.ElectronShell
@@ -112,22 +115,42 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "manual" && updateState.availableVersion) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    const settings = yield* DesktopAppSettings.DesktopAppSettings;
+    const downloadUrl = resolveDesktopManualUpdateDownloadUrl({
+      edition: environment.riparianEdition,
+      channel: updateState.channel,
+      settings: yield* settings.get,
+      env: yield* HostProcess.Environment,
+      bakedFeedUrl: (yield* RiparianDesktopUpdateBuild).feedUrl,
+    });
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Manual update required")),
       message: m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(
-        msg(
-          "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-        ),
-      ),
-      buttons: [m(msg("Open downloads")), m(msg("Later"))],
-      defaultId: 0,
-      cancelId: 1,
+      detail:
+        environment.platform === "darwin"
+          ? m(
+              msg(
+                "This macOS build can’t install updates automatically. Download and install the latest release to update.",
+              ),
+            )
+          : m(
+              msg(
+                "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
+              ),
+            ),
+      ...(downloadUrl === null
+        ? { buttons: [m(msg("OK"))] }
+        : {
+            buttons: [m(msg("Open downloads")), m(msg("Later"))],
+            defaultId: 0,
+            cancelId: 1,
+          }),
     });
-    if (response === 0) {
+    if (downloadUrl !== null && response === 0) {
       const shell = yield* ElectronShell.ElectronShell;
-      yield* shell.openExternal(desktopDownloadPage(updateState.channel));
+      yield* shell.openExternal(downloadUrl);
     }
   } else if (updateState.status === "available") {
     const { response } = yield* electronDialog.showMessageBox({

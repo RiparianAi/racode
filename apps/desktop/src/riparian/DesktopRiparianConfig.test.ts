@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   RIPARIAN_ONPREM_OWNED_ENV_NAMES,
   desktopProviderAuthReturnUrlOptions,
+  resolveDesktopManualUpdateDownloadUrl,
   resolveRiparianServerConfig,
   riparianBackendEnvPatch,
   riparianPreservedOrigins,
@@ -89,6 +90,38 @@ describe("desktopProviderAuthReturnUrlOptions", () => {
     expect(origins("onprem", {}, { RIPARIAN_SERVER_URL: "https://app.t3.codes" }, stage)).toEqual(
       [],
     );
+  });
+});
+
+describe("resolveDesktopManualUpdateDownloadUrl", () => {
+  const resolve = (
+    input: Partial<Parameters<typeof resolveDesktopManualUpdateDownloadUrl>[0]> = {},
+  ) =>
+    resolveDesktopManualUpdateDownloadUrl({
+      edition: "cloud",
+      channel: "latest",
+      settings: {},
+      env: {},
+      bakedFeedUrl: "https://app.riparianai.dev/releases/t3code",
+      ...input,
+    });
+
+  it("opens the site behind Cloud's own feed", () => {
+    expect(resolve()).toBe("https://app.riparianai.dev/");
+    expect(resolve({ bakedFeedUrl: "https://app.riparian.ai/releases/t3code" })).toBe(
+      "https://app.riparian.ai/",
+    );
+    for (const bakedFeedUrl of ["", "not a url", "http://a.example.com", "https://[::1]:4141"]) {
+      expect(resolve({ bakedFeedUrl }), bakedFeedUrl).toBe("https://app.riparianai.dev");
+    }
+  });
+
+  it("opens only the configured On-Prem server, never a Cloud page", () => {
+    expect(resolve({ edition: "onprem", env })).toBe("https://env.example.com/");
+    const settings = { riparianServerUrl: "http://10.0.0.5:8080" };
+    expect(resolve({ edition: "onprem", env, settings })).toBe("http://10.0.0.5:8080/");
+    expect(resolve({ edition: "onprem" })).toBeNull();
+    expect(resolve({ edition: "onprem", env, settings: { riparianServerUrl: null } })).toBeNull();
   });
 });
 

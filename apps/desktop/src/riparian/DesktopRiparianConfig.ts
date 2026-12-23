@@ -1,3 +1,5 @@
+import type { DesktopUpdateChannel } from "@t3tools/contracts";
+import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import {
   cloudAuthReturnUrlOptions,
   onPremAuthReturnUrlOptions,
@@ -52,6 +54,29 @@ export function resolveRiparianServerConfig(
         ? null
         : fromEnvironment(env.T3CODE_RELAY_URL);
   return { serverUrl, relayUrl: relayUrl ?? serverUrl };
+}
+
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * The page a build that can't install updates sends people to: On-Prem's configured server, or
+ * `null` without one, and the site behind Cloud's own update feed.
+ */
+export function resolveDesktopManualUpdateDownloadUrl(input: {
+  readonly edition: RiparianEdition;
+  readonly channel: DesktopUpdateChannel;
+  readonly settings: Pick<DesktopSettings, "riparianServerUrl" | "riparianRelayUrl">;
+  readonly env: Environment;
+  readonly bakedFeedUrl: string;
+}): string | null {
+  if (input.edition === "onprem") {
+    const { serverUrl } = resolveRiparianServerConfig(input.settings, input.env);
+    return serverUrl === null ? null : `${serverUrl}/`;
+  }
+  const feed = URL.parse(input.bakedFeedUrl);
+  return feed?.protocol === "https:" && !LOOPBACK_HOSTNAMES.has(feed.hostname)
+    ? `${feed.origin}/`
+    : desktopDownloadPage(input.channel);
 }
 
 /** Web origins this desktop returns provider sign-ins to, from its own configuration only. */
