@@ -1,3 +1,8 @@
+import {
+  cloudAuthReturnUrlOptions,
+  onPremAuthReturnUrlOptions,
+  type ProviderAuthReturnUrlOptions,
+} from "@t3tools/shared/providerAuthReturnUrl";
 import { RIPARIAN_T3CODE_RELEASES_PATH } from "@t3tools/shared/riparianUpdateFeed";
 import {
   getRiparianEditionIdentity,
@@ -47,6 +52,18 @@ export function resolveRiparianServerConfig(
         ? null
         : fromEnvironment(env.T3CODE_RELAY_URL);
   return { serverUrl, relayUrl: relayUrl ?? serverUrl };
+}
+
+/** Web origins this desktop returns provider sign-ins to, from its own configuration only. */
+export function desktopProviderAuthReturnUrlOptions(
+  edition: RiparianEdition,
+  settings: Pick<DesktopSettings, "riparianServerUrl" | "riparianRelayUrl">,
+  env: Environment,
+  buildHostedAppUrl: string | undefined,
+): ProviderAuthReturnUrlOptions {
+  return edition === "onprem"
+    ? onPremAuthReturnUrlOptions(resolveRiparianServerConfig(settings, env).serverUrl)
+    : cloudAuthReturnUrlOptions(env.T3CODE_HOSTED_APP_URL?.trim() || buildHostedAppUrl?.trim());
 }
 
 /**
