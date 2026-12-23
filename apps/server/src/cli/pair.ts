@@ -47,14 +47,11 @@ import {
   renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
-import {
-  effectiveServerEdition,
-  readOnPremServiceEnv,
-  RiparianServerUpdateBuild,
-} from "../riparian/updateFeed.ts";
+import { effectiveServerEdition, RiparianServerUpdateBuild } from "../riparian/updateFeed.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
+import * as CliService from "./service.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
@@ -617,10 +614,16 @@ export const pairCommand = Command.make("pair", {
         label: flags.label,
       });
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      // Only the background service loads service.env; a foreground server ignores it.
+      const serviceEnv = target.state.serviceManaged
+        ? (yield* CliService.readServiceEnv(target.baseDir).pipe(
+            Effect.orElseSucceed(() => ({ entries: {} })),
+          )).entries
+        : {};
       const edition = effectiveServerEdition(
         yield* RiparianServerUpdateBuild,
         yield* HostProcess.Environment,
-        yield* readOnPremServiceEnv(target.baseDir),
+        serviceEnv,
       );
 
       yield* Console.log(

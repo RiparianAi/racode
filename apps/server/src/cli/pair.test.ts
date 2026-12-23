@@ -15,6 +15,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -331,30 +332,40 @@ describe("t3 pair", () => {
     ),
   );
 
-  it.effect("prints the On-Prem app link when only service.env names the On-Prem edition", () =>
-    withDescriptorServer((origin) =>
-      Effect.gen(function* () {
-        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-onprem-test-"));
-        NodeFS.writeFileSync(
-          NodePath.join(baseDir, SERVICE_ENV_FILE),
-          "RIPARIAN_AUTH_MODE=riparian\n",
-        );
-        yield* persistServerRuntimeState({
-          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-          state: yield* makePersistedServerRuntimeState({
-            config: { host: "127.0.0.1", devUrl: undefined },
-            port: Number(new URL(origin).port),
-          }),
-        });
+  it.effect.each([
+    { server: "managed", serviceManaged: true, scheme: "racode-onprem" },
+    { server: "foreground", serviceManaged: false, scheme: "racode" },
+  ])(
+    "prints a $scheme app link for a $server server when service.env names On-Prem",
+    ({ serviceManaged, scheme }) =>
+      withDescriptorServer((origin) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-pair-service-env-test-",
+          });
+          // Windows PowerShell 5.1 saves UTF-8 with a byte order mark.
+          yield* fs.writeFileString(
+            NodePath.join(baseDir, SERVICE_ENV_FILE),
+            "\uFEFFVITE_RIPARIAN_AUTH_MODE=riparian\n",
+          );
+          yield* persistServerRuntimeState({
+            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: "127.0.0.1", devUrl: undefined },
+              port: Number(new URL(origin).port),
+              serviceManaged,
+            }),
+          });
 
-        const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+          const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
 
-        assert.include(output, "App link: racode-onprem://pair?pairingUrl=");
-      }),
-    ).pipe(
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      Effect.provideService(HostProcess.Environment, {}),
-    ),
+          assert.include(output, `App link: ${scheme}://pair?pairingUrl=`);
+        }),
+      ).pipe(
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Effect.provideService(HostProcess.Environment, {}),
+      ),
   );
 
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>
