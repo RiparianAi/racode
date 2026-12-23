@@ -44,6 +44,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import { resolveRiparianServerConfig } from "../riparian/DesktopRiparianConfig.ts";
+import { probeMacBundleRequiresManualUpdates } from "../riparian/macCodeSignature.ts";
 import { RiparianDesktopUpdateBuild } from "../riparian/riparianUpdateConfig.ts";
 import {
   SignedGenericProvider,
@@ -540,7 +541,7 @@ export const make = Effect.gen(function* () {
   );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
-  const manualInstall =
+  const linuxManualInstall =
     mockUpdates &&
     environment.platform === "linux" &&
     environment.isPackaged &&
@@ -554,6 +555,12 @@ export const make = Effect.gen(function* () {
       Effect.map((info) => info.type === "File" && Option.contains(info.uid, userId)),
       Effect.orElseSucceed(() => false),
     ));
+  const macManualInstall =
+    environment.platform === "darwin" &&
+    environment.isPackaged &&
+    !environment.isDevelopment &&
+    (yield* probeMacBundleRequiresManualUpdates(environment.resourcesPath));
+  const manualInstall = linuxManualInstall || macManualInstall;
 
   const resolveDisabledReason = Effect.gen(function* () {
     const unavailable = yield* feedUnavailableReason;
@@ -1676,6 +1683,9 @@ export const make = Effect.gen(function* () {
         return;
       }
       yield* Ref.set(updaterConfiguredRef, true);
+      if (macManualInstall) {
+        yield* logUpdaterInfo("macOS build has no Developer ID signature; updates are manual");
+      }
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
