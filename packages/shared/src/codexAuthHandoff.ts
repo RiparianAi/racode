@@ -70,13 +70,7 @@ export function codexAuthHandoffUrl(
   development = false,
   edition: RiparianEdition = "cloud",
 ) {
-  const scheme =
-    edition === "onprem"
-      ? riparianDesktopScheme(edition, development)
-      : development
-        ? "t3code-dev"
-        : "t3code";
-  const url = new URL(`${scheme}://auth/codex`);
+  const url = new URL(`${riparianDesktopScheme(edition, development)}://auth/codex`);
   url.searchParams.set("request", encodeHandoff(input));
   return url.toString();
 }
