@@ -9,6 +9,7 @@ import { RIPARIAN_RELEASE_REPOSITORY } from "@t3tools/shared/riparianBrand";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
+import { isMacPlatform } from "../lib/utils";
 import { isRiparianOnPremMode } from "../riparian/riparianConfig";
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
@@ -93,6 +94,15 @@ export function getArm64IntelBuildWarningDescription(
     return resolve(msg("This install is using the correct architecture."));
   }
 
+  // Updates that are on but not enabled are manual: no update replaces this build by itself.
+  if (state.status === "manual" || (!state.enabled && state.status !== "disabled")) {
+    return resolve(
+      msg(
+        "This Mac has Apple Silicon, but T3 Code is still running the Intel build under Rosetta. Download and install the Apple Silicon build to switch.",
+      ),
+    );
+  }
+
   const action = resolveDesktopUpdateButtonAction(state);
   if (action === "download") {
     return resolve(
@@ -115,9 +125,25 @@ export function getArm64IntelBuildWarningDescription(
   );
 }
 
-export const manualUpdateGuidance = msg(
+const manualUpdateGuidance = msg(
   "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
 );
+
+const macManualUpdateGuidance = msg(
+  "This macOS build can’t install updates automatically. Download and install the latest release to update.",
+);
+
+/** `platform` is `navigator.platform` (`MacIntel`) or Electron's `process.platform` (`darwin`). */
+export function getManualUpdateGuidance(
+  platform: string = typeof navigator === "undefined" ? "" : navigator.platform,
+  resolve: MessageResolver = mSource,
+): string {
+  return resolve(
+    platform === "darwin" || isMacPlatform(platform)
+      ? macManualUpdateGuidance
+      : manualUpdateGuidance,
+  );
+}
 
 export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,

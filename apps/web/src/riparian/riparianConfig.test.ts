@@ -8,6 +8,7 @@ import {
   resolveRiparianDesktopDownloadUrl,
   resolveRiparianDesktopScheme,
   resolveRiparianInstallCommands,
+  resolveRiparianManualUpdateDownloadUrl,
   RIPARIAN_CONFIG_STORAGE_KEY,
 } from "./riparianConfig";
 
@@ -207,6 +208,98 @@ describe("riparianConfig", () => {
         "T3CODE_RELAY_URL=http://192.168.1.50:8091 T3CODE_SELF_HOSTED_RELAY=1 " +
         "T3CODE_CONNECT_ENDPOINT_URL=http://<this-machine-ip>:3773 racode up --connect --lan",
     );
+  });
+});
+
+describe("resolveRiparianManualUpdateDownloadUrl", () => {
+  const manualUrl = () => resolveRiparianManualUpdateDownloadUrl("latest");
+
+  const bakedFeed = (url: string) =>
+    vi.stubGlobal("__T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__", url);
+
+  it("opens the site behind Cloud's baked update feed when no page is configured", () => {
+    bakedFeed("https://app.riparian.ai/releases/t3code");
+    expect(manualUrl()).toBe("https://app.riparian.ai/");
+    bakedFeed("https://app.riparianai.dev/releases/t3code");
+    expect(manualUrl()).toBe("https://app.riparianai.dev/");
+    for (const unusable of [
+      "",
+      "not a url",
+      "http://10.0.0.5/releases/t3code",
+      "http://localhost:8080/releases/t3code",
+      "https://localhost/releases/t3code",
+      "https://127.0.0.1/releases/t3code",
+      "https://[::1]/releases/t3code",
+      "https://user:pass@app.riparian.ai/releases/t3code",
+      "https://app.t3.codes/releases/t3code",
+      "https://pingdotgg.com/releases/t3code",
+    ]) {
+      bakedFeed(unusable);
+      expect(manualUrl(), unusable).toBe("https://app.riparianai.dev");
+    }
+  });
+
+  it("opens Cloud's configured download page, then its install site, then its update feed", () => {
+    bakedFeed("https://feed.example.com/releases/t3code");
+    expect(manualUrl()).toBe("https://feed.example.com/");
+    vi.stubEnv("VITE_RIPARIAN_INSTALL_BASE_URL", "https://app.riparian.ai/");
+    expect(manualUrl()).toBe("https://app.riparian.ai/");
+    vi.stubEnv("VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL", "https://downloads.example.com/racode");
+    expect(manualUrl()).toBe("https://downloads.example.com/racode");
+    for (const invalid of ["not a url", "http://downloads.example.com", "file:///tmp/a.dmg"]) {
+      vi.stubEnv("VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL", invalid);
+      expect(manualUrl(), invalid).toBe("https://app.riparian.ai/");
+    }
+  });
+
+  it("opens only the On-Prem desktop app's configured server, whatever else is set", () => {
+    bakedFeed("https://app.riparian.ai/releases/t3code");
+    const stale = {
+      authMode: "riparian",
+      authBaseUrl: "https://stale.example.com",
+      installBaseUrl: "https://stale.example.com",
+      desktopDownloadUrl: "https://stale.example.com/racode",
+    };
+    vi.stubEnv("VITE_RIPARIAN_AUTH_BASE_URL", "https://env.example.com");
+    vi.stubEnv("VITE_RIPARIAN_INSTALL_BASE_URL", "https://app.riparianai.dev");
+    vi.stubEnv("VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL", "https://app.riparianai.dev/");
+    const onPremDesktop = (getRiparianServerConfig?: () => unknown) =>
+      vi.stubGlobal("window", {
+        location: new URL("racode-onprem://app/"),
+        localStorage: { getItem: () => JSON.stringify(stale) },
+        desktopBridge: { riparianEdition: "onprem", getRiparianServerConfig },
+        __RIPARIAN_CONFIG__: stale,
+      });
+
+    onPremDesktop(() => ({ serverUrl: "http://10.0.0.5:8080", relayUrl: null }));
+    expect(manualUrl()).toBe("http://10.0.0.5:8080/");
+    for (const unconfigured of [() => ({ serverUrl: null, relayUrl: null }), () => null]) {
+      onPremDesktop(unconfigured);
+      expect(manualUrl()).toBeNull();
+    }
+    onPremDesktop();
+    expect(manualUrl()).toBeNull();
+  });
+
+  it("keeps On-Prem web on its own server and off build-time Cloud pages", () => {
+    bakedFeed("https://app.riparian.ai/releases/t3code");
+    vi.stubEnv("VITE_RIPARIAN_INSTALL_BASE_URL", "https://app.riparianai.dev");
+    vi.stubEnv("VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL", "https://app.riparianai.dev/");
+    const onPremWeb = (config: Record<string, string>) =>
+      vi.stubGlobal("window", {
+        location: new URL("https://riparian.example.com/"),
+        __RIPARIAN_CONFIG__: { authMode: "riparian", ...config },
+      });
+
+    onPremWeb({ authBaseUrl: "https://riparian.example.com/" });
+    expect(manualUrl()).toBe("https://riparian.example.com/");
+    onPremWeb({
+      authBaseUrl: "https://riparian.example.com",
+      desktopDownloadUrl: "https://downloads.example.com/racode",
+    });
+    expect(manualUrl()).toBe("https://downloads.example.com/racode");
+    onPremWeb({});
+    expect(manualUrl()).toBeNull();
   });
 });
 

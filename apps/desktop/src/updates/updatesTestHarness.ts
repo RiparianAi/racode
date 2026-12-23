@@ -8,6 +8,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -31,6 +34,57 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 
 export const flushCallbacks = Effect.yieldNow;
 
+export const ADHOC_CODESIGN_OUTPUT = [
+  "Executable=/Applications/RA Code.app/Contents/MacOS/RA Code",
+  "Identifier=ai.riparian.racode",
+  "CodeDirectory v=20400 size=299 flags=0x2(adhoc) hashes=3+3 location=embedded",
+  "Signature=adhoc",
+  "TeamIdentifier=not set",
+  "",
+].join("\n");
+
+export const DEVELOPER_ID_CODESIGN_OUTPUT = [
+  "Executable=/Applications/RA Code.app/Contents/MacOS/RA Code",
+  "Identifier=ai.riparian.racode",
+  "CodeDirectory v=20500 size=446 flags=0x10000(runtime) hashes=3+7 location=embedded",
+  "Signature size=8978",
+  "Authority=Developer ID Application: Example, Inc. (ABCDE12345)",
+  "Authority=Developer ID Certification Authority",
+  "Authority=Apple Root CA",
+  "TeamIdentifier=ABCDE12345",
+  "",
+].join("\n");
+
+/** Answers every spawn as `codesign` would, which reports on stderr. */
+export const makeCodesignSpawner = (options: {
+  readonly output: string;
+  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
+  readonly onSpawn?: (command: string, args: ReadonlyArray<string>) => void;
+}) =>
+  ChildProcessSpawner.make((command) =>
+    Effect.sync(() => {
+      if (command._tag === "StandardCommand") {
+        options.onSpawn?.(command.command, command.args.map(String));
+      }
+      const stderr = Stream.make(new TextEncoder().encode(options.output));
+      const exitCode = options.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0));
+      return ChildProcessSpawner.makeHandle({
+        pid: ChildProcessSpawner.ProcessId(1),
+        stdin: Sink.drain,
+        stdout: Stream.empty,
+        stderr,
+        all: stderr,
+        exitCode,
+        exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
+        isRunning: Effect.succeed(false),
+        kill: () => Effect.void,
+        getInputFd: () => Sink.drain,
+        getOutputFd: () => Stream.empty,
+        unref: Effect.succeed(Effect.void),
+      });
+    }),
+  );
+
 export interface UpdatesHarnessOptions {
   readonly checkForUpdates?: Effect.Effect<
     void,
@@ -48,6 +102,8 @@ export interface UpdatesHarnessOptions {
   readonly backendInstances?: ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>;
   readonly env?: Record<string, string | undefined>;
   readonly platform?: NodeJS.Platform;
+  readonly resourcesPath?: string;
+  readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly packageType?: string | undefined;
   readonly extractedAppImage?: boolean;
   readonly installRecord?: string | undefined;
@@ -250,7 +306,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     ...(options.riparianEdition === undefined ? {} : { riparianEdition: options.riparianEdition }),
     appPath: "/repo",
     isPackaged: true,
-    resourcesPath: "/missing/resources",
+    resourcesPath: options.resourcesPath ?? "/missing/resources",
     runningUnderArm64Translation: false,
   }).pipe(
     Layer.provide(
@@ -375,6 +431,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   const layer = DesktopUpdates.layer.pipe(
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
+    Layer.provide(
+      options.spawner
+        ? Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, options.spawner)
+        : Layer.empty,
+    ),
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provideMerge(layerUpdater),

@@ -8565,6 +8565,7 @@
   "d8b012879dd4aea8": ["Image jointe, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexte indisponible, ", ["label"]],
   "37f1cbba3275d771": "Cette installation utilise la bonne architecture.",
+  "7e2da4871185a3b1": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Téléchargez et installez la version Apple Silicon pour changer de version.",
   "0a9ab095e055f9f1": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Téléchargez la mise à jour disponible pour passer à la version native Apple Silicon.",
   "f7fa423b8e364a86": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. Redémarrez pour installer la version Apple Silicon téléchargée.",
   "8f474b265b1c1c18": "Ce Mac est équipé d’Apple Silicon, mais T3 Code exécute encore la version Intel sous Rosetta. La prochaine mise à jour de l’app la remplacera par la version native Apple Silicon.",
@@ -23607,6 +23608,7 @@
   "17465962a6b31078": "Aucun fil archivé correspondant",
   "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement.",
   "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
+  "7f75a4537b12b7c9": "Cette version macOS ne peut pas installer les mises à jour automatiquement. Téléchargez et installez la dernière version pour effectuer la mise à jour.",
   "c38ec1ad5100c82e": "Mise à jour manuelle requise",
   "bfd4ecb7c3b3287e": "Voir les téléchargements",
   "f463760dbdf1e4fa": [

@@ -31,7 +31,6 @@ import {
   ToolCallVisibility,
 } from "@t3tools/contracts/settings";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
@@ -44,7 +43,7 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   isDesktopUpdateButtonDisabled,
-  manualUpdateGuidance,
+  getManualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -77,6 +76,7 @@ import {
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
+import { resolveRiparianManualUpdateDownloadUrl } from "../../riparian/riparianConfig";
 import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import {
   isDefaultThreadDetailsOrder,
@@ -254,23 +254,35 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+  const manualOffer =
+    updateState?.status === "manual" && updateState.availableVersion && !updatesDenial
+      ? {
+          version: updateState.availableVersion,
+          channel: updateState.channel,
+          downloadUrl: resolveRiparianManualUpdateDownloadUrl(updateState.channel),
+        }
+      : null;
   const description =
-    updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+    manualOffer !== null ? (
       <>
-        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance)}{" "}
-        <Button
-          size="xs"
-          variant="link"
-          onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
-          }
-        >
-          <T>Open downloads</T>
-        </Button>
+        {gt`Update ${{ version: manualOffer.version }} available`}.{" "}
+        {getManualUpdateGuidance(undefined, messages)}{" "}
+        {manualOffer.downloadUrl === null ? null : (
+          <Button
+            size="xs"
+            variant="link"
+            onClick={() => {
+              // The On-Prem server can change while this offer is open.
+              const freshUrl = resolveRiparianManualUpdateDownloadUrl(manualOffer.channel);
+              if (freshUrl !== null) void ensureLocalApi().shell.openExternal(freshUrl);
+            }}
+          >
+            <T>Open downloads</T>
+          </Button>
+        )}
       </>
     ) : updateState?.enabled === false && disabledReason === null ? (
-      messages(manualUpdateGuidance)
+      getManualUpdateGuidance(undefined, messages)
     ) : action === "download" || action === "install" ? (
       gt`Update available.`
     ) : (

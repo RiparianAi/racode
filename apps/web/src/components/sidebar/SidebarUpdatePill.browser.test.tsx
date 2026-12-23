@@ -157,3 +157,26 @@ describe("SidebarUpdatePill update everything", () => {
     expect(checkForUpdate).not.toHaveBeenCalled();
   });
 });
+
+describe("SidebarUpdatePill manual updates", () => {
+  it("opens the On-Prem server configured at click time, and nothing once it is cleared", async () => {
+    let serverUrl: string | null = "https://old.example.com";
+    const openExternal = vi.fn(async () => true);
+    using _bridge = stubGlobal("desktopBridge", {
+      riparianEdition: "onprem",
+      getRiparianServerConfig: () => ({ serverUrl, relayUrl: null }),
+      openExternal,
+    });
+    setup({ ...nightlyUpdate([]), status: "manual", channel: "latest" });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Manual update required" }));
+    const openDownloads = page.getByRole("button", { name: "Open downloads" });
+
+    serverUrl = "https://new.example.com";
+    await userEvent.click(openDownloads);
+    serverUrl = null;
+    await userEvent.click(openDownloads);
+
+    expect(openExternal.mock.calls).toEqual([["https://new.example.com/"]]);
+  });
+});

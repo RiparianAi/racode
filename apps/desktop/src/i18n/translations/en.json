@@ -138,6 +138,7 @@
   "bc180ba81f137d59": "Update available",
   "a26766a65f6111e3": "A new version of T3 Code is available.",
   "e63b9fa18a099b0c": ["T3 Code ", ["version"], " is available."],
+  "7f75a4537b12b7c9": "This macOS build can’t install updates automatically. Download and install the latest release to update.",
   "ea99dc48faea2f7d": ["You're running T3 Code ", ["version"], "."],
   "716c7a6c7bba40ad": "Download",
   "e821adbeb7085e2f": "Later",

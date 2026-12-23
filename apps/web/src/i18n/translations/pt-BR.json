@@ -8550,6 +8550,7 @@
   "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
   "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
   "37f1cbba3275d771": "Esta instalação usa a arquitetura correta.",
+  "7e2da4871185a3b1": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Baixe e instale a versão para Apple Silicon para mudar.",
   "0a9ab095e055f9f1": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Baixe a atualização disponível para mudar para a versão nativa para Apple Silicon.",
   "f7fa423b8e364a86": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. Reinicie para instalar a versão para Apple Silicon baixada.",
   "8f474b265b1c1c18": "Este Mac tem Apple Silicon, mas o T3 Code ainda está rodando a versão Intel pelo Rosetta. A próxima atualização do app vai substituí-la pela versão nativa para Apple Silicon.",
@@ -23508,6 +23509,7 @@
   "17465962a6b31078": "Nenhuma thread arquivada correspondente",
   "bf48d23c0e9359d6": "Tente outro título, projeto ou ambiente.",
   "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
+  "7f75a4537b12b7c9": "Esta versão para macOS não pode instalar atualizações automaticamente. Baixe e instale a versão mais recente para atualizar.",
   "c38ec1ad5100c82e": "Atualização manual necessária",
   "bfd4ecb7c3b3287e": "Abrir página de downloads",
   "f463760dbdf1e4fa": [

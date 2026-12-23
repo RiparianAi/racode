@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
-import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import * as Schema from "effect/Schema";
 import { ArrowUpCircleIcon, TriangleAlertIcon } from "lucide-react";
 import { getMessages, msg, T, useGT, useMessages } from "gt-react";
@@ -14,6 +13,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
+import { resolveRiparianManualUpdateDownloadUrl } from "../../riparian/riparianConfig";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -26,9 +26,9 @@ import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
+  getManualUpdateGuidance,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
-  manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
 } from "../desktopUpdate.logic";
@@ -241,6 +241,7 @@ function ManualUpdateNotice({
   const messages = useMessages();
   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   if (dismissed === version) return null;
+  const downloadUrl = resolveRiparianManualUpdateDownloadUrl(channel);
   const title = gt`Update ${{ version }} available`;
   return (
     <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
@@ -258,17 +259,25 @@ function ManualUpdateNotice({
         </PopoverTrigger>
         <PopoverPopup side="top" align="end" width="md">
           <PopoverTitle>{title}</PopoverTitle>
-          <p className="mt-2 text-sm text-muted-foreground">{messages(manualUpdateGuidance)}</p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {getManualUpdateGuidance(undefined, messages)}
+          </p>
           <div className="mt-3 flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => dismiss(version)}>
               <T>Dismiss</T>
             </Button>
-            <Button
-              size="sm"
-              onClick={() => void ensureLocalApi().shell.openExternal(desktopDownloadPage(channel))}
-            >
-              <T>Open downloads</T>
-            </Button>
+            {downloadUrl === null ? null : (
+              <Button
+                size="sm"
+                onClick={() => {
+                  // The On-Prem server can change while this offer is open.
+                  const freshUrl = resolveRiparianManualUpdateDownloadUrl(channel);
+                  if (freshUrl !== null) void ensureLocalApi().shell.openExternal(freshUrl);
+                }}
+              >
+                <T>Open downloads</T>
+              </Button>
+            )}
           </div>
         </PopoverPopup>
       </Popover>

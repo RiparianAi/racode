@@ -19,7 +19,13 @@ import * as DesktopState from "../app/DesktopState.ts";
 import type { SignedUpdateOffer } from "../riparian/signedUpdateProvider.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
-import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
+import {
+  ADHOC_CODESIGN_OUTPUT,
+  DEVELOPER_ID_CODESIGN_OUTPUT,
+  flushCallbacks,
+  makeCodesignSpawner,
+  makeHarness,
+} from "./updatesTestHarness.ts";
 
 // Subscribes before emitting, so the state the emit publishes is the one awaited, not a scheduler yield.
 const nextPublishedState = (emit: () => void) =>
@@ -88,6 +94,63 @@ describe("DesktopUpdates", () => {
         // RA Code updates only from the Stable channel, so switching to nightly is refused.
         const channelError = yield* Effect.flip(updates.setChannel("nightly"));
         assert.equal(channelError._tag, "DesktopUpdateChannelManagedError");
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
+  const packagedMac = (codesignOutput: string) =>
+    makeHarness({
+      platform: "darwin",
+      resourcesPath: "/Applications/RA Code.app/Contents/Resources",
+      spawner: makeCodesignSpawner({ output: codesignOutput }),
+      env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+    });
+
+  it.effect("offers an ad-hoc signed macOS build a manual update and never installs it", () => {
+    const harness = packagedMac(ADHOC_CODESIGN_OUTPUT);
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const desktop = yield* DesktopState.DesktopState;
+        assert.isFalse(yield* Ref.get(desktop.canInstallUpdates));
+        assert.isTrue((yield* updates.check("menu")).checked);
+        const offer = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.4" }),
+        );
+        assert.equal(offer.status, "manual");
+        assert.equal(offer.availableVersion, "1.2.4");
+        assert.isFalse(offer.enabled);
+        assert.isFalse((yield* updates.download).accepted);
+        assert.isFalse((yield* updates.install).accepted);
+        assert.isFalse((yield* updates.installPrepared("1.2.4")).accepted);
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal(harness.quitAndInstalls(), 0);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("keeps automatic installs on a Developer ID signed macOS build", () => {
+    const harness = packagedMac(DEVELOPER_ID_CODESIGN_OUTPUT);
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const desktop = yield* DesktopState.DesktopState;
+        assert.isTrue(yield* Ref.get(desktop.canInstallUpdates));
+        const offer = yield* nextPublishedState(() =>
+          harness.emit("update-available", { version: "1.2.4" }),
+        );
+        assert.equal(offer.status, "available");
+        assert.isTrue(offer.enabled);
+        assert.isTrue((yield* updates.download).accepted);
+        const ready = yield* nextPublishedState(() =>
+          harness.emit("update-downloaded", { version: "1.2.4" }),
+        );
+        assert.equal(ready.status, "downloaded");
+        assert.isTrue((yield* updates.install).accepted);
+        assert.equal(harness.downloadCount(), 1);
+        assert.equal(harness.quitAndInstalls(), 1);
       }),
     ).pipe(Effect.provide(harness.layer));
   });

@@ -19,6 +19,7 @@ import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
+import { RiparianDesktopUpdateBuild } from "../riparian/riparianUpdateConfig.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopApplicationMenu from "./DesktopApplicationMenu.ts";
@@ -67,15 +68,20 @@ const layerElectronApp = Layer.succeed(ElectronApp.ElectronApp, {
 interface MenuServices {
   readonly checkResult?: DesktopUpdateCheckResult;
   readonly shownMessageBox?: Deferred.Deferred<Electron.MessageBoxOptions>;
+  /** The dialog button pressed. Defaults to cancel. */
+  readonly pressButton?: number;
+  readonly openedUrls?: unknown[];
+  readonly hostEnv?: Record<string, string | undefined>;
+  readonly settings?: DesktopAppSettings.DesktopSettings;
 }
 
-const layerElectronDialog = ({ shownMessageBox }: MenuServices) =>
+const layerElectronDialog = ({ shownMessageBox, pressButton }: MenuServices) =>
   Layer.succeed(ElectronDialog.ElectronDialog, {
     pickFolder: () => Effect.succeedNone,
     pickFiles: () => Effect.succeed([]),
     showMessageBox: (options) =>
       (shownMessageBox ? Deferred.succeed(shownMessageBox, options) : Effect.void).pipe(
-        Effect.as({ response: options.cancelId ?? 0, checkboxChecked: false }),
+        Effect.as({ response: pressButton ?? options.cancelId ?? 0, checkboxChecked: false }),
       ),
     showMessageBoxSync: (options) => Effect.succeed(options.cancelId ?? 0),
     showErrorBox: () => Effect.void,
@@ -158,8 +164,27 @@ const configureMenu = (
         ),
         Layer.provideMerge(DesktopCustomFrontend.layer),
         Layer.provideMerge(layerDesktopWindow(selectedAction)),
-        Layer.provideMerge(DesktopAppSettings.layerTest()),
-        Layer.provideMerge(ElectronShell.layer),
+        Layer.provideMerge(DesktopAppSettings.layerTest(services.settings)),
+        Layer.provideMerge(
+          Layer.succeed(ElectronShell.ElectronShell, {
+            ...ElectronShell.make,
+            openExternal: (url) =>
+              Effect.sync(() => {
+                services.openedUrls?.push(url);
+                return true;
+              }),
+          }),
+        ),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(HostProcess.Environment, services.hostEnv ?? {}),
+            Layer.succeed(RiparianDesktopUpdateBuild, {
+              feedUrl: "https://app.riparianai.dev/releases/t3code",
+              updatePublicKeys: [],
+              releasePublicKeys: [],
+            }),
+          ),
+        ),
         Layer.provideMerge(NodeServices.layer),
         Layer.provideMerge(
           ElectronWindow.layer.pipe(
@@ -183,7 +208,11 @@ const configureMenu = (
     ),
   );
 
-const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
+const checkForUpdatesFromMacMenu = (
+  state: Partial<DesktopUpdateState>,
+  environment: Partial<DesktopEnvironment.MakeDesktopEnvironmentInput> = {},
+  services: MenuServices = {},
+) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
@@ -191,8 +220,9 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
     yield* configureMenu(
       yield* Deferred.make<string>(),
       applicationMenuTemplate,
-      { platform: "darwin" },
+      { platform: "darwin", ...environment },
       {
+        ...services,
         checkResult: {
           checked: true,
           state: {
@@ -433,6 +463,50 @@ describe("DesktopApplicationMenu", () => {
         availableVersion: "0.1.7",
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
+    }),
+  );
+
+  const manualOffer = { status: "manual", availableVersion: "0.1.7", enabled: false } as const;
+
+  it.effect("sends a macOS build that can't update itself to its own edition's downloads", () =>
+    Effect.gen(function* () {
+      for (const { edition, hostEnv, url } of [
+        { edition: "cloud", hostEnv: {}, url: "https://app.riparianai.dev/" },
+        {
+          edition: "onprem",
+          hostEnv: { RIPARIAN_SERVER_URL: "https://riparian.example.com" },
+          url: "https://riparian.example.com/",
+        },
+      ] as const) {
+        const openedUrls: unknown[] = [];
+        const dialog = yield* checkForUpdatesFromMacMenu(
+          manualOffer,
+          { riparianEdition: edition },
+          { hostEnv, openedUrls, pressButton: 0 },
+        );
+        assert.include(dialog.detail ?? "", "This macOS build can’t install updates");
+        assert.deepEqual(dialog.buttons, ["Open downloads", "Later"]);
+        assert.deepEqual(openedUrls, [url]);
+      }
+    }),
+  );
+
+  it.effect("offers no download page to On-Prem without a server", () =>
+    Effect.gen(function* () {
+      const openedUrls: unknown[] = [];
+      const dialog = yield* checkForUpdatesFromMacMenu(
+        manualOffer,
+        { riparianEdition: "onprem" },
+        {
+          // A cleared server wins over one still set in the environment.
+          settings: { ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, riparianServerUrl: null },
+          hostEnv: { RIPARIAN_SERVER_URL: "https://riparian.example.com" },
+          openedUrls,
+          pressButton: 0,
+        },
+      );
+      assert.deepEqual(dialog.buttons, ["OK"]);
+      assert.deepEqual(openedUrls, []);
     }),
   );
 });

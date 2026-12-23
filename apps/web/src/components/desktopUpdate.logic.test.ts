@@ -2,10 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
+  getArm64IntelBuildWarningDescription,
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
+  getManualUpdateGuidance,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -101,6 +103,28 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("manual updates", () => {
+  it("gives macOS its own guidance and keeps the AppImage guidance on Linux", () => {
+    for (const platform of ["MacIntel", "darwin"]) {
+      expect(getManualUpdateGuidance(platform), platform).toContain("This macOS build");
+    }
+    expect(getManualUpdateGuidance("Linux x86_64")).toContain("AppImage");
+  });
+
+  it("promises to replace an Intel build only when updates install themselves", () => {
+    const intel: DesktopUpdateState = { ...baseState, hostArch: "arm64" };
+    expect(getArm64IntelBuildWarningDescription(intel)).toContain("next app update will replace");
+    for (const status of ["idle", "manual", "error"] as const) {
+      const description = getArm64IntelBuildWarningDescription({
+        ...intel,
+        enabled: false,
+        status,
+      });
+      expect(description, status).toContain("Download and install the Apple Silicon build");
+    }
   });
 });
 
