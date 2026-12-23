@@ -61,7 +61,11 @@ import {
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
-import { onPremConnectRowCopy, onPremRegisteredMessage } from "~/riparian/onPremConnect";
+import {
+  onPremConnectRowCopy,
+  onPremHeldElsewhereMessage,
+  onPremRegisteredMessage,
+} from "~/riparian/onPremConnect";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
@@ -844,6 +848,26 @@ function ConfiguredCloudLinkRow({
 
   return (
     <>
+      {registeredElsewhere ? (
+        <SettingsRow
+          title={gt`Current registration`}
+          description={onPremHeldElsewhereMessage(messages, signedOut)}
+          status={showSwitch ? undefined : operationError}
+          control={
+            // Needs neither a sign-in nor permission to register, so it is never a dead end.
+            canManageRelay ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={isBusy}
+                onClick={() => void updateManagedTunnel(false)}
+              >
+                <T>Disconnect</T>
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : null}
       {showSwitch ? (
         <SettingsRow
           title={setting("t3-connect").title}

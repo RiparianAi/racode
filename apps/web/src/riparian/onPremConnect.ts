@@ -13,12 +13,17 @@ export interface OnPremOwner {
   readonly relayUrl: string | null;
 }
 
-/** Whether another account made this registration, so its credentials publish for that account. */
-export function isOnPremLinkOfOtherAccount(
+/** Whether another account or relay holds this registration, so it publishes there. */
+export function isOnPremLinkHeldElsewhere(
   linkState: EnvironmentCloudLinkStateResult,
   owner: OnPremOwner,
 ): boolean {
-  return linkState.linked && linkState.cloudUserId !== owner.userId;
+  return (
+    linkState.linked &&
+    (linkState.cloudUserId !== owner.userId ||
+      owner.relayUrl === null ||
+      normalizeSecureRelayUrl(linkState.relayUrl ?? "") !== normalizeSecureRelayUrl(owner.relayUrl))
+  );
 }
 
 /** Whether the signed-in account holds a live registration with the configured relay. */
@@ -29,9 +34,7 @@ export function isOnPremLinkActive(
   return (
     linkState.linked &&
     linkState.linkRevoked !== true &&
-    !isOnPremLinkOfOtherAccount(linkState, owner) &&
-    owner.relayUrl !== null &&
-    normalizeSecureRelayUrl(linkState.relayUrl ?? "") === normalizeSecureRelayUrl(owner.relayUrl)
+    !isOnPremLinkHeldElsewhere(linkState, owner)
   );
 }
 
@@ -125,6 +128,21 @@ export function onPremRegisterMessage(m: M, registeredElsewhere: boolean): strin
         ),
       )
     : m(msg("Register this environment with your relay so your other devices can find it."));
+}
+
+/** Says who holds a live registration this app's account and relay do not. */
+export function onPremHeldElsewhereMessage(m: M, signedOut: boolean): string {
+  return signedOut
+    ? m(
+        msg(
+          "This environment is still registered with an account and relay, and may send activity there. Sign in to manage it, or disconnect it here.",
+        ),
+      )
+    : m(
+        msg(
+          "This environment is registered with another account or relay, and may still send activity there.",
+        ),
+      );
 }
 
 /** Settings copy for the T3 Connect and activity rows, where registration gates publishing. */

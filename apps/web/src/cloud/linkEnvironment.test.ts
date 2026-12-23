@@ -256,7 +256,11 @@ describe("web cloud link environment client", () => {
   const customEndpoint = advertised("https://custom.example.test/", "unknown", "public");
 
   /** Answers the whole link flow; the relay echoes the provider kind the client asked for. */
-  function stubLinkFlow(onPrem: boolean, endpoints: ReadonlyArray<AdvertisedEndpoint>) {
+  function stubLinkFlow(
+    onPrem: boolean,
+    endpoints: ReadonlyArray<AdvertisedEndpoint>,
+    challengeStatus = 200,
+  ) {
     const bodies = new Map<string, any>();
     vi.stubGlobal(
       "fetch",
@@ -267,7 +271,10 @@ describe("web cloud link environment client", () => {
         bodies.set(pathname, body);
         switch (pathname) {
           case "/v1/client/environment-link-challenges":
-            return Response.json({ challenge: "challenge", expiresAt: "2026-12-22T00:00:00.000Z" });
+            return Response.json(
+              { challenge: "challenge", expiresAt: "2026-12-22T00:00:00.000Z" },
+              { status: challengeStatus },
+            );
           case "/api/connect/link-proof":
             return Response.json("signed-proof");
           case "/v1/client/environment-links":
@@ -346,6 +353,31 @@ describe("web cloud link environment client", () => {
         expect(bodies.get(`/v1/client/${path}`).managedTunnelsEnabled).toBe(!onPrem);
       }
       expect(setServerExposureMode).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("asks the environment to replace a link only once the new relay answers", () =>
+    Effect.gen(function* () {
+      const replace = () =>
+        withServices(
+          linkEnvironmentToCloud({
+            target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+            clerkToken: "token",
+            replaceExisting: true,
+            publishAgentActivity: false,
+          }),
+        );
+      const refused = stubLinkFlow(true, [], 503);
+      yield* Effect.flip(replace());
+      expect([...refused.bodies.keys()]).toEqual(["/v1/client/environment-link-challenges"]);
+
+      const { bodies } = stubLinkFlow(true, []);
+      yield* replace();
+      expect(bodies.get("/api/connect/link-proof")).toMatchObject({ replaceExisting: true });
+      expect(bodies.get("/api/connect/relay-config")).toMatchObject({
+        replaceExisting: true,
+        publishAgentActivity: false,
+      });
     }),
   );
 

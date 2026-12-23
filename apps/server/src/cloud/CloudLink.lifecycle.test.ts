@@ -75,6 +75,7 @@ import {
   CLOUD_MINT_PUBLIC_KEY,
   decodeRuntimeConfig,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
   readRelayConnection,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
@@ -2165,7 +2166,10 @@ describe("checkLinkStatus and revocation invariants", () => {
   } as const;
 
   it.effect("refuses a managed tunnel On-Prem without touching the current link", () => {
-    const harness = makeRealAuthCloudHarness({ env: onPremEnv, initialSecrets: linkedSecrets() });
+    const harness = makeRealAuthCloudHarness({
+      env: onPremEnv,
+      initialSecrets: [...linkedSecrets(), [RELAY_URL_SECRET, onPremEnv.T3CODE_RELAY_URL]],
+    });
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
       const proofError = yield* link
@@ -2195,6 +2199,71 @@ describe("checkLinkStatus and revocation invariants", () => {
       expect(configError._tag).toBe("CloudLinkEndpointUnavailableError");
       expect(harness.values).toEqual(before);
       expect(harness.applyConfigCalls).toEqual([]);
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect.each([
+    { name: "relay", cloudUserId: "user-123", relayUrl: "https://relay-b.example.test" },
+    { name: "account", cloudUserId: "user-456", relayUrl: "https://relay.example.test" },
+  ])("replaces a CLI-managed link with another $name only when asked, and for good", (next) => {
+    const harness = makeRealAuthCloudHarness({
+      initialSecrets: [
+        ...linkedSecrets(),
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+        [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+        [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"],
+      ],
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const sessions = yield* SessionStore.SessionStore;
+      const session = yield* sessions.issue({
+        subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+        method: "dpop-access-token",
+        proofKeyThumbprint: "old-owner-jkt",
+        ttl: Duration.hours(1),
+      });
+      const proof = {
+        challenge: `e30.${Buffer.from(JSON.stringify({ sub: next.cloudUserId })).toString("base64url")}.sig`,
+        relayIssuer: next.relayUrl,
+        endpoint: {
+          httpBaseUrl: "http://127.0.0.1:3773",
+          wsBaseUrl: "ws://127.0.0.1:3773",
+          providerKind: "manual" as const,
+        },
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      };
+      const config = {
+        relayUrl: next.relayUrl,
+        cloudUserId: next.cloudUserId,
+        environmentCredential: "env-cred-2",
+        cloudMintPublicKey: cloudMintKeys.publicKey,
+        endpointRuntime: null,
+      };
+      const before = new Map(harness.values);
+      for (const refused of [
+        Effect.asVoid(link.linkProof(proof)),
+        Effect.asVoid(link.applyRelayConfig(config)),
+      ]) {
+        expect(yield* Effect.flip(refused)).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
+      }
+      // The relay can still refuse after the proof, so signing one must change nothing.
+      yield* link.linkProof({ ...proof, replaceExisting: true });
+      expect(harness.values).toEqual(before);
+      yield* sessions.verify(session.token);
+
+      yield* link.applyRelayConfig({ ...config, replaceExisting: true });
+      expect(yield* link.linkState()).toMatchObject({
+        linked: true,
+        cloudUserId: next.cloudUserId,
+        relayUrl: next.relayUrl,
+        publishAgentActivity: false,
+        holdWebhooksWhileOffline: false,
+      });
+      yield* sessions.verify(session.token).pipe(Effect.flip);
+      // Startup must not restore the link the CLI had asked for.
+      expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBeNull();
+      expect(harness.requests).toEqual([]);
     }).pipe(Effect.provide(harness.layer), Effect.scoped);
   });
 
@@ -2907,6 +2976,7 @@ describe("checkLinkStatus and revocation invariants", () => {
               environmentCredential: "env-cred-new",
               cloudMintPublicKey: cloudMintKeys.publicKey,
               endpointRuntime: null,
+              replaceExisting: true,
             }),
           );
           yield* Deferred.await(credentialWritten);

@@ -5,7 +5,11 @@ import type {
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
 
-import { isOnPremLinkActive, type OnPremOwner } from "../riparian/onPremConnect";
+import {
+  isOnPremLinkActive,
+  isOnPremLinkHeldElsewhere,
+  type OnPremOwner,
+} from "../riparian/onPremConnect";
 
 // Require managed discovery: stale tunnel config after a publish-only switch causes endpoint_provider_not_managed.
 export function isManagedTunnelActive(
@@ -50,6 +54,22 @@ export function cloudChangeReplacesLink(
     (!linkState.linked ||
       linkState.linkRevoked === true ||
       isManagedTunnelActive(linkState, relayProviderKind) !== desired.managedTunnel)
+  );
+}
+
+/**
+ * Whether relinking takes a live link from another relay or, On-Prem, another account. The
+ * environment refuses that unless asked. Cloud keeps refusing another account's link.
+ */
+export function relinkReplacesExisting(
+  linkState: EnvironmentCloudLinkStateResult,
+  owner: OnPremOwner,
+  onPrem: boolean,
+) {
+  return (
+    linkState.linkRevoked !== true &&
+    isOnPremLinkHeldElsewhere(linkState, owner) &&
+    (onPrem || linkState.cloudUserId === owner.userId)
   );
 }
 

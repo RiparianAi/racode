@@ -118,6 +118,9 @@ export const layer = HttpApiBuilder.group(
       .handle("linkProof", ({ payload }) =>
         Effect.gen(function* () {
           yield* requireEnvironmentScope(AuthRelayConfigureScope);
+          if (payload.replaceExisting === true) {
+            yield* requireEnvironmentScope(AuthRelayWriteScope);
+          }
           const proof = yield* toHttpError(cloudLink.linkProof(payload));
           yield* appendCloudCredentialResponseHeaders;
           return proof;
@@ -126,6 +129,10 @@ export const layer = HttpApiBuilder.group(
       .handle("relayConfig", ({ payload }) =>
         Effect.gen(function* () {
           yield* requireEnvironmentScope(AuthRelayConfigureScope);
+          // Replacing disconnects the current link and publishing is a preference: both are writes.
+          if (payload.replaceExisting === true || payload.publishAgentActivity !== undefined) {
+            yield* requireEnvironmentScope(AuthRelayWriteScope);
+          }
           return yield* toHttpErrorOrUnavailable(cloudLink.applyRelayConfig(payload));
         }),
       )

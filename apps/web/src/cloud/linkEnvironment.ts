@@ -396,6 +396,9 @@ export const linkEnvironmentToCloud: (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
   readonly mode?: CloudLinkMode;
+  /** Takes over a live link from another account or relay once the new relay accepts. */
+  readonly replaceExisting?: boolean;
+  readonly publishAgentActivity?: boolean;
 }) => Effect.Effect<
   void,
   CloudEnvironmentLinkError,
@@ -404,6 +407,8 @@ export const linkEnvironmentToCloud: (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
   readonly mode?: CloudLinkMode;
+  readonly replaceExisting?: boolean;
+  readonly publishAgentActivity?: boolean;
 }) {
   const m = yield* Effect.promise(() => getMessages());
   const configuredRelayUrl = relayUrl();
@@ -455,6 +460,7 @@ export const linkEnvironmentToCloud: (input: {
             relayIssuer: configuredRelayUrl,
             endpoint: { ...(directEndpoint ?? endpoint), providerKind },
             origin: endpointOrigin(endpoint.httpBaseUrl),
+            ...(input.replaceExisting ? { replaceExisting: true } : {}),
           },
         }),
     },
@@ -506,6 +512,10 @@ export const linkEnvironmentToCloud: (input: {
             environmentCredential: link.environmentCredential,
             cloudMintPublicKey: link.cloudMintPublicKey,
             endpointRuntime: link.endpointRuntime,
+            ...(input.replaceExisting ? { replaceExisting: true } : {}),
+            ...(input.publishAgentActivity === undefined
+              ? {}
+              : { publishAgentActivity: input.publishAgentActivity }),
           },
         }),
     },
