@@ -53,9 +53,11 @@ import {
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import {
+  cliOAuthConfig,
   connectEndpointUrlRawConfig,
   normalizeConnectEndpointUrl,
   onPremConnectEnabled,
+  optionalRelayUrlConfig,
   relayUrlConfig,
 } from "../cloud/publicConfig.ts";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
@@ -118,6 +120,11 @@ const authorizeCli = Effect.fn("cloud.cli.authorize")(function* (options: {
   readonly headless: boolean;
 }) {
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
+  if (yield* onPremConnectEnabled) {
+    // Storing the credential needs both URLs, so check them before the user approves a sign-in.
+    yield* cliOAuthConfig;
+    yield* relayUrlConfig;
+  }
   // Without a terminal, no key press can open a browser, so sign in with a code.
   const useOutOfBandOAuth =
     options.headless ||
@@ -213,7 +220,9 @@ function formatCloudStatus(
   const provisioned = status.revoked
     ? "removed from T3 Connect"
     : status.linked
-      ? "provisioned"
+      ? status.onPremPairing === "not-linked"
+        ? "pairing incomplete"
+        : "provisioned"
       : status.desired && status.authenticated
         ? "pending server startup"
         : "not provisioned";
@@ -284,15 +293,15 @@ function formatOnPremPairing(pairing: OnPremPairing, relayUrl: string | null): s
 }
 
 /**
- * Whether this machine is paired with the configured self-hosted relay: linked,
- * not revoked, and to that relay. With `previousCredential`, the link must also be
+ * Whether this machine is paired with a self-hosted relay: linked, not revoked,
+ * and to the configured relay when there is one. A desktop-made link has none. With `previousCredential`, the link must also be
  * new, so a link from before `t3 connect` doesn't count.
  */
 export const readOnPremPairing = Effect.fn("cloud.cli.read_on_prem_pairing")(function* (
   previousCredential?: string | null,
 ) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const expected = normalizeSecureRelayUrl(yield* relayUrlConfig);
+  const expected = Option.getOrNull(yield* optionalRelayUrlConfig);
   const [linkedUser, revoked, relayUrl, credential] = yield* Effect.all([
     secrets.get(CLOUD_LINKED_USER_ID),
     secrets.get(CLOUD_LINK_REVOKED),
@@ -304,7 +313,10 @@ export const readOnPremPairing = Effect.fn("cloud.cli.read_on_prem_pairing")(fun
   const linkedRelay = Option.isSome(relayUrl)
     ? normalizeSecureRelayUrl(bytesToString(relayUrl.value))
     : null;
-  if (linkedRelay === null || linkedRelay !== expected) return "other-relay" as const;
+  if (linkedRelay === null) {
+    return expected === null ? ("not-linked" as const) : ("other-relay" as const);
+  }
+  if (expected !== null && linkedRelay !== expected) return "other-relay" as const;
   if (previousCredential !== undefined && bytesToString(credential.value) === previousCredential) {
     return "stale" as const;
   }

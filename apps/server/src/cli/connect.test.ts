@@ -11,6 +11,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -498,12 +499,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("t3 connect On-Pr
           [RELAY_URL_SECRET, encode(relayUrl)],
           ...(revoked ? ([[CLOUD_LINK_REVOKED, encode("true")]] as const) : []),
         ]);
-      const check = (secrets: Map<string, Uint8Array>, previous?: string | null) =>
+      const check = (
+        secrets: Map<string, Uint8Array>,
+        previous?: string | null,
+        env: Record<string, string> = ON_PREM_ENV,
+      ) =>
         readOnPremPairing(previous).pipe(
           Effect.provide(
             Layer.mergeAll(
               memorySecretStore(secrets),
-              ConfigProvider.layer(ConfigProvider.fromEnv({ env: ON_PREM_ENV })),
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
             ),
           ),
         );
@@ -514,6 +519,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("t3 connect On-Pr
       // A link from before `t3 connect` isn't the new pairing.
       assert.equal(yield* check(linked("http://10.0.0.5:8091", "cred-old"), "cred-old"), "stale");
       assert.equal(yield* check(linked("http://10.0.0.5:8091", "cred-new"), "cred-old"), "paired");
+
+      // A desktop-made link has no configured relay to compare with.
+      const checkUnset = (secrets: Map<string, Uint8Array>) =>
+        check(secrets, undefined, { RIPARIAN_AUTH_MODE: "riparian" });
+      assert.equal(yield* checkUnset(linked("http://10.0.0.5:8091")), "paired");
+      assert.equal(yield* checkUnset(linked("http://10.0.0.5:8091", "cred", true)), "revoked");
+      assert.equal(yield* checkUnset(linked("not a url")), "not-linked");
     }),
   );
 
@@ -542,3 +554,153 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("t3 connect On-Pr
     }),
   );
 });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
+  "t3 connect On-Prem without CLI sign-in settings",
+  (it) => {
+    const DESKTOP_LINK = {
+      [CLOUD_LINKED_USER_ID]: "usr_1",
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET]: "relay-cred",
+      [RELAY_URL_SECRET]: "http://10.0.0.5:8091",
+    };
+
+    const runOnPrem = (
+      args: ReadonlyArray<string>,
+      options?: {
+        readonly env?: Record<string, string>;
+        readonly secrets?: Readonly<Record<string, string>>;
+      },
+    ) =>
+      Effect.gen(function* () {
+        const requests: Array<string> = [];
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-onprem-cli-" });
+        const secretsDir = `${baseDir}/userdata/secrets`;
+        yield* fs.makeDirectory(secretsDir, { recursive: true });
+        for (const [name, value] of Object.entries(options?.secrets ?? {})) {
+          yield* fs.writeFileString(`${secretsDir}/${name}.bin`, value);
+        }
+        const exit = yield* runCliWith(["connect", ...args, "--base-dir", baseDir], {
+          version: "0.0.0",
+          cloudEnabled: true,
+        }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => {
+              requests.push(request.url);
+              return Effect.die("unexpected request");
+            }),
+          ),
+          Effect.exit,
+        );
+        return {
+          exit,
+          requests,
+          printed: (yield* TestConsole.logLines).join("\n"),
+          warned: (yield* TestConsole.warnLines).join("\n"),
+          secretFiles: yield* fs.readDirectory(secretsDir),
+        };
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { RIPARIAN_AUTH_MODE: "riparian", ...options?.env } }),
+            ),
+            Layer.fresh(TestConsole.layer),
+          ),
+        ),
+      );
+
+    it.effect.each([{}, { RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080" }])(
+      "status reports a desktop-made link as paired: %j",
+      (env) =>
+        Effect.gen(function* () {
+          const text = yield* runOnPrem(["status"], { env, secrets: DESKTOP_LINK });
+          assert.isTrue(Exit.isSuccess(text.exit));
+          assert.include(text.printed, "Environment link: provisioned");
+          assert.include(text.printed, "Paired with the On-Prem relay · http://10.0.0.5:8091");
+
+          const json = yield* runOnPrem(["status", "--json"], { env, secrets: DESKTOP_LINK });
+          const status = JSON.parse(json.printed) as Record<string, unknown>;
+          assert.deepInclude(status, {
+            desired: true,
+            authenticated: true,
+            linked: true,
+            onPremPairing: "paired",
+            relayUrl: "http://10.0.0.5:8091",
+            relayClient: null,
+          });
+        }),
+    );
+
+    it.effect("status succeeds on a host that was never linked", () =>
+      Effect.gen(function* () {
+        const { printed } = yield* runOnPrem(["status", "--json"]);
+        assert.deepInclude(JSON.parse(printed) as Record<string, unknown>, {
+          desired: false,
+          authenticated: false,
+          linked: false,
+          onPremPairing: null,
+        });
+      }),
+    );
+
+    it.effect("status calls a link with no stored relay URL incomplete, not provisioned", () =>
+      Effect.gen(function* () {
+        const { [RELAY_URL_SECRET]: _relayUrl, ...secrets } = DESKTOP_LINK;
+        const { printed } = yield* runOnPrem(["status"], { secrets });
+        assert.include(printed, "Environment link: pairing incomplete");
+        assert.include(printed, "Not paired with the On-Prem relay yet.");
+      }),
+    );
+
+    it.effect("unlink disables a desktop-made link, and says the relay record remains", () =>
+      Effect.gen(function* () {
+        const result = yield* runOnPrem(["unlink"], { secrets: DESKTOP_LINK });
+        assert.isTrue(Exit.isSuccess(result.exit));
+        assert.include(result.printed, "T3 Connect is disabled locally.");
+        assert.include(result.warned, "The relay-side environment record was not revoked.");
+        assert.notInclude(result.secretFiles, `${CLOUD_LINKED_USER_ID}.bin`);
+      }),
+    );
+
+    it.effect.each([
+      { ...ON_PREM_ENV, RIPARIAN_AUTH_BASE_URL: "http://public.example.com" },
+      { ...ON_PREM_ENV, T3CODE_RELAY_URL: "http://public.example.com" },
+    ])("logout fails, and keeps stored sign-ins, on an invalid URL: %j", (env) =>
+      Effect.gen(function* () {
+        const { exit, printed, secretFiles } = yield* runOnPrem(["logout"], {
+          env,
+          secrets: { "cloud-cli-oauth-token": "clerk", "riparian-cli-oauth-token-a": "riparian" },
+        });
+        assert.isTrue(Exit.isFailure(exit));
+        assert.notInclude(printed, "Signed out");
+        assert.includeMembers(secretFiles, [
+          "cloud-cli-oauth-token.bin",
+          "riparian-cli-oauth-token-a.bin",
+        ]);
+      }),
+    );
+
+    it.effect("publish asks an unlinked host to sign in", () =>
+      Effect.gen(function* () {
+        const { exit, printed } = yield* runOnPrem(["publish"]);
+        assert.isTrue(Exit.isSuccess(exit));
+        assert.include(printed, "connect login");
+      }),
+    );
+
+    it.effect("login fails before device authorization when the relay URL is missing", () =>
+      Effect.gen(function* () {
+        const { exit, printed, requests } = yield* runOnPrem(["login", "--headless"], {
+          env: { RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080" },
+        });
+        assert.isTrue(Exit.isFailure(exit));
+        assert.include(String(exit), "T3CODE_RELAY_URL");
+        assert.notInclude(printed, "expired");
+        assert.lengthOf(requests, 0);
+      }),
+    );
+  },
+);

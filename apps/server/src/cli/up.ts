@@ -344,11 +344,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   }
   const onPremStaysOn = onPrem && routes.connect && current.connect;
   const explicitConnect = Option.getOrElse(flags.connect, () => false);
-  const linkedToOtherRelay =
-    onPremStaysOn &&
-    (yield* readOnPremPairing().pipe(
-      Effect.catchTags({ ConfigError: () => Effect.succeed(null) }),
-    )) === "other-relay";
+  const linkedToOtherRelay = onPremStaysOn && (yield* readOnPremPairing()) === "other-relay";
   // A link the app made has no CLI sign-in to renew, so only --connect replaces it. Until then
   // service.env keeps describing that link, or a later `t3 connect` would see nothing to change.
   const keepsAppLink =
