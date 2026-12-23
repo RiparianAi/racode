@@ -2245,10 +2245,24 @@ describe("checkLinkStatus and revocation invariants", () => {
     }).pipe(Effect.provide(harness.layer), Effect.scoped);
   });
 
-  it.effect("links an approved host request On-Prem at its direct endpoint", () => {
+  it.effect.each([
+    { name: "this server's, from an older request", saved: {}, env: onPremEnv, host: "10.0.0.42" },
+    {
+      name: "the request's, over this server's stale one",
+      saved: { directEndpointUrl: "http://10.0.0.43:3773" },
+      env: onPremEnv,
+      host: "10.0.0.43",
+    },
+    {
+      name: "the request's, when this server started without On-Prem settings",
+      saved: { directEndpointUrl: "http://10.0.0.43:3773" },
+      env: {},
+      host: "10.0.0.43",
+    },
+  ])("links an approved host request at a direct endpoint: $name", ({ saved, env, host }) => {
     let endpoint: unknown;
     const harness = makeRealAuthCloudHarness({
-      env: onPremEnv,
+      env,
       initialSecrets: [
         [
           CLOUD_HOST_REQUEST_SECRET,
@@ -2260,6 +2274,7 @@ describe("checkLinkStatus and revocation invariants", () => {
             status: "approved",
             expiresAt: "2099-01-01T00:00:00.000Z",
             lastError: null,
+            ...saved,
           }),
         ],
       ],
@@ -2292,7 +2307,7 @@ describe("checkLinkStatus and revocation invariants", () => {
         }),
       ).toBe(true);
       expect(endpoint).toMatchObject({
-        httpBaseUrl: expect.stringMatching(/^http:\/\/10\.0\.0\.42:3773\/?$/),
+        httpBaseUrl: expect.stringContaining(`http://${host}:3773`),
         providerKind: "manual",
       });
     }).pipe(Effect.provide(harness.layer), Effect.scoped);

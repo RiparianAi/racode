@@ -24,7 +24,11 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CLOUD_HOST_REQUEST_SECRET, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
-import { onPremConnectEnabled } from "./publicConfig.ts";
+import {
+  connectEndpointUrlRawConfig,
+  normalizeConnectEndpointUrl,
+  onPremConnectEnabled,
+} from "./publicConfig.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 
 /**
@@ -51,6 +55,8 @@ export const LocalHostRequest = Schema.Struct({
   status: LocalHostRequestStatus,
   expiresAt: Schema.String,
   lastError: Schema.NullOr(Schema.String),
+  /** On-Prem: the address the request was made for. A running server may still have an older one. */
+  directEndpointUrl: Schema.optional(Schema.String),
 });
 export type LocalHostRequest = typeof LocalHostRequest.Type;
 const decodeLocal = Schema.decodeUnknownEffect(Schema.fromJsonString(LocalHostRequest));
@@ -135,7 +141,8 @@ const writeLocalHostRequest = Effect.fnUntraced(function* (record: LocalHostRequ
   yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, new TextEncoder().encode(encoded));
 });
 
-const readActive = (requestId: string) =>
+/** The saved request while `requestId` is still this machine's open one, else null. */
+export const readActiveHostRequest = (requestId: string) =>
   readLocalHostRequest.pipe(
     Effect.map((current) =>
       current !== null &&
@@ -145,10 +152,6 @@ const readActive = (requestId: string) =>
         : null,
     ),
   );
-
-/** True while `requestId` is still this machine's open request. */
-export const isCurrentHostRequest = (requestId: string) =>
-  readActive(requestId).pipe(Effect.map((current) => current !== null));
 
 /** Removes the saved request. The caller holds `withHostRequestLock`. */
 export const removeLocalHostRequestUnlocked = Effect.fn(
@@ -167,7 +170,7 @@ export const updateHostRequestIfCurrent = Effect.fn("cloud.host_enrollment.updat
 ) {
   return yield* withHostRequestLock(
     Effect.gen(function* () {
-      const current = yield* readActive(requestId);
+      const current = yield* readActiveHostRequest(requestId);
       if (current === null) return null;
       const next = { ...current, ...update };
       if (
@@ -192,7 +195,7 @@ export const activateHostRequest = Effect.fn("cloud.host_enrollment.activate")(f
 ) {
   return yield* withHostRequestLock(
     Effect.gen(function* () {
-      const current = yield* readActive(requestId);
+      const current = yield* readActiveHostRequest(requestId);
       if (current === null) return false;
       yield* install;
       yield* writeLocalHostRequest({ ...current, status: "linked", lastError: null });
@@ -310,6 +313,12 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
 }) {
   const thumbprint = hostKeyThumbprint((yield* EnvironmentSigningKey).publicKey);
   if (thumbprint === null) return yield* Effect.die("environment signing key is not SPKI PEM");
+  const onPrem = yield* onPremConnectEnabled;
+  const directEndpointUrl = onPrem
+    ? normalizeConnectEndpointUrl(
+        yield* connectEndpointUrlRawConfig.pipe(Effect.orElseSucceed(() => "")),
+      )
+    : null;
   // Hold the lock across the relay call so an unlink cannot finish between create and save.
   const { record, previous } = yield* withHostRequestLock(
     Effect.gen(function* () {
@@ -317,7 +326,7 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
       const proof = yield* signHostProof(input.relayUrl, {
         action: "create",
         address: input.address,
-        managedTunnelsEnabled: !(yield* onPremConnectEnabled),
+        managedTunnelsEnabled: !onPrem,
         reported: input.reported,
       });
       const view = yield* postHostProof(`${input.relayUrl}/v1/host-requests`, proof);
@@ -329,6 +338,7 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
         status: view.status,
         expiresAt: view.expiresAt,
         lastError: null,
+        ...(directEndpointUrl === null ? {} : { directEndpointUrl }),
       };
       yield* writeLocalHostRequest(record);
       return { record, previous };

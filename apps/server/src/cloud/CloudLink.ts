@@ -674,8 +674,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     return origin;
   });
 
-  const resolveDirectManualEndpoint = Effect.gen(function* () {
-    const configured = yield* connectEndpointUrlRawConfig.pipe(Effect.orElseSucceed(() => ""));
+  const parseDirectManualEndpoint = Effect.fnUntraced(function* (configured: string) {
     const raw = configured.trim();
     if (!raw) return null;
     const normalized = normalizeConnectEndpointUrl(raw);
@@ -687,9 +686,15 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       catch: () => new CloudLinkOriginInvalidError({ origin: "endpoint" }),
     });
   });
+  const resolveDirectManualEndpoint = connectEndpointUrlRawConfig.pipe(
+    Effect.orElseSucceed(() => ""),
+    Effect.flatMap(parseDirectManualEndpoint),
+  );
 
   const makeCloudLinkProof = Effect.fn("environment.cloud.makeLinkProof")(function* (
     request: RelayLinkProofRequest,
+    /** Wins over this process's own configured endpoint. */
+    directEndpointUrl?: string,
   ) {
     if (
       !isSupportedLinkProviderKind(request) ||
@@ -699,7 +704,11 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
     }
     const directManualEndpoint =
-      request.endpoint.providerKind === "manual" ? yield* resolveDirectManualEndpoint : null;
+      request.endpoint.providerKind !== "manual"
+        ? null
+        : directEndpointUrl === undefined
+          ? yield* resolveDirectManualEndpoint
+          : yield* parseDirectManualEndpoint(directEndpointUrl);
     const advertisedEndpoint = directManualEndpoint
       ? {
           httpBaseUrl: directManualEndpoint.httpBaseUrl,
@@ -1025,17 +1034,21 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     relayUrl: string,
     challenge: string,
     managedTunnelsEnabled: boolean,
+    directEndpointUrl?: string,
   ) =>
-    makeCloudLinkProof({
-      challenge,
-      relayIssuer: relayUrl,
-      endpoint: {
-        httpBaseUrl: parsedOrigin.httpBaseUrl,
-        wsBaseUrl: parsedOrigin.wsBaseUrl,
-        providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+    makeCloudLinkProof(
+      {
+        challenge,
+        relayIssuer: relayUrl,
+        endpoint: {
+          httpBaseUrl: parsedOrigin.httpBaseUrl,
+          wsBaseUrl: parsedOrigin.wsBaseUrl,
+          providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+        },
+        origin: parsedOrigin.origin,
       },
-      origin: parsedOrigin.origin,
-    });
+      directEndpointUrl,
+    );
 
   /** Installs the credentials from a relay link response. The caller holds the link-state lock. */
   const installLink = (
@@ -1372,14 +1385,17 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       return yield* endpointRuntime.withLinkStateLock(
         Effect.gen(function* () {
           // Unlink or cancel may have cleared the request since the poll.
-          if (!(yield* HostEnrollment.isCurrentHostRequest(request.requestId).pipe(withSecrets))) {
-            return false;
-          }
+          const saved = yield* HostEnrollment.readActiveHostRequest(request.requestId).pipe(
+            withSecrets,
+          );
+          if (saved === null) return false;
+          const { directEndpointUrl } = saved;
           const proof = yield* makeLinkProof(
             parsedOrigin,
             request.relayUrl,
             request.challenge,
-            !(yield* onPremConnectEnabled),
+            directEndpointUrl === undefined && !(yield* onPremConnectEnabled),
+            directEndpointUrl,
           );
           const link = yield* relayClientRequest({
             url: `${request.relayUrl}/v1/host-requests/${encodeURIComponent(request.requestId)}/link`,

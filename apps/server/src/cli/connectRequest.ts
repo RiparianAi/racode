@@ -83,9 +83,9 @@ const saveOnPremServiceEnv = Effect.fn("cli.connect.request_service_env")(functi
 /** Makes sure something runs the enrollment poller after this command exits. */
 const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function* (
   baseDir: Option.Option<string>,
+  settingsChanged: boolean,
 ) {
   const serveCommand = yield* resolveHostCliHint("serve", baseDir);
-  const settingsChanged = yield* saveOnPremServiceEnv();
   const restartHint = settingsChanged
     ? ` Run \`${yield* resolveHostCliHint("service restart", baseDir)}\` so it uses the new On-Prem settings.`
     : "";
@@ -139,6 +139,8 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     if (Option.isNone(installed)) return yield* fail("Could not install the T3 relay client.");
   }
 
+  // Saved first, so a server that starts after this always has them when it links.
+  const settingsChanged = yield* saveOnPremServiceEnv();
   const record = yield* HostEnrollment.createHostRequest({
     relayUrl: yield* relayUrlConfig,
     address,
@@ -150,7 +152,7 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
       HostEnrollmentUnavailableError: (error) => fail(error.message),
     }),
   );
-  const service = yield* ensureBackgroundServer(flags.baseDir);
+  const service = yield* ensureBackgroundServer(flags.baseDir, settingsChanged);
   const statusCommand = yield* resolveHostCliHint("connect request status", flags.baseDir);
   yield* Console.log(
     flags.json

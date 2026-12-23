@@ -130,12 +130,21 @@ it.effect("needs a fresh request when the approval was spent without a local lin
 
 it.effect.each([
   { env: {}, managedTunnelsEnabled: true },
-  { env: { RIPARIAN_AUTH_MODE: "riparian" }, managedTunnelsEnabled: false },
+  {
+    env: {
+      RIPARIAN_AUTH_MODE: "riparian",
+      T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.43:3773/",
+    },
+    managedTunnelsEnabled: false,
+    directEndpointUrl: "http://10.0.0.43:3773",
+  },
 ])("asks for a managed tunnel: $managedTunnelsEnabled with $env", (input) => {
   const relay = makeFakeRelay();
   return Effect.gen(function* () {
     yield* create;
     assert.strictEqual(relay.state.managedTunnelsEnabled, input.managedTunnelsEnabled);
+    const saved = yield* HostEnrollment.readLocalHostRequest;
+    assert.strictEqual(saved?.directEndpointUrl, input.directEndpointUrl);
   }).pipe(
     Effect.provide(
       Layer.merge(
