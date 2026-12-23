@@ -1,3 +1,4 @@
+import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
 import {
   cloudAuthReturnUrlOptions,
   onPremAuthReturnUrlOptions,
@@ -7,7 +8,11 @@ import {
   RIPARIAN_DEFAULT_INSTALL_BASE_URL,
   RIPARIAN_RELEASES_URL,
 } from "@t3tools/shared/riparianBrand";
-import { riparianDesktopScheme, type RiparianEdition } from "@t3tools/shared/riparianEdition";
+import {
+  normalizeRiparianServerUrl,
+  riparianDesktopScheme,
+  type RiparianEdition,
+} from "@t3tools/shared/riparianEdition";
 
 import { desktopRiparianEdition, isRiparianOnPremEdition } from "./edition";
 
@@ -217,4 +222,40 @@ export function resolveRiparianDesktopDownloadUrl(): string {
     return `${installBaseUrl}/`;
   }
   return RIPARIAN_RELEASES_URL;
+}
+
+/** A download page that is HTTPS, or HTTP on a private network, and not upstream's. */
+function validDownloadPage(value: string): string | null {
+  const url = URL.parse(value);
+  return url && !url.username && !url.password && normalizeRiparianServerUrl(url.origin) !== null
+    ? value
+    : null;
+}
+
+/**
+ * Where a desktop build that can't install updates sends people, or `null` when On-Prem has no
+ * server to download from. On-Prem never falls back to a Cloud or GitHub page, so it ignores
+ * build-time URLs. Reads the desktop bridge synchronously: call it only while showing an offer.
+ */
+export function resolveRiparianManualUpdateDownloadUrl(
+  channel: "latest" | "nightly",
+): string | null {
+  if (desktopRiparianEdition() === "onprem") {
+    const serverUrl = readDesktopServerConfig()?.authBaseUrl;
+    return serverUrl ? validDownloadPage(`${serverUrl}/`) : null;
+  }
+
+  const cfg = resolveRiparianConfig();
+  const configured =
+    normalizeString(readWindowConfig()?.desktopDownloadUrl) ||
+    normalizeString(readStoredConfig()?.desktopDownloadUrl);
+  if (cfg.authMode === "riparian") {
+    return validDownloadPage(configured) ?? validDownloadPage(`${cfg.authBaseUrl}/`);
+  }
+  const env = import.meta.env as Record<string, string | undefined>;
+  return (
+    validDownloadPage(configured || normalizeString(env.VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL)) ??
+    validDownloadPage(`${resolveInstallBaseUrl(cfg)}/`) ??
+    desktopDownloadPage(channel)
+  );
 }
