@@ -691,7 +691,11 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const makeCloudLinkProof = Effect.fn("environment.cloud.makeLinkProof")(function* (
     request: RelayLinkProofRequest,
   ) {
-    if (!isSupportedLinkProviderKind(request)) {
+    if (
+      !isSupportedLinkProviderKind(request) ||
+      // A self-hosted relay runs no tunnels, so only a direct endpoint can work.
+      (request.endpoint.providerKind !== "manual" && (yield* onPremConnectEnabled))
+    ) {
       return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
     }
     const directManualEndpoint =
@@ -824,6 +828,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const startManagedTunnelIfOriginConfirmed = Effect.fn(
     "environment.cloud.startManagedCloudTunnelIfOriginConfirmed",
   )(function* (localOrigin: string) {
+    if (yield* onPremConnectEnabled) return false;
     const parsedOrigin = yield* Effect.try({
       try: () => parseManagedEndpointLocalOrigin(localOrigin),
       catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
@@ -879,7 +884,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // Reject unsupported runtimes before they can stop a healthy tunnel.
       if (
         payload.endpointRuntime !== null &&
-        payload.endpointRuntime.providerKind !== "cloudflare_tunnel"
+        (payload.endpointRuntime.providerKind !== "cloudflare_tunnel" ||
+          (yield* onPremConnectEnabled))
       ) {
         return yield* new CloudLinkEndpointUnavailableError({
           reason: "runtime-not-started",
@@ -1373,7 +1379,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             parsedOrigin,
             request.relayUrl,
             request.challenge,
-            true,
+            !(yield* onPremConnectEnabled),
           );
           const link = yield* relayClientRequest({
             url: `${request.relayUrl}/v1/host-requests/${encodeURIComponent(request.requestId)}/link`,
@@ -1541,6 +1547,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           return { _tag: "revoked" } as const;
         }
         if (
+          (yield* onPremConnectEnabled) ||
           Option.isNone(runtimeConfig) ||
           Option.isNone(relayUrl) ||
           Option.isNone(cloudUserId) ||
@@ -1669,6 +1676,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     expectedConfig?: RelayManagedEndpointRuntimeConfig,
     options?: { readonly retryRuntimeFailures?: boolean },
   ) {
+    if (yield* onPremConnectEnabled) return false;
     const initial = yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
         const [runtimeConfig, relayUrl, cloudUserId, environmentCredential, revoked] =
@@ -1847,6 +1855,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const releaseManagedTunnelOnShutdown = Effect.fn(
     "environment.cloud.releaseManagedTunnelOnShutdown",
   )(function* () {
+    if (yield* onPremConnectEnabled) return false;
     const runtimeConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
     if (Option.isNone(runtimeConfig)) {
       return false;
@@ -1928,21 +1937,21 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       ],
       { concurrency: 8 },
     );
+    // A tunnel config left from a Cloud link never runs On-Prem, so it is not reported.
+    const managedTunnelActive =
+      Option.isSome(endpointRuntimeConfig) && !(yield* onPremConnectEnabled);
     // The hostname arrives once cloudflared connects, before any check passes.
-    const connector = Option.isSome(endpointRuntimeConfig)
-      ? yield* endpointRuntime.inspectConnector
-      : null;
-    const latestReachability = yield* reachability.latest({
-      configured: Option.isSome(endpointRuntimeConfig),
-      connectorPid: connector?.pid ?? null,
-    });
+    const connector = managedTunnelActive ? yield* endpointRuntime.inspectConnector : null;
+    const latestReachability = managedTunnelActive
+      ? yield* reachability.latest({ configured: true, connectorPid: connector?.pid ?? null })
+      : Option.none();
     return {
       linked: Option.isSome(cloudUserId),
       linkRevoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
       cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
       relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
       relayIssuer: Option.isSome(relayIssuer) ? bytesToString(relayIssuer.value) : null,
-      managedTunnelActive: Option.isSome(endpointRuntimeConfig),
+      managedTunnelActive,
       publishAgentActivity: Option.isSome(publishAgentActivity)
         ? bytesToString(publishAgentActivity.value) === "true"
         : false,

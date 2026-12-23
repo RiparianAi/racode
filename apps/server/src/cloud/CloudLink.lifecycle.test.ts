@@ -29,6 +29,7 @@ import {
 } from "effect/http";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
+  decodeRelayJwt,
   RELAY_LINK_PROOF_TYP,
   RELAY_MINT_REQUEST_TYP,
   signRelayJwt,
@@ -67,6 +68,7 @@ import {
 import {
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINK_REVOKED,
   CLOUD_LINK_REVOKED_CONFIRMED,
   CLOUD_LINKED_USER_ID,
@@ -2147,6 +2149,152 @@ describe("checkLinkStatus and revocation invariants", () => {
       expect(
         new TextDecoder().decode(harness.values.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)),
       ).toBe("env-cred-onprem");
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  const onPremEnv = {
+    T3CODE_RELAY_URL: "http://10.0.0.5:8091",
+    RIPARIAN_AUTH_MODE: "riparian",
+    RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080",
+    T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.42:3773",
+  };
+  const cloudflareRuntime = {
+    providerKind: "cloudflare_tunnel",
+    connectorToken: "old-token",
+    tunnelId: "old-tunnel",
+  } as const;
+
+  it.effect("refuses a managed tunnel On-Prem without touching the current link", () => {
+    const harness = makeRealAuthCloudHarness({ env: onPremEnv, initialSecrets: linkedSecrets() });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const proofError = yield* link
+        .linkProof({
+          challenge: "challenge-1",
+          relayIssuer: onPremEnv.T3CODE_RELAY_URL,
+          endpoint: {
+            httpBaseUrl: "http://127.0.0.1:3773",
+            wsBaseUrl: "ws://127.0.0.1:3773",
+            providerKind: "cloudflare_tunnel",
+          },
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        })
+        .pipe(Effect.flip);
+      expect(proofError).toMatchObject({ _tag: "CloudLinkOriginInvalidError", origin: "endpoint" });
+
+      const before = new Map(harness.values);
+      const configError = yield* link
+        .applyRelayConfig({
+          relayUrl: onPremEnv.T3CODE_RELAY_URL,
+          cloudUserId: "user-123",
+          environmentCredential: "env-cred-2",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: cloudflareRuntime,
+        })
+        .pipe(Effect.flip);
+      expect(configError._tag).toBe("CloudLinkEndpointUnavailableError");
+      expect(harness.values).toEqual(before);
+      expect(harness.applyConfigCalls).toEqual([]);
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect("never starts a leftover managed tunnel On-Prem, and still detects revocation", () => {
+    const harness = makeRealAuthCloudHarness({
+      env: onPremEnv,
+      initialSecrets: [
+        ...linkedSecrets(),
+        [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(cloudflareRuntime)],
+        [
+          CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+          JSON.stringify({
+            config: cloudflareRuntime,
+            origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+          }),
+        ],
+      ],
+      onHttpRequest: () =>
+        Effect.succeed(
+          Response.json(
+            {
+              _tag: "RelayAuthInvalidError",
+              code: "auth_invalid",
+              reason: "not_authorized",
+              traceId: "trace-1",
+            },
+            { status: 401 },
+          ),
+        ),
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const origin = "http://127.0.0.1:3773";
+      expect(yield* link.startManagedTunnelIfOriginConfirmed(origin)).toBe(false);
+      expect(yield* link.registerManagedTunnelRecovery(origin)).toEqual({ status: "not_linked" });
+      expect(yield* link.recoverManagedTunnel(origin)).toBe(false);
+      expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(false);
+      expect(harness.applyConfigCalls).toEqual([]);
+      expect(harness.requests).toEqual([]);
+
+      const state = yield* link.linkState();
+      expect(state).toMatchObject({ linked: true, managedTunnelActive: false });
+      expect(state).not.toHaveProperty("reachability");
+
+      expect(yield* link.checkLinkStatus({ ignoreIdleGate: true })).toMatchObject({
+        status: "revoked",
+      });
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect("links an approved host request On-Prem at its direct endpoint", () => {
+    let endpoint: unknown;
+    const harness = makeRealAuthCloudHarness({
+      env: onPremEnv,
+      initialSecrets: [
+        [
+          CLOUD_HOST_REQUEST_SECRET,
+          JSON.stringify({
+            requestId: "hr_1",
+            relayUrl: onPremEnv.T3CODE_RELAY_URL,
+            hostKeyThumbprint: "thumbprint",
+            maskedAddress: "o***@acme.test",
+            status: "approved",
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            lastError: null,
+          }),
+        ],
+      ],
+      onHttpRequest: (request) =>
+        Effect.gen(function* () {
+          if (request.body._tag !== "Uint8Array") return yield* Effect.die("missing proof");
+          const { proof } = JSON.parse(new TextDecoder().decode(request.body.body)) as {
+            proof: string;
+          };
+          endpoint = (yield* decodeRelayJwt(proof).pipe(Effect.orDie)).endpoint;
+          return Response.json({
+            ok: true,
+            cloudUserId: "user-123",
+            environmentId: "env_123",
+            endpoint,
+            endpointRuntime: null,
+            relayIssuer: onPremEnv.T3CODE_RELAY_URL,
+            environmentCredential: "env-cred-onprem",
+            cloudMintPublicKey: cloudMintKeys.publicKey,
+          });
+        }),
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(
+        yield* link.linkFromHostRequest("http://127.0.0.1:3773", {
+          relayUrl: onPremEnv.T3CODE_RELAY_URL,
+          requestId: "hr_1",
+          challenge: "challenge-1",
+        }),
+      ).toBe(true);
+      expect(endpoint).toMatchObject({
+        httpBaseUrl: expect.stringMatching(/^http:\/\/10\.0\.0\.42:3773\/?$/),
+        providerKind: "manual",
+      });
     }).pipe(Effect.provide(harness.layer), Effect.scoped);
   });
 

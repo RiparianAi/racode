@@ -530,7 +530,12 @@ it("treats a new server, relay or endpoint as a change that needs a new pairing"
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 connect On-Prem",
   (it) => {
-    const runOnPrem = (env: Record<string, string>, restartFails: boolean, connectOn = true) =>
+    const runOnPrem = (
+      env: Record<string, string>,
+      restartFails: boolean,
+      connectOn = true,
+      appLinked = false,
+    ) =>
       Effect.gen(function* () {
         events.length = 0;
         link.desired = connectOn;
@@ -539,6 +544,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-onprem-test-" });
         yield* fs.writeFileString(`${baseDir}/service.env`, ON_PREM_SERVICE_ENV);
+        if (appLinked) {
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          yield* fs.writeFileString(
+            `${baseDir}/userdata/secrets/${CLOUD_LINKED_USER_ID}.bin`,
+            "usr_1",
+          );
+        }
         vi.spyOn(BootService, "layer").mockReturnValue(
           Layer.succeed(
             BootService.BootService,
@@ -563,10 +575,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             }),
           ),
         );
-        yield* Command.runWith(connectCommand, { version: packageJson.version })([
-          "--base-dir",
-          baseDir,
-        ]).pipe(
+        yield* (
+          appLinked
+            ? Command.runWith(upCommand, { version: packageJson.version })([
+                "--base-dir",
+                baseDir,
+                "--no-lan",
+              ])
+            : Command.runWith(connectCommand, { version: packageJson.version })([
+                "--base-dir",
+                baseDir,
+              ])
+        ).pipe(
           Effect.provideService(HostProcess.Environment, {}),
           Effect.provide(
             Layer.mergeAll(
@@ -618,6 +638,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         );
         expect(events).not.toContain("link");
         expect(serviceEnv).toBe(ON_PREM_SERVICE_ENV);
+      }),
+    );
+
+    it.effect("keeps a direct link the app made, without a CLI sign-in, when LAN changes", () =>
+      Effect.gen(function* () {
+        const serviceEnv = yield* runOnPrem(movedServer, false, false, true);
+        expect(events).toEqual(["restart"]);
+        expect(serviceEnv).toContain("T3CODE_LAN=false");
+        // Written only while Connect counts as on.
+        expect(serviceEnv).toContain("T3CODE_RELAY_URL=http://10.0.0.9:8091");
       }),
     );
 

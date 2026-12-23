@@ -24,6 +24,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CLOUD_HOST_REQUEST_SECRET, CLOUD_LINK_REVOKED, CLOUD_LINKED_USER_ID } from "./config.ts";
 import { EnvironmentSigningKey } from "./environmentKeys.ts";
+import { onPremConnectEnabled } from "./publicConfig.ts";
 import { acquireServiceSelectionLock } from "./serviceSelectionLock.ts";
 
 /**
@@ -316,7 +317,7 @@ export const createHostRequest = Effect.fn("cloud.host_enrollment.create")(funct
       const proof = yield* signHostProof(input.relayUrl, {
         action: "create",
         address: input.address,
-        managedTunnelsEnabled: true,
+        managedTunnelsEnabled: !(yield* onPremConnectEnabled),
         reported: input.reported,
       });
       const view = yield* postHostProof(`${input.relayUrl}/v1/host-requests`, proof);

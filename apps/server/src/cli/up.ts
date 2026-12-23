@@ -33,6 +33,7 @@ import {
   connectSubcommands,
   disconnectCloud,
   headlessFlag,
+  layerServiceEnvOnPrem,
   linkEnvironmentForConnect,
   readRelayCredential,
   requireConnectAllowed,
@@ -79,16 +80,17 @@ interface Setup {
 
 /**
  * T3 Connect is on when this CLI asked for a managed link, or when the desktop or
- * web app made one: that saves the tunnel config but no CLI marker. Revoked is off.
+ * web app made one: that saves the tunnel config, or only the linked account On-Prem,
+ * but no CLI marker. Revoked is off.
  */
 export const connectEnabled = (link: {
   readonly cliDesired: boolean;
   readonly cliMode: CliState.CliDesiredLinkMode;
-  readonly managedTunnel: boolean;
+  readonly appLink: boolean;
   readonly revoked: boolean;
 }) =>
   // The server starts no tunnel for a CLI publish-only link, even with an old tunnel config.
-  !link.revoked && (link.cliDesired ? link.cliMode === "managed" : link.managedTunnel);
+  !link.revoked && (link.cliDesired ? link.cliMode === "managed" : link.appLink);
 
 const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const { baseDir } = yield* ServerConfig.ServerConfig;
@@ -105,7 +107,11 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
     ? connectEnabled({
         cliDesired: yield* CliState.readCliDesiredCloudLink,
         cliMode: yield* CliState.readCliDesiredLinkMode,
-        managedTunnel: Option.isSome(yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG)),
+        appLink: Option.isSome(
+          yield* secrets.get(
+            (yield* onPremConnectEnabled) ? CLOUD_LINKED_USER_ID : CLOUD_ENDPOINT_RUNTIME_CONFIG,
+          ),
+        ),
         revoked: connectRevoked,
       })
     : null;
@@ -165,8 +171,15 @@ const needsRestart = (before: Routes, after: Routes) =>
 
 const CHOICES = {
   connect: { title: "T3 Connect", description: "Creates a tunnel to control your PC." },
+  onPremConnect: {
+    title: "T3 Connect",
+    description: "Registers this machine with your relay. Other devices need a route to it.",
+  },
   lan: { title: "Local network", description: "LAN and tailnet. Pairing code required." },
-} satisfies Record<Route, { readonly title: string; readonly description: string }>;
+} satisfies Record<
+  Route | "onPremConnect",
+  { readonly title: string; readonly description: string }
+>;
 
 /** The commands hints name, run with the caller's --base-dir and launcher. */
 const resolveHints = Effect.fn("cli.up.resolve_hints")(function* (baseDir: Option.Option<string>) {
@@ -312,7 +325,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         selectNone: "Clear all",
         inverseSelection: "Invert selection",
         choices: plan.ask.map((route) => ({
-          ...CHOICES[route],
+          ...CHOICES[route === "connect" && onPrem ? "onPremConnect" : route],
           value: route,
           selected: plan.routes[route],
         })),
@@ -328,12 +341,16 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       }, or use --yes for the default. See \`t3 up --help\`.`,
     });
   }
-  // A new server, relay or endpoint needs a new sign-in and link, even with T3 Connect on.
-  const relinkOnPrem =
+  const onPremChanged =
     onPrem &&
     routes.connect &&
     current.connect &&
     onPremSettingsChanged(onPremEnv, serviceEnvBefore);
+  // A new server, relay or endpoint needs a new sign-in and link, even with T3 Connect on.
+  // A link the app made has no CLI sign-in to renew, so only --connect replaces it.
+  const relinkOnPrem =
+    onPremChanged &&
+    ((yield* CliState.readCliDesiredCloudLink) || Option.getOrElse(flags.connect, () => false));
   const onPremEntries = onPrem && routes.connect ? onPremEnv : {};
   const previousOnPremEntries = Object.fromEntries(
     Object.keys(onPremEntries).map((key) => [key, serviceEnvBefore[key]]),
@@ -369,7 +386,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   const restart =
     before.service.installed &&
     (before.service.current || newer) &&
-    (needsRestart(current, routes) || stopped || relinkOnPrem);
+    (needsRestart(current, routes) || stopped || onPremChanged);
   // An older or broken service is reinstalled, which restarts it too.
   const update = before.service.installed && !before.service.current && !newer && !stopped;
   if ((restart || update) && interactive && !stopped) {
@@ -699,6 +716,7 @@ export const statusCommand = Command.make("status", {
         Effect.provide(
           Layer.merge(CliService.layer(config), ServerSecretStore.layer).pipe(
             Layer.provideMerge(ServerConfig.layer(config)),
+            Layer.provideMerge(layerServiceEnvOnPrem(config.baseDir)),
           ),
         ),
       );
