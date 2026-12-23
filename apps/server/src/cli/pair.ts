@@ -11,6 +11,7 @@ import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassifica
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
+import { riparianDesktopScheme } from "@t3tools/shared/riparianEdition";
 import {
   buildTailscaleHttpsBaseUrl,
   DEFAULT_TAILSCALE_SERVE_PORT,
@@ -46,10 +47,11 @@ import {
   renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
-import { pairingAppLinkScheme } from "../riparian/endpoints.ts";
+import { effectiveServerEdition, RiparianServerUpdateBuild } from "../riparian/updateFeed.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import { baseDirFlag, DurationFromString } from "./config.ts";
 import { hostShellWord, resolveHostCliCommand, resolveHostCliHint } from "./invocation.ts";
+import * as CliService from "./service.ts";
 
 const WELL_KNOWN_ENVIRONMENT_PATH = "/.well-known/t3/environment";
 const PAIR_PROBE_TIMEOUT = Duration.millis(2_500);
@@ -216,6 +218,7 @@ const formatPairOutput = (input: {
   readonly serverLabel: string;
   readonly origin: string;
   readonly pairingUrl: string;
+  readonly appLinkScheme: string;
   readonly token: string;
   readonly expiresAt: DateTime.Utc;
   readonly notes: ReadonlyArray<string>;
@@ -226,7 +229,7 @@ const formatPairOutput = (input: {
     renderTerminalQrCode(input.pairingUrl),
     "",
     `Pairing URL: ${input.pairingUrl}`,
-    `App link: ${buildPairingAppLink(input.pairingUrl, pairingAppLinkScheme())}`,
+    `App link: ${buildPairingAppLink(input.pairingUrl, input.appLinkScheme)}`,
     `Token: ${input.token}`,
     `Expires: ${DateTime.formatIso(input.expiresAt)}`,
     ...input.notes.flatMap((note) => ["", `Note: ${note}`]),
@@ -611,12 +614,24 @@ export const pairCommand = Command.make("pair", {
         label: flags.label,
       });
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      // Only the background service loads service.env; a foreground server ignores it.
+      const serviceEnv = target.state.serviceManaged
+        ? (yield* CliService.readServiceEnv(target.baseDir).pipe(
+            Effect.orElseSucceed(() => ({ entries: {} })),
+          )).entries
+        : {};
+      const edition = effectiveServerEdition(
+        yield* RiparianServerUpdateBuild,
+        yield* HostProcess.Environment,
+        serviceEnv,
+      );
 
       yield* Console.log(
         formatPairOutput({
           serverLabel: target.descriptor.label,
           origin: target.state.origin,
           pairingUrl,
+          appLinkScheme: riparianDesktopScheme(edition, false),
           token: issued.credential,
           expiresAt: issued.expiresAt,
           notes,

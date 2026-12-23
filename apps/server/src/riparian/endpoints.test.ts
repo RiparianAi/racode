@@ -231,8 +231,9 @@ describe("resolveTelemetryIngestHost", () => {
 });
 
 describe("pairingAppLinkScheme", () => {
-  it("opens On-Prem pairing links in RA Code On-Prem and leaves Cloud on upstream's scheme", () => {
-    expect(pairingAppLinkScheme(onPrem)).toBe("racode-onprem");
-    expect(pairingAppLinkScheme(cloud)).toBeUndefined();
+  it("opens pairing links in the desktop app of the server's edition", () => {
+    expect(pairingAppLinkScheme({}, cloud)).toBe("racode");
+    expect(pairingAppLinkScheme({}, onPrem)).toBe("racode-onprem");
+    expect(pairingAppLinkScheme({ RIPARIAN_AUTH_MODE: "riparian" }, cloud)).toBe("racode-onprem");
   });
 });

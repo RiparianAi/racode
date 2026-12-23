@@ -32,16 +32,26 @@ describe("buildPairingUrl", () => {
 });
 
 describe("extractPairingUrlFromQrPayload", () => {
-  it.each(["t3code", "t3code-dev", "t3code-preview", "t3nitro", "t3nitro-dev"])(
-    "unwraps %s:// deep links that carry an encoded pairing url",
-    (scheme) => {
-      expect(
-        extractPairingUrlFromQrPayload(
-          `${scheme}://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token`,
-        ),
-      ).toBe("https://remote.example.com/pair#token=pairing-token");
-    },
-  );
+  it.each([
+    "t3code",
+    "t3code-dev",
+    "t3code-preview",
+    "t3nitro",
+    "t3nitro-dev",
+    "racode",
+    "racode-dev",
+    "racode-onprem",
+    "racode-onprem-dev",
+  ])("unwraps scanned and pasted %s:// deep links that carry an encoded pairing url", (scheme) => {
+    const link = `${scheme}://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token`;
+    expect(extractPairingUrlFromQrPayload(link)).toBe(
+      "https://remote.example.com/pair#token=pairing-token",
+    );
+    expect(parsePairingUrl(link)).toEqual({
+      host: "https://remote.example.com",
+      code: "pairing-token",
+    });
+  });
 });
 
 describe("parsePairingUrl", () => {

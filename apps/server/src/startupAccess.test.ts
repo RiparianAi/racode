@@ -309,7 +309,8 @@ describe("headlessServeOutput", () => {
       const { text, issued, issuedCredentials } = yield* output(false);
       expect(issued).toBe(1);
       expectIssuedCredentialInOutput(text, "http://127.0.0.1:3773", issuedCredentials);
-    }),
+      expect(text).toContain("App link: racode://pair?pairingUrl=http%3A%2F%2F127.0.0.1%3A3773%2F");
+    }).pipe(Effect.provideService(HostProcess.Environment, {})),
   );
 
   it.effect("prints the Tailscale Serve address when Serve publishes this server", () =>

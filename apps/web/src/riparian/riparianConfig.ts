@@ -2,6 +2,7 @@ import {
   RIPARIAN_DEFAULT_INSTALL_BASE_URL,
   RIPARIAN_RELEASES_URL,
 } from "@t3tools/shared/riparianBrand";
+import { riparianDesktopScheme, type RiparianEdition } from "@t3tools/shared/riparianEdition";
 
 import { desktopRiparianEdition, isRiparianOnPremEdition } from "./edition";
 
@@ -113,6 +114,15 @@ export function resolveRiparianConfig(): RiparianRuntimeConfig {
 
 export function isRiparianOnPremMode(): boolean {
   return resolveRiparianConfig().authMode === "riparian";
+}
+
+/** The desktop app this page's deep links open; a Cloud web build can serve On-Prem at runtime. */
+export function resolveRiparianDesktopEdition(): RiparianEdition {
+  return isRiparianOnPremMode() ? "onprem" : "cloud";
+}
+
+export function resolveRiparianDesktopScheme(): string {
+  return riparianDesktopScheme(resolveRiparianDesktopEdition(), false);
 }
 
 /** Where the user puts this machine's LAN or VPN address; T3 Code listens on port 3773. */

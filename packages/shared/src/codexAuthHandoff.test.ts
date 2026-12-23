@@ -53,7 +53,17 @@ describe("Codex desktop handoff", () => {
     const devLink = codexAuthHandoffUrl(onPrem, true, "onprem");
     expect(new URL(devLink).protocol).toBe("racode-onprem-dev:");
     expect(readCodexAuthHandoff(devLink, true)).toEqual(onPrem);
-    expect(new URL(codexAuthHandoffUrl(input)).protocol).toBe("t3code:");
+  });
+  it("hands RA Code Cloud sign-ins to its own scheme and still reads legacy links", () => {
+    const link = codexAuthHandoffUrl(input);
+    expect(new URL(link).protocol).toBe("racode:");
+    expect(readCodexAuthHandoff(link.replace("racode:", "t3code:"), false)).toEqual(input);
+    const devLink = codexAuthHandoffUrl(input, true);
+    expect(new URL(devLink).protocol).toBe("racode-dev:");
+    expect(readCodexAuthHandoff(devLink, true)).toEqual(input);
+    expect(readCodexAuthHandoff(devLink.replace("racode-dev:", "t3code-dev:"), true)).toEqual(
+      input,
+    );
   });
   it("rejects other handlers, schemes, arbitrary return sites, and non-OpenAI authorization", () => {
     const link = codexAuthHandoffUrl(input);

@@ -17,7 +17,7 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
-import { isRiparianOnPremEdition } from "../../riparian/edition";
+import { resolveRiparianDesktopEdition } from "../../riparian/riparianConfig";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
 import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -541,7 +541,7 @@ function ManagedCodexSetup({
             flowId: auth.flowId,
           },
           import.meta.env.DEV,
-          isRiparianOnPremEdition() ? "onprem" : "cloud",
+          resolveRiparianDesktopEdition(),
         )
       : null;
   const waitingControl = (

@@ -69,9 +69,11 @@ describe("remote", () => {
   it("round-trips pairing urls through app links on every channel scheme", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const appLink = buildPairingAppLink(pairingUrl);
-    expect(appLink.startsWith("t3code://pair?")).toBe(true);
+    expect(appLink.startsWith("racode://pair?")).toBe(true);
     expect(readPairingAppLink(appLink)).toBe(pairingUrl);
-    expect(readPairingAppLink(appLink.replace("t3code:", "t3code-dev:"))).toBe(pairingUrl);
+    expect(readPairingAppLink(appLink.replace("racode:", "racode-dev:"))).toBe(pairingUrl);
+    expect(readPairingAppLink(appLink.replace("racode:", "t3code:"))).toBe(pairingUrl);
+    expect(readPairingAppLink(appLink.replace("racode:", "t3code-dev:"))).toBe(pairingUrl);
     expect(readPairingAppLink("t3code://pair")).toBeNull();
     const onPremLink = buildPairingAppLink(pairingUrl, "racode-onprem");
     expect(onPremLink.startsWith("racode-onprem://pair?")).toBe(true);

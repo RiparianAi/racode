@@ -15,6 +15,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -25,6 +26,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
 import {
+  SERVICE_ENV_FILE,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
 } from "../cloud/serviceProtocol.ts";
@@ -40,7 +42,6 @@ import { resolveHostCliCommand } from "./invocation.ts";
 import { ServePortOccupiedError } from "./pair.ts";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { buildPairingAppLink } from "@t3tools/shared/remote";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -298,7 +299,10 @@ describe("t3 pair", () => {
 
         const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];
         assert.isString(token);
-        assert.include(output, `App link: ${buildPairingAppLink(`${origin}/pair#token=${token}`)}`);
+        assert.include(
+          output,
+          `App link: racode://pair?pairingUrl=${encodeURIComponent(`${origin}/pair#token=${token}`)}`,
+        );
 
         const listed = yield* captureStdout(
           runCli(["auth", "pairing", "list", "--base-dir", baseDir, "--json"]),
@@ -314,7 +318,6 @@ describe("t3 pair", () => {
     ).pipe(
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       Effect.provideService(HostProcess.Environment, {
-        ...process.env,
         [SERVICE_LAUNCHER_CONTEXT_ENV]: JSON.stringify({
           protocol: SERVICE_LAUNCHER_PROTOCOL,
           childVersion: packageJson.version,
@@ -327,6 +330,42 @@ describe("t3 pair", () => {
         off: () => undefined,
       }),
     ),
+  );
+
+  it.effect.each([
+    { server: "managed", serviceManaged: true, scheme: "racode-onprem" },
+    { server: "foreground", serviceManaged: false, scheme: "racode" },
+  ])(
+    "prints a $scheme app link for a $server server when service.env names On-Prem",
+    ({ serviceManaged, scheme }) =>
+      withDescriptorServer((origin) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const baseDir = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-pair-service-env-test-",
+          });
+          // Windows PowerShell 5.1 saves UTF-8 with a byte order mark.
+          yield* fs.writeFileString(
+            NodePath.join(baseDir, SERVICE_ENV_FILE),
+            "\uFEFFVITE_RIPARIAN_AUTH_MODE=riparian\n",
+          );
+          yield* persistServerRuntimeState({
+            path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+            state: yield* makePersistedServerRuntimeState({
+              config: { host: "127.0.0.1", devUrl: undefined },
+              port: Number(new URL(origin).port),
+              serviceManaged,
+            }),
+          });
+
+          const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
+
+          assert.include(output, `App link: ${scheme}://pair?pairingUrl=`);
+        }),
+      ).pipe(
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        Effect.provideService(HostProcess.Environment, {}),
+      ),
   );
 
   it.effect("refuses --tailscale before turning on Serve when the policy keeps clients local", () =>
