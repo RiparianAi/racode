@@ -44,6 +44,27 @@ describe("Codex desktop handoff", () => {
       returnUrl: input.returnUrl,
     });
   });
+  it.each(["https://code.riparianai.dev", "https://riparian.example.com", "http://10.0.0.5:8080"])(
+    "carries a sign-in back to %s only where that origin is trusted",
+    (origin) => {
+      const trusted = { allowedOrigins: [origin], allowDefaultHostedOrigin: false };
+      const hosted = { ...input, returnUrl: `${origin}/welcome#agents:remote-environment` };
+      const link = codexAuthHandoffUrl(hosted);
+      expect(readCodexAuthHandoff(link, false, trusted)).toEqual(hosted);
+      expect(readCodexAuthHandoff(link, false)).toBeUndefined();
+      const delivery = codexAuthDeliveryUrl(hosted, callbackUrl, trusted);
+      expect(() => codexAuthDeliveryUrl(hosted, callbackUrl)).toThrow();
+      expect(readCodexAuthDelivery(delivery, trusted)?.returnUrl).toBe(hosted.returnUrl);
+      expect(readCodexAuthDelivery(delivery)).toBeUndefined();
+    },
+  );
+  it("refuses the upstream hosted app where it is not allowed", () => {
+    const onPrem = { allowDefaultHostedOrigin: false };
+    expect(readCodexAuthHandoff(codexAuthHandoffUrl(input), false, onPrem)).toBeUndefined();
+    expect(() => codexAuthDeliveryUrl(input, callbackUrl, onPrem)).toThrow();
+    const delivery = codexAuthDeliveryUrl(input, callbackUrl);
+    expect(readCodexAuthDelivery(delivery, onPrem)).toBeUndefined();
+  });
   it("hands RA Code On-Prem sign-ins to its own scheme", () => {
     const onPrem = { ...input, returnUrl: "racode-onprem://app/welcome#agents:remote-environment" };
     const link = codexAuthHandoffUrl(onPrem, false, "onprem");
