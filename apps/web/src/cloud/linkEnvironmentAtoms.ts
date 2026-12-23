@@ -28,6 +28,8 @@ export const linkEnvironment = createRuntimeCommand(connectionAtomRuntime, {
     readonly target: CloudLinkTarget;
     readonly clerkToken: string;
     readonly mode?: CloudLinkMode;
+    readonly replaceExisting?: boolean;
+    readonly publishAgentActivity?: boolean;
   }) => linkEnvironmentToCloud(input),
 });
 

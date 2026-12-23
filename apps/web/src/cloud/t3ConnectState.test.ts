@@ -19,6 +19,8 @@ function linkState(input: {
   };
 }
 
+const owner = { userId: "user", relayUrl: "https://relay.example.test/" };
+
 describe("cloudChangeReplacesLink", () => {
   it.each([
     {
@@ -56,9 +58,54 @@ describe("cloudChangeReplacesLink", () => {
       publish: false,
       expected: false,
     },
-  ])("$name → $expected", ({ state, tunnel, publish, expected }) => {
+    {
+      name: "On-Prem: registering",
+      onPrem: owner,
+      state: { linked: false, tunnel: false },
+      tunnel: true,
+      publish: false,
+      expected: true,
+    },
+    {
+      name: "On-Prem: toggling publish on a direct link",
+      onPrem: owner,
+      state: { linked: true, tunnel: false },
+      tunnel: true,
+      publish: false,
+      expected: false,
+    },
+    {
+      name: "On-Prem: registering again after a revoked link",
+      onPrem: owner,
+      state: { linked: true, tunnel: false, revoked: true },
+      tunnel: true,
+      publish: true,
+      expected: true,
+    },
+    {
+      name: "On-Prem: publishing on another account's registration",
+      onPrem: { ...owner, userId: "other-user" },
+      state: { linked: true, tunnel: false },
+      tunnel: true,
+      publish: true,
+      expected: true,
+    },
+    {
+      name: "On-Prem: publishing on another relay's registration",
+      onPrem: { ...owner, relayUrl: "https://other-relay.example.test" },
+      state: { linked: true, tunnel: false },
+      tunnel: true,
+      publish: true,
+      expected: true,
+    },
+  ])("$name → $expected", ({ onPrem, state, tunnel, publish, expected }) => {
     expect(
-      cloudChangeReplacesLink(linkState(state), undefined, { managedTunnel: tunnel, publish }),
+      cloudChangeReplacesLink(
+        linkState(state),
+        undefined,
+        { managedTunnel: tunnel, publish },
+        onPrem,
+      ),
     ).toBe(expected);
   });
 });

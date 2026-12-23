@@ -29,6 +29,7 @@ import {
 } from "effect/http";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
+  decodeRelayJwt,
   RELAY_LINK_PROOF_TYP,
   RELAY_MINT_REQUEST_TYP,
   signRelayJwt,
@@ -67,14 +68,17 @@ import {
 import {
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINK_REVOKED,
   CLOUD_LINK_REVOKED_CONFIRMED,
   CLOUD_LINKED_USER_ID,
   CLOUD_MINT_PUBLIC_KEY,
   decodeRuntimeConfig,
   HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
   readRelayConnection,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_ISSUER_SECRET,
   RELAY_URL_SECRET,
 } from "./config.ts";
 import * as CloudLink from "./CloudLink.ts";
@@ -974,12 +978,15 @@ describe("checkLinkStatus and revocation invariants", () => {
       request: HttpClientRequest.HttpClientRequest,
     ) => Effect.Effect<Response, HttpClientError.HttpClientError>;
     readonly onSecretCreate?: (name: string) => Effect.Effect<void>;
-    readonly onSecretSet?: (name: string) => Effect.Effect<void>;
+    readonly onSecretSet?: (
+      name: string,
+    ) => Effect.Effect<void, ServerSecretStore.SecretStorePersistError>;
     readonly onApplyConfig?: (
       config: Parameters<
         ManagedEndpointRuntime.CloudManagedEndpointRuntime["Service"]["applyConfig"]
       >[0],
     ) => Effect.Effect<ManagedEndpointRuntime.CloudManagedEndpointRuntimeStatus>;
+    readonly connector?: ManagedEndpointRuntime.ConnectorFacts;
     readonly failRevokeCloudConnectAccess?: () => boolean;
     readonly requireConnectDeviceApproval?: boolean;
     readonly env?: Readonly<Record<string, string>>;
@@ -1118,7 +1125,7 @@ describe("checkLinkStatus and revocation invariants", () => {
                 restartConnector: () => Effect.succeed(false),
                 drainPendingInstall: Effect.void,
                 tunnelConnected: Stream.empty,
-                inspectConnector: Effect.succeed(null),
+                inspectConnector: Effect.succeed(options.connector ?? null),
                 readinessChanged: Stream.empty,
                 withLinkStateLock: linkStateLock.withPermits(1),
               }),
@@ -2150,6 +2157,363 @@ describe("checkLinkStatus and revocation invariants", () => {
     }).pipe(Effect.provide(harness.layer), Effect.scoped);
   });
 
+  const onPremEnv = {
+    T3CODE_RELAY_URL: "http://10.0.0.5:8091",
+    RIPARIAN_AUTH_MODE: "riparian",
+    RIPARIAN_AUTH_BASE_URL: "http://10.0.0.5:8080",
+    T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.42:3773",
+  };
+  const cloudflareRuntime = {
+    providerKind: "cloudflare_tunnel",
+    connectorToken: "old-token",
+    tunnelId: "old-tunnel",
+  } as const;
+
+  it.effect("refuses a managed tunnel On-Prem without touching the current link", () => {
+    const harness = makeRealAuthCloudHarness({
+      env: onPremEnv,
+      initialSecrets: [...linkedSecrets(), [RELAY_URL_SECRET, onPremEnv.T3CODE_RELAY_URL]],
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const proofError = yield* link
+        .linkProof({
+          challenge: "challenge-1",
+          relayIssuer: onPremEnv.T3CODE_RELAY_URL,
+          endpoint: {
+            httpBaseUrl: "http://127.0.0.1:3773",
+            wsBaseUrl: "ws://127.0.0.1:3773",
+            providerKind: "cloudflare_tunnel",
+          },
+          origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+        })
+        .pipe(Effect.flip);
+      expect(proofError).toMatchObject({ _tag: "CloudLinkOriginInvalidError", origin: "endpoint" });
+
+      const before = new Map(harness.values);
+      const configError = yield* link
+        .applyRelayConfig({
+          relayUrl: onPremEnv.T3CODE_RELAY_URL,
+          cloudUserId: "user-123",
+          environmentCredential: "env-cred-2",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: cloudflareRuntime,
+        })
+        .pipe(Effect.flip);
+      expect(configError._tag).toBe("CloudLinkEndpointUnavailableError");
+      expect(harness.values).toEqual(before);
+      expect(harness.applyConfigCalls).toEqual([]);
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect.each([
+    { name: "relay", cloudUserId: "user-123", relayUrl: "https://relay-b.example.test" },
+    { name: "account", cloudUserId: "user-456", relayUrl: "https://relay.example.test" },
+  ])("replaces a CLI-managed link with another $name only when asked, and for good", (next) => {
+    const harness = makeRealAuthCloudHarness({
+      initialSecrets: [
+        ...linkedSecrets(),
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+        [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+        [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"],
+      ],
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const sessions = yield* SessionStore.SessionStore;
+      const session = yield* sessions.issue({
+        subject: EnvironmentAuth.CLOUD_CONNECT_SUBJECT,
+        method: "dpop-access-token",
+        proofKeyThumbprint: "old-owner-jkt",
+        ttl: Duration.hours(1),
+      });
+      const proof = {
+        challenge: `e30.${Buffer.from(JSON.stringify({ sub: next.cloudUserId })).toString("base64url")}.sig`,
+        relayIssuer: next.relayUrl,
+        endpoint: {
+          httpBaseUrl: "http://127.0.0.1:3773",
+          wsBaseUrl: "ws://127.0.0.1:3773",
+          providerKind: "manual" as const,
+        },
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+      };
+      const config = {
+        relayUrl: next.relayUrl,
+        cloudUserId: next.cloudUserId,
+        environmentCredential: "env-cred-2",
+        cloudMintPublicKey: cloudMintKeys.publicKey,
+        endpointRuntime: null,
+      };
+      const before = new Map(harness.values);
+      for (const refused of [
+        Effect.asVoid(link.linkProof(proof)),
+        Effect.asVoid(link.applyRelayConfig(config)),
+      ]) {
+        expect(yield* Effect.flip(refused)).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
+      }
+      // The relay can still refuse after the proof, so signing one must change nothing.
+      yield* link.linkProof({ ...proof, replaceExisting: true });
+      expect(harness.values).toEqual(before);
+      yield* sessions.verify(session.token);
+
+      yield* link.applyRelayConfig({ ...config, replaceExisting: true });
+      expect(yield* link.linkState()).toMatchObject({
+        linked: true,
+        cloudUserId: next.cloudUserId,
+        relayUrl: next.relayUrl,
+        publishAgentActivity: false,
+        holdWebhooksWhileOffline: false,
+      });
+      yield* sessions.verify(session.token).pipe(Effect.flip);
+      // Startup must not restore the link the CLI had asked for.
+      expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBeNull();
+      expect(harness.requests).toEqual([]);
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect("keeps the previous link when its replacement cannot be saved", () => {
+    const harness = makeRealAuthCloudHarness({
+      initialSecrets: [
+        ...linkedSecrets(),
+        [RELAY_ISSUER_SECRET, "https://relay.example.test"],
+        [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(cloudflareRuntime)],
+        [CLOUD_CLI_DESIRED_LINK_SECRET, "managed"],
+        [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+        [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"],
+      ],
+      connector: { pid: 456, readyConnections: 1, hostname: null, origin: null, protocol: null },
+      // The write lands before it fails, so the rollback also has to undo the credential.
+      onSecretSet: (name) =>
+        name === RELAY_ENVIRONMENT_CREDENTIAL_SECRET && failWrite
+          ? Effect.suspend(() => {
+              failWrite = false;
+              return new ServerSecretStore.SecretStorePersistError({
+                resource: name,
+                cause: new Error("disk full"),
+              });
+            })
+          : Effect.void,
+    });
+    let failWrite = true;
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const before = new Map(harness.values);
+      const error = yield* link
+        .applyRelayConfig({
+          relayUrl: "https://relay-b.example.test",
+          cloudUserId: "user-456",
+          environmentCredential: "env-cred-2",
+          cloudMintPublicKey: cloudMintKeys.publicKey,
+          endpointRuntime: null,
+          replaceExisting: true,
+          publishAgentActivity: false,
+        })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "CloudLinkInternalError",
+        operation: "persist-relay-config",
+      });
+      expect(harness.values).toEqual(before);
+      // The old tunnel was running, so it comes back too.
+      expect(harness.applyConfigCalls).toEqual([null, cloudflareRuntime]);
+      expect(yield* link.linkState()).toMatchObject({
+        linked: true,
+        cloudUserId: "user-123",
+        relayUrl: "https://relay.example.test/",
+        relayIssuer: "https://relay.example.test",
+        publishAgentActivity: true,
+        holdWebhooksWhileOffline: true,
+      });
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect.each([
+    { mode: "managed", publishes: false },
+    { mode: "publish_only", publishes: true },
+  ])("moves a $mode CLI link to another relay without its old preferences", (input) => {
+    const relayUrl = onPremEnv.T3CODE_RELAY_URL;
+    const harness = makeRealAuthCloudHarness({
+      env: onPremEnv,
+      initialSecrets: [
+        ...linkedSecrets(),
+        [CLOUD_CLI_DESIRED_LINK_SECRET, input.mode],
+        [PUBLISH_AGENT_ACTIVITY_SECRET, "true"],
+        [HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET, "true"],
+      ],
+      onHttpRequest: (request) =>
+        Effect.succeed(
+          request.url.endsWith("/v1/client/environment-link-challenges")
+            ? Response.json({ challenge: "challenge-1", expiresAt: "2099-01-01T00:00:00.000Z" })
+            : request.url.endsWith("/v1/client/environment-links")
+              ? Response.json({
+                  ok: true,
+                  cloudUserId: "user-123",
+                  environmentId: "env_123",
+                  endpoint: {
+                    httpBaseUrl: "http://10.0.0.42:3773",
+                    wsBaseUrl: "ws://10.0.0.42:3773",
+                    providerKind: "manual",
+                  },
+                  endpointRuntime: null,
+                  relayIssuer: relayUrl,
+                  environmentCredential: "env-cred-onprem",
+                  cloudMintPublicKey: cloudMintKeys.publicKey,
+                })
+              : Response.json({ ok: true }),
+        ),
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(yield* link.reconcileDesiredLinkIfStillDesired("http://127.0.0.1:3773")).toBe(
+        input.mode,
+      );
+      expect(yield* link.linkState()).toMatchObject({
+        linked: true,
+        cloudUserId: "user-123",
+        relayUrl,
+        // Only `t3 connect link --publish-only` asks to publish on the new relay.
+        publishAgentActivity: input.publishes,
+        holdWebhooksWhileOffline: false,
+      });
+      expect(new TextDecoder().decode(harness.values.get(CLOUD_CLI_DESIRED_LINK_SECRET))).toBe(
+        input.mode,
+      );
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect("never starts a leftover managed tunnel On-Prem, and still detects revocation", () => {
+    const harness = makeRealAuthCloudHarness({
+      env: onPremEnv,
+      initialSecrets: [
+        ...linkedSecrets(),
+        [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(cloudflareRuntime)],
+        [
+          CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+          JSON.stringify({
+            config: cloudflareRuntime,
+            origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
+          }),
+        ],
+      ],
+      onHttpRequest: () =>
+        Effect.succeed(
+          Response.json(
+            {
+              _tag: "RelayAuthInvalidError",
+              code: "auth_invalid",
+              reason: "not_authorized",
+              traceId: "trace-1",
+            },
+            { status: 401 },
+          ),
+        ),
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const origin = "http://127.0.0.1:3773";
+      expect(yield* link.startManagedTunnelIfOriginConfirmed(origin)).toBe(false);
+      expect(yield* link.registerManagedTunnelRecovery(origin)).toEqual({ status: "not_linked" });
+      expect(yield* link.recoverManagedTunnel(origin)).toBe(false);
+      expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(false);
+      expect(harness.applyConfigCalls).toEqual([]);
+      expect(harness.requests).toEqual([]);
+
+      const state = yield* link.linkState();
+      expect(state).toMatchObject({ linked: true, managedTunnelActive: false });
+      expect(state).not.toHaveProperty("reachability");
+
+      expect(yield* link.checkLinkStatus({ ignoreIdleGate: true })).toMatchObject({
+        status: "revoked",
+      });
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
+  it.effect.each([
+    { name: "this server's, from an older request", saved: {}, env: onPremEnv, host: "10.0.0.42" },
+    {
+      name: "the request's, over this server's stale one",
+      saved: { directEndpointUrl: "http://10.0.0.43:3773" },
+      env: onPremEnv,
+      host: "10.0.0.43",
+    },
+    {
+      name: "the request's, when this server started without On-Prem settings",
+      saved: { directEndpointUrl: "http://10.0.0.43:3773" },
+      env: {},
+      host: "10.0.0.43",
+    },
+    {
+      name: "loopback, when an On-Prem request named none and this server has no On-Prem settings",
+      saved: { managedTunnelsEnabled: false },
+      env: {},
+      host: "127.0.0.1",
+    },
+    {
+      name: "loopback, when an On-Prem request named none and this server's own is stale",
+      saved: { managedTunnelsEnabled: false },
+      env: onPremEnv,
+      host: "127.0.0.1",
+    },
+    {
+      name: "loopback, when an On-Prem request named none and this server's own is malformed",
+      saved: { managedTunnelsEnabled: false },
+      env: { ...onPremEnv, T3CODE_CONNECT_ENDPOINT_URL: "/wrong" },
+      host: "127.0.0.1",
+    },
+  ])("links an approved host request at a direct endpoint: $name", ({ saved, env, host }) => {
+    let endpoint: unknown;
+    const harness = makeRealAuthCloudHarness({
+      env,
+      initialSecrets: [
+        [
+          CLOUD_HOST_REQUEST_SECRET,
+          JSON.stringify({
+            requestId: "hr_1",
+            relayUrl: onPremEnv.T3CODE_RELAY_URL,
+            hostKeyThumbprint: "thumbprint",
+            maskedAddress: "o***@acme.test",
+            status: "approved",
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            lastError: null,
+            ...saved,
+          }),
+        ],
+      ],
+      onHttpRequest: (request) =>
+        Effect.gen(function* () {
+          if (request.body._tag !== "Uint8Array") return yield* Effect.die("missing proof");
+          const { proof } = JSON.parse(new TextDecoder().decode(request.body.body)) as {
+            proof: string;
+          };
+          endpoint = (yield* decodeRelayJwt(proof).pipe(Effect.orDie)).endpoint;
+          return Response.json({
+            ok: true,
+            cloudUserId: "user-123",
+            environmentId: "env_123",
+            endpoint,
+            endpointRuntime: null,
+            relayIssuer: onPremEnv.T3CODE_RELAY_URL,
+            environmentCredential: "env-cred-onprem",
+            cloudMintPublicKey: cloudMintKeys.publicKey,
+          });
+        }),
+    });
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      expect(
+        yield* link.linkFromHostRequest("http://127.0.0.1:3773", {
+          relayUrl: onPremEnv.T3CODE_RELAY_URL,
+          requestId: "hr_1",
+          challenge: "challenge-1",
+        }),
+      ).toBe(true);
+      expect(endpoint).toMatchObject({
+        httpBaseUrl: expect.stringContaining(`http://${host}:3773`),
+        providerKind: "manual",
+      });
+    }).pipe(Effect.provide(harness.layer), Effect.scoped);
+  });
+
   it.effect(
     "defers startup reconciliation with a retryable error when the status probe is unavailable, while keeping 404 fallback",
     () => {
@@ -2738,6 +3102,7 @@ describe("checkLinkStatus and revocation invariants", () => {
               environmentCredential: "env-cred-new",
               cloudMintPublicKey: cloudMintKeys.publicKey,
               endpointRuntime: null,
+              replaceExisting: true,
             }),
           );
           yield* Deferred.await(credentialWritten);

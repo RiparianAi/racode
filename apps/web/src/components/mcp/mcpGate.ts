@@ -18,6 +18,8 @@ type Unreachable = Extract<EnvironmentConnectReachability, { readonly status: "u
  */
 export type McpGate =
   | { readonly kind: "checking" }
+  /** On-Prem has no managed tunnel, so a cloud app has no address to use. */
+  | { readonly kind: "unsupported" }
   | { readonly kind: "sign-in" }
   /**
    * `relay`: T3 Connect reports the saved machine offline, or its list could not be read; both
@@ -33,6 +35,7 @@ export type McpGate =
 
 export function resolveMcpGate(
   input: {
+    readonly onPrem?: boolean;
     /** Undefined until T3 Connect sign-in has loaded. */
     readonly signedIn: boolean | undefined;
     readonly connected: boolean;
@@ -56,6 +59,7 @@ export function resolveMcpGate(
   },
   resolve: MessageResolver = mSource,
 ): McpGate {
+  if (input.onPrem) return { kind: "unsupported" };
   if (input.signedIn === undefined) return { kind: "checking" };
   if (!input.signedIn) return { kind: "sign-in" };
   const { relay } = input;

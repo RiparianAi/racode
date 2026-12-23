@@ -19,6 +19,7 @@ import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { getRiparianMobileProfile } from "../../riparian/riparianAuth";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { HostRequestsSection } from "./HostRequestsSection";
@@ -43,7 +44,9 @@ function endpointLabel(
 ): string {
   return environment.endpoint.providerKind === "cloudflare_tunnel"
     ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
+    : getRiparianMobileProfile().mode === "riparian"
+      ? resolve(msg("Direct link"))
+      : resolve(msg("Activity publishing only"));
 }
 
 function confirmDeregister(

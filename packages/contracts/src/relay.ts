@@ -231,6 +231,8 @@ export const RelayLinkProofRequest = Schema.Struct({
   relayIssuer: Schema.String,
   endpoint: RelayManagedEndpoint,
   origin: RelayManagedEndpointOrigin,
+  /** Allows replacing a live link held by another account or relay. */
+  replaceExisting: Schema.optional(Schema.Boolean),
 });
 export type RelayLinkProofRequest = typeof RelayLinkProofRequest.Type;
 
@@ -241,6 +243,10 @@ export const RelayEnvironmentConfigRequest = Schema.Struct({
   environmentCredential: Schema.String,
   cloudMintPublicKey: Schema.String,
   endpointRuntime: Schema.NullOr(RelayManagedEndpointRuntimeConfig),
+  /** Allows replacing a live link held by another account or relay. */
+  replaceExisting: Schema.optional(Schema.Boolean),
+  /** Omitted: kept for the same account and relay, off after either changes. */
+  publishAgentActivity: Schema.optional(Schema.Boolean),
 });
 export type RelayEnvironmentConfigRequest = typeof RelayEnvironmentConfigRequest.Type;
 

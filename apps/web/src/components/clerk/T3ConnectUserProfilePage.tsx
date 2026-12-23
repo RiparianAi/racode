@@ -16,6 +16,7 @@ import {
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
+import { isRiparianOnPremMode } from "../../riparian/riparianConfig";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { T3ConnectHostRequests } from "../cloud/HostRequests";
@@ -54,7 +55,9 @@ function endpointLabel(
 ): string {
   return environment.endpoint.providerKind === "cloudflare_tunnel"
     ? resolve(msg("Managed tunnel"))
-    : resolve(msg("Activity publishing only"));
+    : isRiparianOnPremMode()
+      ? resolve(msg("Direct link"))
+      : resolve(msg("Activity publishing only"));
 }
 
 function T3ConnectEnvironmentRow(props: {
@@ -105,10 +108,18 @@ function T3ConnectEnvironmentRow(props: {
                 </T>
               </p>
               <p className="mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground">
-                <T>
-                  T3 Connect access will be revoked, any managed tunnel will be removed, and a host
-                  space will become available. Local connections on your devices are not changed.
-                </T>
+                {isRiparianOnPremMode() ? (
+                  <T>
+                    T3 Connect access will be revoked. Local connections on your devices are not
+                    changed.
+                  </T>
+                ) : (
+                  <T>
+                    T3 Connect access will be revoked, any managed tunnel will be removed, and a
+                    host space will become available. Local connections on your devices are not
+                    changed.
+                  </T>
+                )}
               </p>
               <div className="mt-4 flex justify-end gap-2">
                 <Button
@@ -231,7 +242,9 @@ export function T3ConnectUserProfilePage() {
       toastManager.add({
         type: "success",
         title: gt`Server deregistered`,
-        description: gt`T3 Connect access was revoked and a host space is now available.`,
+        description: isRiparianOnPremMode()
+          ? gt`T3 Connect access was revoked.`
+          : gt`T3 Connect access was revoked and a host space is now available.`,
       });
       return;
     }
@@ -298,7 +311,7 @@ export function T3ConnectUserProfilePage() {
     >
       <div>
         <T3ConnectHostRequests />
-        <T3ConnectTunnelUsage />
+        {isRiparianOnPremMode() ? null : <T3ConnectTunnelUsage />}
         {environmentsState.error ? (
           <div className="mb-4 border-t border-destructive/35 py-3 text-xs" role="alert">
             <p className="font-medium text-destructive-foreground">

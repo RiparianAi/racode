@@ -150,7 +150,7 @@ import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
-import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
+import { hasCloudPublicConfig, onPremConnectEnabled } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -1295,6 +1295,8 @@ const layerMakeServer = Layer.unwrap(
                   ),
                 )
               : false;
+            // A self-hosted relay runs no tunnels, so only link status and enrollment apply.
+            const onPrem = yield* onPremConnectEnabled;
             const runLinkStatusCheck = (options?: { readonly ignoreIdleGate?: boolean }) =>
               cloudLink.checkLinkStatus(options).pipe(
                 Effect.catchCause((cause) =>
@@ -1355,8 +1357,8 @@ const layerMakeServer = Layer.unwrap(
                 ),
               );
             // Publish-only links must not expose the host through old managed configs.
-            const startedConfirmed =
-              desiredCliLinkMode === "publish_only" ? false : yield* startConfirmedManagedTunnel;
+            const managesTunnel = !onPrem && desiredCliLinkMode !== "publish_only";
+            const startedConfirmed = managesTunnel ? yield* startConfirmedManagedTunnel : false;
             const registerManagedTunnel = retryManagedTunnelRegistration(
               cloudLink.registerManagedTunnelRecovery(localOrigin, {
                 retryRuntimeFailures: true,
@@ -1410,17 +1412,16 @@ const layerMakeServer = Layer.unwrap(
               ).pipe(Effect.forkScoped);
             }
             // Jitter registrations so update waves do not hit the relay simultaneously.
-            if (!startedConfirmed && desiredCliLinkMode !== "publish_only") {
+            if (!startedConfirmed && managesTunnel) {
               const jitter = yield* Random.nextIntBetween(
                 0,
                 Duration.toMillis(MANAGED_TUNNEL_FIRST_REGISTRATION_JITTER),
               );
               yield* Effect.sleep(Duration.millis(jitter));
             }
-            const registration =
-              desiredCliLinkMode === "publish_only"
-                ? { status: "not_linked" as const }
-                : yield* registerManagedTunnel;
+            const registration = managesTunnel
+              ? yield* registerManagedTunnel
+              : { status: "not_linked" as const };
             if (registration.status === "unavailable" && !startedConfirmed) {
               yield* startConfirmedManagedTunnel;
             }

@@ -72,7 +72,9 @@ import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { makeRelayEnvironmentClient } from "../relay/relayEnvironmentClient.ts";
 import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import {
+  CLOUD_CLI_DESIRED_LINK_SECRET,
   CLOUD_CLI_RECONCILED_ENDPOINT_SECRET,
+  CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET,
   type CliDesiredLinkMode,
   dropRevokedCloudLink,
   readCliDesiredCloudLink,
@@ -194,7 +196,7 @@ export class CloudLinkAccountMismatchError extends Schema.TaggedError<CloudLinkA
   {},
 ) {
   override get message(): string {
-    return "This environment is already linked to a different cloud account. Unlink it before switching accounts.";
+    return "This environment is already linked to a different cloud account or relay. Unlink it before switching.";
   }
 }
 
@@ -316,6 +318,26 @@ export const shouldRetryCloudLink = (error: unknown): boolean =>
 const rollbackFailed = (cause: unknown) =>
   Effect.logWarning("Could not roll back a T3 Connect preference", { cause });
 
+/**
+ * Everything a relay config replacement writes, in the order a rollback restores it: the URL after
+ * the credential, so the two never pair across relays, and the linked user last, as on a new link.
+ */
+const REPLACED_LINK_SECRETS = [
+  CLOUD_LINK_REVOKED,
+  RELAY_ISSUER_SECRET,
+  RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  CLOUD_MINT_PUBLIC_KEY,
+  CLOUD_CLI_DESIRED_LINK_SECRET,
+  CLOUD_CLI_REPLACE_REVOKED_LINK_SECRET,
+  CLOUD_CLI_RECONCILED_ENDPOINT_SECRET,
+  PUBLISH_AGENT_ACTIVITY_SECRET,
+  HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET,
+  RELAY_URL_SECRET,
+  CLOUD_ENDPOINT_RUNTIME_CONFIG,
+  CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
+  CLOUD_LINKED_USER_ID,
+] as const;
+
 const requireRelayUrl = relayUrlConfig.pipe(
   Effect.mapError(
     (cause) => new CloudLinkInternalError({ operation: "relay-url-unconfigured", cause }),
@@ -399,6 +421,13 @@ function validateRelayConfigPayload(
     : Effect.fail(new CloudLinkRelayConfigInvalidError({ field }));
 }
 
+function isDifferentRelay(stored: Option.Option<Uint8Array>, relayUrl: string): boolean {
+  return (
+    Option.isSome(stored) &&
+    normalizeSecureRelayUrl(bytesToString(stored.value)) !== normalizeSecureRelayUrl(relayUrl)
+  );
+}
+
 function normalizePemForSignedPayload(value: string): string {
   return value.trim();
 }
@@ -463,6 +492,7 @@ export class CloudLink extends Context.Service<
       request: RelayLinkProofRequest,
     ) => Effect.Effect<
       RelayEnvironmentLinkProof,
+      | CloudLinkAccountMismatchError
       | CloudLinkOriginInvalidError
       | CloudLinkInternalError
       | EnvironmentAuth.ServerAuthInternalError
@@ -674,8 +704,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     return origin;
   });
 
-  const resolveDirectManualEndpoint = Effect.gen(function* () {
-    const configured = yield* connectEndpointUrlRawConfig.pipe(Effect.orElseSucceed(() => ""));
+  const parseDirectManualEndpoint = Effect.fnUntraced(function* (configured: string) {
     const raw = configured.trim();
     if (!raw) return null;
     const normalized = normalizeConnectEndpointUrl(raw);
@@ -687,15 +716,29 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       catch: () => new CloudLinkOriginInvalidError({ origin: "endpoint" }),
     });
   });
+  const resolveDirectManualEndpoint = connectEndpointUrlRawConfig.pipe(
+    Effect.orElseSucceed(() => ""),
+    Effect.flatMap(parseDirectManualEndpoint),
+  );
 
   const makeCloudLinkProof = Effect.fn("environment.cloud.makeLinkProof")(function* (
     request: RelayLinkProofRequest,
+    /** Wins over this process's own configured endpoint. */
+    directEndpointUrl?: string,
   ) {
-    if (!isSupportedLinkProviderKind(request)) {
+    if (
+      !isSupportedLinkProviderKind(request) ||
+      // A self-hosted relay runs no tunnels, so only a direct endpoint can work.
+      (request.endpoint.providerKind !== "manual" && (yield* onPremConnectEnabled))
+    ) {
       return yield* new CloudLinkOriginInvalidError({ origin: "endpoint" });
     }
     const directManualEndpoint =
-      request.endpoint.providerKind === "manual" ? yield* resolveDirectManualEndpoint : null;
+      request.endpoint.providerKind !== "manual"
+        ? null
+        : directEndpointUrl === undefined
+          ? yield* resolveDirectManualEndpoint
+          : yield* parseDirectManualEndpoint(directEndpointUrl);
     const advertisedEndpoint = directManualEndpoint
       ? {
           httpBaseUrl: directManualEndpoint.httpBaseUrl,
@@ -746,6 +789,23 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 
   const linkProof = Effect.fn("environment.cloud.linkProof")(
     function* (request: RelayLinkProofRequest) {
+      // Refuse before the relay is asked to link; `applyRelayConfig` checks again under the lock.
+      if (request.replaceExisting !== true) {
+        const [linkedUserId, linkedRelayUrl, revoked] = yield* Effect.all([
+          secrets.get(CLOUD_LINKED_USER_ID),
+          secrets.get(RELAY_URL_SECRET),
+          secrets.get(CLOUD_LINK_REVOKED),
+        ]);
+        const subject = decodeLinkChallengeSubject(request.challenge);
+        if (
+          Option.isSome(linkedUserId) &&
+          Option.isNone(revoked) &&
+          ((subject !== null && bytesToString(linkedUserId.value) !== subject) ||
+            isDifferentRelay(linkedRelayUrl, request.relayIssuer))
+        ) {
+          return yield* new CloudLinkAccountMismatchError({});
+        }
+      }
       return yield* makeCloudLinkProof(request);
     },
     Effect.catchIf(ServerSecretStore.isSecretStoreError, internalError("generate-link-proof")),
@@ -824,6 +884,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const startManagedTunnelIfOriginConfirmed = Effect.fn(
     "environment.cloud.startManagedCloudTunnelIfOriginConfirmed",
   )(function* (localOrigin: string) {
+    if (yield* onPremConnectEnabled) return false;
     const parsedOrigin = yield* Effect.try({
       try: () => parseManagedEndpointLocalOrigin(localOrigin),
       catch: () => new CloudLinkOriginInvalidError({ origin: "local" }),
@@ -863,6 +924,50 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     );
   });
 
+  /** Returns an effect that puts back the link as it is now, including a running tunnel. */
+  const snapshotLink = Effect.gen(function* () {
+    const previous = yield* Effect.forEach(REPLACED_LINK_SECRETS, (name) =>
+      secrets.get(name).pipe(Effect.map((value) => ({ name, value }))),
+    );
+    const connector = yield* endpointRuntime.inspectConnector;
+    const isChanged = ({ name, value }: (typeof previous)[number]) =>
+      secrets
+        .get(name)
+        .pipe(
+          Effect.map((current) =>
+            Option.isSome(current) && Option.isSome(value)
+              ? bytesToString(current.value) !== bytesToString(value.value)
+              : Option.isSome(current) !== Option.isSome(value),
+          ),
+        );
+    return Effect.gen(function* () {
+      // Skipping unchanged secrets lets one that cannot be written still roll back.
+      const changed = yield* Effect.filter(previous, isChanged);
+      yield* Effect.forEach(
+        changed.filter(({ name }) => name === RELAY_URL_SECRET || name === CLOUD_LINKED_USER_ID),
+        ({ name }) => secrets.remove(name),
+        { discard: true },
+      );
+      yield* Effect.forEach(
+        changed,
+        ({ name, value }) =>
+          Option.isSome(value) ? secrets.set(name, value.value) : secrets.remove(name),
+        { discard: true },
+      );
+      yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
+      const runtime = previous.find(({ name }) => name === CLOUD_ENDPOINT_RUNTIME_CONFIG)?.value;
+      const config =
+        connector !== null && runtime !== undefined && Option.isSome(runtime)
+          ? Option.getOrNull(decodeRuntimeConfig(bytesToString(runtime.value)))
+          : null;
+      if (config !== null) yield* endpointRuntime.applyConfig(config);
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not restore the previous T3 Connect link", { cause }),
+      ),
+    );
+  });
+
   const applyCloudRelayConfig = Effect.fn("environment.cloud.applyRelayConfig")(function* (
     payload: RelayEnvironmentConfigRequest,
     options?: {
@@ -879,7 +984,8 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       // Reject unsupported runtimes before they can stop a healthy tunnel.
       if (
         payload.endpointRuntime !== null &&
-        payload.endpointRuntime.providerKind !== "cloudflare_tunnel"
+        (payload.endpointRuntime.providerKind !== "cloudflare_tunnel" ||
+          (yield* onPremConnectEnabled))
       ) {
         return yield* new CloudLinkEndpointUnavailableError({
           reason: "runtime-not-started",
@@ -903,13 +1009,24 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           ? isCloudLinkConfirmedRevoked(previousRevoked)
           : Option.isSome(previousRevoked);
       const replacingRevokedLink = options?.replaceRevokedLink === true && revocablePreviousLink;
-      if (!replacingRevokedLink) {
-        yield* validateLinkedCloudUser(payload.cloudUserId);
+      const accountChanged =
+        Option.isSome(previousUserId) &&
+        bytesToString(previousUserId.value) !== payload.cloudUserId;
+      const relayChanged = isDifferentRelay(previousRelayUrl, payload.relayUrl);
+      const ownerChanged = accountChanged || (Option.isSome(previousUserId) && relayChanged);
+      const movedByCli = options?.preserveCliDesiredLink === true;
+      if (
+        !replacingRevokedLink &&
+        payload.replaceExisting !== true &&
+        // `t3 connect` moves its own link to the relay it is configured for.
+        (accountChanged || (ownerChanged && !movedByCli))
+      ) {
+        return yield* new CloudLinkAccountMismatchError({});
       }
       const mustRevokePreviousConnectAccess =
         replacingRevokedLink ||
         Option.isNone(previousUserId) ||
-        bytesToString(previousUserId.value) !== payload.cloudUserId ||
+        ownerChanged ||
         Option.isNone(previousCredential) ||
         bytesToString(previousCredential.value) !== payload.environmentCredential;
       // Revoke old cloud-connect access before dropping CLOUD_LINK_REVOKED or writing the new
@@ -917,59 +1034,78 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       if (mustRevokePreviousConnectAccess) {
         yield* environmentAuth.revokeCloudConnectAccess();
       }
-      if (replacingRevokedLink) {
-        // The CLI token may belong to the old account. Release it before the drop so a failed
-        // write leaves the revoked mark for a retry; a partial drop can leave no user id.
-        if (
-          options.preserveCliDesiredLink !== true &&
-          Option.match(previousUserId, {
-            onNone: () => true,
-            onSome: (userId) => bytesToString(userId) !== payload.cloudUserId,
-          })
-        ) {
-          yield* setCliDesiredCloudLink(false).pipe(withSecrets);
-        }
-        yield* dropRevokedCloudLink.pipe(withSecrets);
-      }
-      yield* validateLinkedCloudUser(payload.cloudUserId);
       const endpointRuntimeJson = payload.endpointRuntime
         ? yield* encodeEndpointRuntimeConfigJson(payload.endpointRuntime)
         : null;
-      yield* endpointRuntime.applyConfig(null);
-      yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
-      yield* secrets.remove(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET);
-      // Store runtime config last so partial writes cannot appear managed or respawn a stale tunnel.
-      yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+      const install = Effect.gen(function* () {
+        // The CLI intent may be for the old account or relay, and startup would restore that link.
+        // Release it before the drop so a failed write leaves the revoked mark for a retry; a
+        // partial drop can leave no user id.
+        if (
+          !movedByCli &&
+          (ownerChanged || (replacingRevokedLink && Option.isNone(previousUserId)))
+        ) {
+          yield* setCliDesiredCloudLink(false).pipe(withSecrets);
+        }
+        // The old owner's preferences and user id must never pair with the new credentials. A
+        // revoked link `t3 connect` already dropped has no user id left, only its relay.
+        if (ownerChanged || relayChanged) {
+          // `t3 connect link --publish-only` asked for publishing on the relay it moves to.
+          const publishRequested =
+            movedByCli && (yield* readCliDesiredLinkMode.pipe(withSecrets)) === "publish_only";
+          if (!publishRequested) yield* secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET);
+          yield* secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET);
+          if (!replacingRevokedLink) yield* secrets.remove(CLOUD_LINKED_USER_ID);
+        }
+        if (replacingRevokedLink) {
+          yield* dropRevokedCloudLink.pipe(withSecrets);
+        }
+        yield* endpointRuntime.applyConfig(null);
+        yield* secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN);
+        yield* secrets.remove(CLOUD_CLI_RECONCILED_ENDPOINT_SECRET);
+        // Store runtime config last so partial writes cannot appear managed or respawn a stale tunnel.
+        yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
 
-      // When switching relay origins, remove RELAY_URL_SECRET first and write it last after the
-      // new credential so concurrent readers can never pair the new URL with the old credential.
-      if (
-        Option.isSome(previousRelayUrl) &&
-        normalizeSecureRelayUrl(bytesToString(previousRelayUrl.value)) !==
-          normalizeSecureRelayUrl(payload.relayUrl)
-      ) {
-        yield* secrets.remove(RELAY_URL_SECRET);
+        // When switching relay origins, remove RELAY_URL_SECRET first and write it last after the
+        // new credential so concurrent readers can never pair the new URL with the old credential.
+        if (relayChanged) {
+          yield* secrets.remove(RELAY_URL_SECRET);
+        }
+        yield* secrets.set(
+          RELAY_ISSUER_SECRET,
+          stringToBytes(payload.relayIssuer ?? payload.relayUrl),
+        );
+        yield* secrets.set(
+          RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+          stringToBytes(payload.environmentCredential),
+        );
+        yield* secrets.remove(CLOUD_LINK_REVOKED);
+        yield* setCliReplaceRevokedLink(false).pipe(withSecrets);
+        yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
+        yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
+        yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
+        yield* Ref.set(unsupportedProbeUntilRef, null);
+        if (endpointRuntimeJson !== null) {
+          yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
+        }
+        // The linked user goes last: it marks a complete link that startup can recover. After a
+        // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.
+        yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
+        if (payload.publishAgentActivity !== undefined) {
+          yield* secrets.set(
+            PUBLISH_AGENT_ACTIVITY_SECRET,
+            stringToBytes(String(payload.publishAgentActivity)),
+          );
+        }
+      });
+      // A failed or interrupted replacement keeps the previous owner's link. A renewed link is not
+      // rolled back: its relay has already replaced the old credential.
+      if (ownerChanged) {
+        const restorePreviousLink = yield* snapshotLink;
+        yield* install.pipe(Effect.onError(() => restorePreviousLink));
+      } else {
+        yield* install;
       }
-      yield* secrets.set(
-        RELAY_ISSUER_SECRET,
-        stringToBytes(payload.relayIssuer ?? payload.relayUrl),
-      );
-      yield* secrets.set(
-        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
-        stringToBytes(payload.environmentCredential),
-      );
-      yield* secrets.remove(CLOUD_LINK_REVOKED);
-      yield* setCliReplaceRevokedLink(false).pipe(withSecrets);
-      yield* secrets.set(CLOUD_MINT_PUBLIC_KEY, stringToBytes(payload.cloudMintPublicKey));
-      yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
-      yield* Ref.update(linkStateGenerationRef, (generation) => generation + 1);
-      yield* Ref.set(unsupportedProbeUntilRef, null);
-      if (endpointRuntimeJson !== null) {
-        yield* secrets.set(CLOUD_ENDPOINT_RUNTIME_CONFIG, stringToBytes(endpointRuntimeJson));
-      }
-      // The linked user goes last: it marks a complete link that startup can recover. After a
-      // partial write the machine stays unlinked, recovery skips it, and `--for` can ask again.
-      yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
       yield* requestAwarenessCatchUp();
       if (payload.endpointRuntime === null || options?.confirmedOrigin === undefined) {
         return {
@@ -991,7 +1127,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       yield* secrets.set(CLOUD_ENDPOINT_CONFIRMED_ORIGIN, stringToBytes(marker));
       return { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult;
     });
-    return yield* options?.lockHeld ? apply : endpointRuntime.withLinkStateLock(apply);
+    // Interrupting a replacement, as a client disconnect does, could leave neither link.
+    const commit = payload.replaceExisting === true ? Effect.uninterruptible(apply) : apply;
+    return yield* options?.lockHeld ? commit : endpointRuntime.withLinkStateLock(commit);
   });
 
   const relayClientRequest = <A>(input: {
@@ -1019,17 +1157,21 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     relayUrl: string,
     challenge: string,
     managedTunnelsEnabled: boolean,
+    directEndpointUrl?: string,
   ) =>
-    makeCloudLinkProof({
-      challenge,
-      relayIssuer: relayUrl,
-      endpoint: {
-        httpBaseUrl: parsedOrigin.httpBaseUrl,
-        wsBaseUrl: parsedOrigin.wsBaseUrl,
-        providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+    makeCloudLinkProof(
+      {
+        challenge,
+        relayIssuer: relayUrl,
+        endpoint: {
+          httpBaseUrl: parsedOrigin.httpBaseUrl,
+          wsBaseUrl: parsedOrigin.wsBaseUrl,
+          providerKind: managedTunnelsEnabled ? "cloudflare_tunnel" : "manual",
+        },
+        origin: parsedOrigin.origin,
       },
-      origin: parsedOrigin.origin,
-    });
+      directEndpointUrl,
+    );
 
   /** Installs the credentials from a relay link response. The caller holds the link-state lock. */
   const installLink = (
@@ -1366,14 +1508,24 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       return yield* endpointRuntime.withLinkStateLock(
         Effect.gen(function* () {
           // Unlink or cancel may have cleared the request since the poll.
-          if (!(yield* HostEnrollment.isCurrentHostRequest(request.requestId).pipe(withSecrets))) {
-            return false;
-          }
+          const saved = yield* HostEnrollment.readActiveHostRequest(request.requestId).pipe(
+            withSecrets,
+          );
+          if (saved === null) return false;
+          // A direct request that named no address meant loopback; this server's own configured
+          // endpoint may be stale, so only records without a mode use it.
+          const directEndpointUrl =
+            saved.directEndpointUrl ??
+            (saved.managedTunnelsEnabled === false ? parsedOrigin.httpBaseUrl : undefined);
           const proof = yield* makeLinkProof(
             parsedOrigin,
             request.relayUrl,
             request.challenge,
-            true,
+            // Records without a mode follow this server's own.
+            saved.managedTunnelsEnabled !== false &&
+              directEndpointUrl === undefined &&
+              !(yield* onPremConnectEnabled),
+            directEndpointUrl,
           );
           const link = yield* relayClientRequest({
             url: `${request.relayUrl}/v1/host-requests/${encodeURIComponent(request.requestId)}/link`,
@@ -1541,6 +1693,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           return { _tag: "revoked" } as const;
         }
         if (
+          (yield* onPremConnectEnabled) ||
           Option.isNone(runtimeConfig) ||
           Option.isNone(relayUrl) ||
           Option.isNone(cloudUserId) ||
@@ -1669,6 +1822,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     expectedConfig?: RelayManagedEndpointRuntimeConfig,
     options?: { readonly retryRuntimeFailures?: boolean },
   ) {
+    if (yield* onPremConnectEnabled) return false;
     const initial = yield* endpointRuntime.withLinkStateLock(
       Effect.gen(function* () {
         const [runtimeConfig, relayUrl, cloudUserId, environmentCredential, revoked] =
@@ -1847,6 +2001,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const releaseManagedTunnelOnShutdown = Effect.fn(
     "environment.cloud.releaseManagedTunnelOnShutdown",
   )(function* () {
+    if (yield* onPremConnectEnabled) return false;
     const runtimeConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
     if (Option.isNone(runtimeConfig)) {
       return false;
@@ -1928,21 +2083,21 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       ],
       { concurrency: 8 },
     );
+    // A tunnel config left from a Cloud link never runs On-Prem, so it is not reported.
+    const managedTunnelActive =
+      Option.isSome(endpointRuntimeConfig) && !(yield* onPremConnectEnabled);
     // The hostname arrives once cloudflared connects, before any check passes.
-    const connector = Option.isSome(endpointRuntimeConfig)
-      ? yield* endpointRuntime.inspectConnector
-      : null;
-    const latestReachability = yield* reachability.latest({
-      configured: Option.isSome(endpointRuntimeConfig),
-      connectorPid: connector?.pid ?? null,
-    });
+    const connector = managedTunnelActive ? yield* endpointRuntime.inspectConnector : null;
+    const latestReachability = managedTunnelActive
+      ? yield* reachability.latest({ configured: true, connectorPid: connector?.pid ?? null })
+      : Option.none();
     return {
       linked: Option.isSome(cloudUserId),
       linkRevoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
       cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
       relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
       relayIssuer: Option.isSome(relayIssuer) ? bytesToString(relayIssuer.value) : null,
-      managedTunnelActive: Option.isSome(endpointRuntimeConfig),
+      managedTunnelActive,
       publishAgentActivity: Option.isSome(publishAgentActivity)
         ? bytesToString(publishAgentActivity.value) === "true"
         : false,

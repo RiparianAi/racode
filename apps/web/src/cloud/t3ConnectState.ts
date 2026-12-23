@@ -5,6 +5,12 @@ import type {
 } from "@t3tools/contracts/relay";
 import { parseUrl } from "@t3tools/shared/url";
 
+import {
+  isOnPremLinkActive,
+  isOnPremLinkHeldElsewhere,
+  type OnPremOwner,
+} from "../riparian/onPremConnect";
+
 // Require managed discovery: stale tunnel config after a publish-only switch causes endpoint_provider_not_managed.
 export function isManagedTunnelActive(
   linkState: EnvironmentCloudLinkStateResult,
@@ -19,6 +25,20 @@ export function isManagedTunnelActive(
 }
 
 /**
+ * Whether T3 Connect is on for this environment. An On-Prem relay has no tunnels: registering
+ * the environment for the signed-in account turns it on, whoever can reach its address.
+ */
+export function isConnectActive(
+  linkState: EnvironmentCloudLinkStateResult,
+  relayProviderKind: RelayManagedEndpointProviderKind | undefined,
+  onPrem: OnPremOwner | null,
+) {
+  return onPrem
+    ? isOnPremLinkActive(linkState, onPrem)
+    : isManagedTunnelActive(linkState, relayProviderKind);
+}
+
+/**
  * Whether reaching `desired` links or relinks the environment, which needs `relay:configure`.
  * Unlinking and preference changes on the current link only need `relay:write`.
  */
@@ -26,12 +46,30 @@ export function cloudChangeReplacesLink(
   linkState: EnvironmentCloudLinkStateResult,
   relayProviderKind: RelayManagedEndpointProviderKind | undefined,
   desired: { readonly managedTunnel: boolean; readonly publish: boolean },
+  onPrem: OnPremOwner | null = null,
 ) {
+  if (onPrem) return desired.managedTunnel && !isOnPremLinkActive(linkState, onPrem);
   return (
     (desired.managedTunnel || desired.publish) &&
     (!linkState.linked ||
       linkState.linkRevoked === true ||
       isManagedTunnelActive(linkState, relayProviderKind) !== desired.managedTunnel)
+  );
+}
+
+/**
+ * Whether relinking takes a live link from another relay or, On-Prem, another account. The
+ * environment refuses that unless asked. Cloud keeps refusing another account's link.
+ */
+export function relinkReplacesExisting(
+  linkState: EnvironmentCloudLinkStateResult,
+  owner: OnPremOwner,
+  onPrem: boolean,
+) {
+  return (
+    linkState.linkRevoked !== true &&
+    isOnPremLinkHeldElsewhere(linkState, owner) &&
+    (onPrem || linkState.cloudUserId === owner.userId)
   );
 }
 

@@ -169,7 +169,8 @@ interface CloudCliStatus {
   readonly cloudUserId: string | null;
   readonly relayUrl: string | null;
   readonly publishAgentActivity: boolean;
-  readonly relayClient: RelayClient.RelayClientStatus;
+  /** `null` On-Prem, which needs no tunnel client. */
+  readonly relayClient: RelayClient.RelayClientStatus | null;
   readonly linkMode: CliState.CliDesiredLinkMode;
   /** `null` when no server answered the live check, or none ran because no tunnel is wanted. */
   readonly reachability: EnvironmentConnectReachability | null;
@@ -227,7 +228,7 @@ function formatCloudStatus(
           ? `Run \`${commands.link}\` to link this environment again.`
           : !status.desired
             ? `Run \`${commands.link}\` to enable T3 Connect.`
-            : publishOnly
+            : publishOnly || status.onPremPairing
               ? "Start T3 to provision the environment link."
               : "Start T3 to provision the environment link and launch its managed tunnel.";
 
@@ -238,7 +239,7 @@ function formatCloudStatus(
     `  Environment link: ${provisioned}`,
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
     `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
-    ...formatRelayClientStatus(status.relayClient),
+    ...(status.relayClient ? formatRelayClientStatus(status.relayClient) : []),
     ...(!status.desired
       ? []
       : publishOnly
@@ -585,7 +586,7 @@ const reportCloudDisconnectResults = Effect.fn("cloud.cli.report_disconnect_resu
     } else {
       yield* Console.log("T3 Connect is disabled locally.");
       // A killed server cannot stop the connector it started, and nothing adopts it on restart.
-      if (input.liveResult.status === "server-gone") {
+      if (input.liveResult.status === "server-gone" && !(yield* onPremConnectEnabled)) {
         yield* Console.warn(
           "The server that ran T3 Connect is gone, but its cloudflared process may still be running.\nStop that process if it is.",
         );
@@ -665,6 +666,19 @@ export const disconnectCloud = Effect.fn("cloud.cli.disconnect")(function* (opti
   return liveResult;
 });
 
+/**
+ * A fresh shell reaches the same On-Prem server the background service uses:
+ * service.env's settings sit under the shell's.
+ */
+export const layerServiceEnvOnPrem = (baseDir: string) =>
+  Layer.unwrap(
+    Effect.sync(() =>
+      ConfigProvider.layerAdd(
+        ConfigProvider.fromEnv({ env: readServiceEnvOnPremEntries(baseDir) }),
+      ),
+    ),
+  );
+
 export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function* <A, E>(
   flags: { readonly baseDir: Option.Option<string> },
   run: Effect.Effect<
@@ -691,13 +705,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const config = yield* resolveCliAuthConfig(flags, logLevel, options);
-  // A fresh shell reaches the same On-Prem server the background service uses:
-  // service.env's settings sit under the shell's.
-  const serviceEnvOnPrem = ConfigProvider.layerAdd(
-    ConfigProvider.fromEnv({
-      env: yield* Effect.sync(() => readServiceEnvOnPremEntries(config.baseDir)),
-    }),
-  );
+  const serviceEnvOnPrem = layerServiceEnvOnPrem(config.baseDir);
   const minimumLogLevel = options?.quietLogs ? "Error" : config.logLevel;
   const layerRuntime = Layer.mergeAll(
     ServerSecretStore.layer,
@@ -942,6 +950,7 @@ const connectStatusCommand = Command.make("status", {
         const secrets = yield* ServerSecretStore.ServerSecretStore;
         const relayClient = yield* RelayClient.RelayClient;
         const tokens = yield* CliTokenManager.CloudCliTokenManager;
+        const onPrem = yield* onPremConnectEnabled;
         const [
           cliDesired,
           managedTunnel,
@@ -963,16 +972,16 @@ const connectStatusCommand = Command.make("status", {
             secrets.get(RELAY_URL_SECRET),
             secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
             secrets.get(CLOUD_LINK_REVOKED),
-            relayClient.resolve,
+            onPrem ? Effect.succeed(null) : relayClient.resolve,
             CliState.readCliDesiredLinkMode,
           ],
           { concurrency: "unbounded" },
         );
-        // A link made in the desktop, web, or mobile app saves the tunnel config but no CLI marker.
-        const desired = cliDesired || Option.isSome(managedTunnel);
+        // A link made in the desktop, web, or mobile app saves no CLI marker, only the tunnel
+        // config, or just the linked account On-Prem.
+        const desired = cliDesired || Option.isSome(onPrem ? cloudUserId : managedTunnel);
         // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
         const authenticated = cliAuthenticated || Option.isSome(relayCredential);
-        const onPrem = yield* onPremConnectEnabled;
         // A publish-only link has no tunnel for other devices to reach, and a self-hosted relay none to probe.
         const reachability =
           desired && linkMode === "managed" && !onPrem ? yield* checkLiveReachability() : null;

@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayHostRequestStatus } from "@t3tools/contracts/relay";
 import { decodeRelayJwt, RELAY_HOST_REQUEST_TYP, verifyRelayJwt } from "@t3tools/shared/relayJwt";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -22,13 +23,18 @@ const REQUEST_ID = "hr_AAAAAAAAAAAAAAAAAAAAAA";
 
 /** A relay that verifies each proof against the key in it and hands out a challenge while approved. */
 function makeFakeRelay() {
-  const state = { status: "pending" as RelayHostRequestStatus, requests: 0 };
+  const state = {
+    status: "pending" as RelayHostRequestStatus,
+    requests: 0,
+    managedTunnelsEnabled: undefined as unknown,
+  };
   const client = HttpClient.make((request) =>
     Effect.gen(function* () {
       state.requests += 1;
       const body = request.body._tag === "Uint8Array" ? request.body.body : new Uint8Array();
       const { proof } = JSON.parse(new TextDecoder().decode(body)) as { proof: string };
       const claims = (yield* decodeRelayJwt(proof)) as Record<string, unknown>;
+      if (claims.action === "create") state.managedTunnelsEnabled = claims.managedTunnelsEnabled;
       yield* verifyRelayJwt(Schema.Unknown, {
         publicKey: String(claims.environmentPublicKey),
         token: proof,
@@ -120,4 +126,57 @@ it.effect("needs a fresh request when the approval was spent without a local lin
     assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "cancelled");
   }).pipe(Effect.provide(makeLayer(relay)));
+});
+
+it.effect.each([
+  { env: {}, managedTunnelsEnabled: true },
+  {
+    env: {
+      RIPARIAN_AUTH_MODE: "riparian",
+      T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.43:3773/",
+    },
+    managedTunnelsEnabled: false,
+    directEndpointUrl: "http://10.0.0.43:3773",
+  },
+  { env: { RIPARIAN_AUTH_MODE: "riparian" }, managedTunnelsEnabled: false },
+])("asks for a managed tunnel: $managedTunnelsEnabled with $env", (input) => {
+  const relay = makeFakeRelay();
+  return Effect.gen(function* () {
+    yield* create;
+    assert.strictEqual(relay.state.managedTunnelsEnabled, input.managedTunnelsEnabled);
+    const saved = yield* HostEnrollment.readLocalHostRequest;
+    assert.strictEqual(saved?.managedTunnelsEnabled, input.managedTunnelsEnabled);
+    assert.strictEqual(saved?.directEndpointUrl, input.directEndpointUrl);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        makeLayer(relay),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: input.env })),
+      ),
+    ),
+  );
+});
+
+it.effect("refuses a malformed On-Prem endpoint before asking the relay or saving anything", () => {
+  const relay = makeFakeRelay();
+  return Effect.gen(function* () {
+    const error = yield* create.pipe(Effect.flip);
+    assert.include(error.message, "T3CODE_CONNECT_ENDPOINT_URL");
+    assert.strictEqual(relay.state.requests, 0);
+    assert.isNull(yield* HostEnrollment.readLocalHostRequest);
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        makeLayer(relay),
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({
+            env: {
+              RIPARIAN_AUTH_MODE: "riparian",
+              T3CODE_CONNECT_ENDPOINT_URL: "http://10.0.0.43:3773/path",
+            },
+          }),
+        ),
+      ),
+    ),
+  );
 });

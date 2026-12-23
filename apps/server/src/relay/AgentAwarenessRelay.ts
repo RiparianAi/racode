@@ -527,6 +527,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   // Serialize with link-state mutations and re-verify URL, issuer, and credential so a
   // concurrent relay switch cannot pair one relay's URL with another relay's bearer credential.
+  // The publish preference belongs to the link, so it is read with the credential it permits.
   const readRelayConfig = endpointRuntime.withLinkStateLock(
     Effect.gen(function* () {
       const url = yield* readSecretString(RELAY_URL_SECRET);
@@ -558,7 +559,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           return null;
         }
       }
-      return { url, issuer: issuer ?? url, environmentCredential };
+      const publishAgentActivity = isAgentActivityPublishingEnabledValue(
+        yield* readSecretString(PUBLISH_AGENT_ACTIVITY_SECRET),
+      );
+      return { url, issuer: issuer ?? url, environmentCredential, publishAgentActivity };
     }),
   );
 
@@ -637,20 +641,19 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   });
 
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
-    const publishAgentActivity = yield* readPublishAgentActivityEnabled;
-    if (!publishAgentActivity) {
-      yield* cancelPublishRetries;
-      yield* resetPublishedConnection;
-      yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
-        threadId,
-      });
-      return;
-    }
     const relayConfig = yield* readRelayConfig;
     if (!relayConfig) {
       yield* cancelPublishRetries;
       yield* resetPublishedConnection;
       yield* Effect.logDebug("agent activity publish skipped; relay link credentials unavailable", {
+        threadId,
+      });
+      return;
+    }
+    if (!relayConfig.publishAgentActivity) {
+      yield* cancelPublishRetries;
+      yield* resetPublishedConnection;
+      yield* Effect.logDebug("agent activity publish skipped; publication disabled", {
         threadId,
       });
       return;

@@ -22,12 +22,16 @@ import {
   type RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useMessages } from "gt-react";
 
 import { runtime } from "../lib/runtime";
+import { onPremRelayFailureMessage } from "../riparian/onPremConnect";
+import { isRiparianOnPremMode } from "../riparian/riparianConfig";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { relayEnvironmentDiscovery } from "../state/relay";
 
@@ -117,12 +121,15 @@ const EMPTY_T3CHAT_LINK_ATOM = Atom.make(
 export function useManagedRelayT3ChatLink() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
-  const atom = accountId
-    ? managedRelayQueryManager.t3ChatLinkAtom(accountId)
-    : EMPTY_T3CHAT_LINK_ATOM;
+  // The plan only raises the Cloud tunnel cap; an On-Prem relay has neither.
+  const readsPlan = !isRiparianOnPremMode();
+  const atom =
+    accountId && readsPlan
+      ? managedRelayQueryManager.t3ChatLinkAtom(accountId)
+      : EMPTY_T3CHAT_LINK_ATOM;
   const snapshot = readManagedRelaySnapshotState(useAtomValue(atom));
   const refresh = () => {
-    if (accountId) {
+    if (accountId && readsPlan) {
       managedRelayQueryManager.refreshT3ChatLink(appAtomRegistry, accountId);
     }
   };
@@ -139,6 +146,7 @@ const EMPTY_DEVICES_ATOM = Atom.make(
 ).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:web:devices:null"));
 
 export function useManagedRelayEnvironments() {
+  const m = useMessages();
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
   const atom = accountId
@@ -151,9 +159,14 @@ export function useManagedRelayEnvironments() {
       managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
     }
   };
+  const onPremError =
+    result._tag === "Failure" && isRiparianOnPremMode()
+      ? onPremRelayFailureMessage(Cause.squash(result.cause), m)
+      : null;
 
   return {
     ...snapshot,
+    error: onPremError ?? snapshot.error,
     accountId,
     refresh,
   };
@@ -207,7 +220,9 @@ export function refreshManagedTunnelUsage() {
   const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
   if (!accountId) return;
   managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
-  managedRelayQueryManager.refreshT3ChatLink(appAtomRegistry, accountId);
+  if (!isRiparianOnPremMode()) {
+    managedRelayQueryManager.refreshT3ChatLink(appAtomRegistry, accountId);
+  }
 }
 
 /** Managed tunnels on this account and its cap. Null fields are still loading or failed. */

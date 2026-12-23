@@ -11,7 +11,13 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
-import { hasCloudPublicConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
+import {
+  hasCloudPublicConfig,
+  onPremConnectEnabled,
+  onPremServiceEnvConfig,
+  relayUrlConfig,
+} from "../cloud/publicConfig.ts";
+import * as ServerConfig from "../config.ts";
 import { projectLocationFlags } from "./config.ts";
 import { acquireRelayClientForLink, requireConnectAllowed, runCloudCommand } from "./connect.ts";
 import { resolveHostCliHint } from "./invocation.ts";
@@ -58,11 +64,31 @@ const toJson = (record: HostEnrollment.LocalHostRequest, extra?: Record<string, 
     2,
   );
 
+/**
+ * The background server links after this shell is gone, so it needs the On-Prem relay and direct
+ * endpoint this shell was given. Returns whether that changed what the service reads.
+ */
+const saveOnPremServiceEnv = Effect.fn("cli.connect.request_service_env")(function* () {
+  if (!(yield* onPremConnectEnabled)) return false;
+  const { baseDir } = yield* ServerConfig.ServerConfig;
+  const onPremEnv = yield* onPremServiceEnvConfig;
+  const { entries } = yield* CliService.readServiceEnv(baseDir);
+  if (Object.entries(onPremEnv).every(([key, value]) => entries[key]?.trim() === value)) {
+    return false;
+  }
+  yield* CliService.writeServiceEnv(baseDir, onPremEnv);
+  return true;
+});
+
 /** Makes sure something runs the enrollment poller after this command exits. */
 const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function* (
   baseDir: Option.Option<string>,
+  settingsChanged: boolean,
 ) {
   const serveCommand = yield* resolveHostCliHint("serve", baseDir);
+  const restartHint = settingsChanged
+    ? ` Run \`${yield* resolveHostCliHint("service restart", baseDir)}\` so it uses the new On-Prem settings.`
+    : "";
   return yield* (yield* BootService.BootService).status.pipe(
     Effect.flatMap((service) =>
       service.supported
@@ -70,7 +96,7 @@ const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function
             Effect.map((result) =>
               result.changed
                 ? CliService.formatServiceChange(result)
-                : "Background service running.",
+                : `Background service running.${restartHint}`,
             ),
           )
         : Effect.succeed(
@@ -103,12 +129,15 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
     return yield* Console.log(flags.json ? ALREADY_LINKED_JSON : ALREADY_LINKED);
   }
 
-  const installed = yield* acquireRelayClientForLink(
-    yield* RelayClient.RelayClient,
-    () => Effect.succeed(true),
-    () => Effect.void,
-  );
-  if (Option.isNone(installed)) return yield* fail("Could not install the T3 relay client.");
+  // A self-hosted relay needs no Cloudflare tunnel client.
+  if (!(yield* onPremConnectEnabled)) {
+    const installed = yield* acquireRelayClientForLink(
+      yield* RelayClient.RelayClient,
+      () => Effect.succeed(true),
+      () => Effect.void,
+    );
+    if (Option.isNone(installed)) return yield* fail("Could not install the T3 relay client.");
+  }
 
   const record = yield* HostEnrollment.createHostRequest({
     relayUrl: yield* relayUrlConfig,
@@ -121,7 +150,10 @@ export const requestHostEnrollment = Effect.fn("cli.connect.request_host")(funct
       HostEnrollmentUnavailableError: (error) => fail(error.message),
     }),
   );
-  const service = yield* ensureBackgroundServer(flags.baseDir);
+  // Only after the relay accepts, so a refused request keeps the working settings. A server that
+  // is already running links from the saved request alone.
+  const settingsChanged = yield* saveOnPremServiceEnv();
+  const service = yield* ensureBackgroundServer(flags.baseDir, settingsChanged);
   const statusCommand = yield* resolveHostCliHint("connect request status", flags.baseDir);
   yield* Console.log(
     flags.json

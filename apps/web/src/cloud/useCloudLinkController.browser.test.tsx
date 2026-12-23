@@ -12,6 +12,7 @@ import {
   type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -20,8 +21,12 @@ import { act, render } from "../../test/render";
 
 const testState = vi.hoisted(() => ({
   scopes: new Set<string>(),
+  signedIn: true,
+  discoveryAtom: {},
   snapshot: null as EnvironmentCloudLinkStateResult | null,
   renderedSnapshot: null as EnvironmentCloudLinkStateResult | null,
+  /** Render from the real link state hook, with only the environment's answer faked. */
+  readsLinkState: false,
   relayProviderKind: null as RelayManagedEndpointProviderKind | null,
   getToken: vi.fn<() => Promise<string | null>>(),
   link: vi.fn(),
@@ -32,24 +37,35 @@ const testState = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
-vi.mock(import("@effect/atom-react"), async (original) => ({
-  ...(await original()),
-  useAtomValue: (() => ({
-    environments: new Map(
-      testState.relayProviderKind === null
-        ? []
-        : [
-            [
-              "service",
-              { environment: { endpoint: { providerKind: testState.relayProviderKind } } },
-            ],
-          ],
-    ),
-  })) as never,
-}));
+vi.mock(import("@effect/atom-react"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useAtomValue: ((atom: never) =>
+      atom === testState.discoveryAtom
+        ? {
+            environments: new Map(
+              testState.relayProviderKind === null
+                ? []
+                : [
+                    [
+                      "service",
+                      { environment: { endpoint: { providerKind: testState.relayProviderKind } } },
+                    ],
+                  ],
+            ),
+          }
+        : actual.useAtomValue(atom)) as never,
+  };
+});
 vi.mock(import("@clerk/react"), async (original) => ({
   ...(await original()),
-  useAuth: (() => ({ getToken: testState.getToken, isSignedIn: true })) as never,
+  useClerk: (() => ({})) as never,
+  useAuth: (() => ({
+    getToken: testState.getToken,
+    isSignedIn: testState.signedIn,
+    userId: testState.signedIn ? "account-1" : null,
+  })) as never,
 }));
 vi.mock(import("../components/ui/toast"), async (original) => {
   const actual = await original();
@@ -62,12 +78,14 @@ vi.mock(import("../state/relay"), async (original) => {
     relayEnvironmentDiscovery: {
       ...actual.relayEnvironmentDiscovery,
       refresh: testState.refreshDiscovery,
+      stateValueAtom: testState.discoveryAtom,
     } as never,
   };
 });
 vi.mock(import("../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: (_environmentId, scope) => testState.scopes.has(scope),
+  useEnvironmentScope: (_environmentId, scope) => testState.scopes.has(scope),
   readEnvironmentCanConfigureRelay: () => testState.scopes.has(AuthRelayConfigureScope),
 }));
 vi.mock(import("../state/use-atom-command"), async (original) => ({
@@ -80,22 +98,35 @@ vi.mock(import("./linkEnvironmentAtoms"), async (original) => ({
   unlinkEnvironment: testState.unlink as never,
   updateEnvironmentPreferences: testState.preferences as never,
 }));
-vi.mock(import("./cloudLinkState"), async (original) => ({
+vi.mock(import("./linkEnvironment"), async (original) => ({
   ...(await original()),
-  readCachedCloudLinkState: () => testState.snapshot,
-  useCloudLinkState: ((environmentId: EnvironmentId | null) => ({
-    target: environmentId === null ? null : { environmentId },
-    data: testState.renderedSnapshot,
-    error: null,
-    isPending: false,
-    refresh: testState.refreshLink,
-  })) as never,
+  readCloudLinkState: () => Effect.sync(() => testState.snapshot),
 }));
+vi.mock(import("./cloudLinkState"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    readCachedCloudLinkState: () => testState.snapshot,
+    useCloudLinkState: ((environmentId: EnvironmentId | null) =>
+      testState.readsLinkState
+        ? actual.useCloudLinkState(environmentId)
+        : {
+            target: environmentId === null ? null : { environmentId },
+            data: testState.renderedSnapshot,
+            error: null,
+            isPending: false,
+            refresh: testState.refreshLink,
+          }) as never,
+  };
+});
 vi.mock(import("./publicConfig"), async (original) => ({
   ...(await original()),
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
+import { CloudLinkRow } from "../components/settings/SavedEnvironmentRows";
+import { RIPARIAN_CONFIG_STORAGE_KEY } from "../riparian/riparianConfig";
+import { installOnPremDesktopBridge } from "../riparian/riparianTestFixtures";
 import { CloudEnvironmentLinkError } from "./linkEnvironment";
 import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
 
@@ -150,8 +181,10 @@ function expectNoMutations() {
 
 function setup() {
   testState.scopes = new Set(AuthAdministrativeClientScopes);
+  testState.signedIn = true;
   testState.snapshot = linkedState;
   testState.renderedSnapshot = linkedState;
+  testState.readsLinkState = false;
   testState.relayProviderKind = null;
   testState.getToken.mockReset().mockResolvedValue("clerk-token");
   for (const command of [
@@ -229,5 +262,157 @@ describe("useCloudLinkController", () => {
     expect(screen.controller()?.tunnelLimit).toBe(3);
     expect(screen.controller()?.operationError).toBeNull();
     expect(testState.toast).not.toHaveBeenCalled();
+  });
+
+  describe("On-Prem", () => {
+    const directLink = { ...linkedState, managedTunnelActive: false };
+    function setupOnPrem(state: EnvironmentCloudLinkStateResult) {
+      const consoleError = setup();
+      testState.snapshot = state;
+      testState.renderedSnapshot = state;
+      testState.relayProviderKind = "manual";
+      window.localStorage.setItem(
+        RIPARIAN_CONFIG_STORAGE_KEY,
+        JSON.stringify({ authMode: "riparian", relayUrl: "https://relay.example.com" }),
+      );
+      return {
+        [Symbol.dispose]: () => {
+          window.localStorage.removeItem(RIPARIAN_CONFIG_STORAGE_KEY);
+          consoleError.mockRestore();
+        },
+      };
+    }
+
+    it("saves the activity preference without a relay token, a relink or the relay's list", async () => {
+      using _setup = setupOnPrem(directLink);
+      testState.getToken.mockRejectedValue(new Error("Relay token unavailable"));
+      testState.refreshDiscovery.mockResolvedValue(
+        AsyncResult.failure(Cause.fail(new Error("Relay unavailable"))),
+      );
+      await using screen = await mountController();
+
+      expect(screen.controller()?.connectActive).toBe(true);
+      expect(await screen.reconcile({ managedTunnel: true, publish: true })).toBe(true);
+      expect(testState.preferences).toHaveBeenCalledExactlyOnceWith({
+        target,
+        publishAgentActivity: true,
+      });
+      expect(testState.link).not.toHaveBeenCalled();
+      expect(testState.unlink).not.toHaveBeenCalled();
+      expect(testState.toast).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { holder: "account", held: { cloudUserId: "account-2" } },
+      { holder: "relay", held: { relayUrl: "https://relay-a.example.com" } },
+    ])("replaces another $holder's registration without removing it first", async ({ held }) => {
+      using _setup = setupOnPrem({ ...directLink, publishAgentActivity: true, ...held });
+      await using screen = await mountController();
+
+      expect(screen.controller()?.connectActive).toBe(false);
+      expect(screen.controller()?.registeredElsewhere).toBe(true);
+      expect(screen.controller()?.publishAgentActivity).toBe(false);
+
+      testState.link.mockResolvedValueOnce(
+        AsyncResult.failure(Cause.fail(new Error("Relay down"))),
+      );
+      expect(await screen.reconcile({ managedTunnel: true, publish: true })).toBe(false);
+      expect(testState.unlink).not.toHaveBeenCalled();
+      expect(testState.preferences).not.toHaveBeenCalled();
+      testState.link.mockClear();
+
+      // What onboarding submits with both switches on.
+      expect(await screen.reconcile({ managedTunnel: true, publish: true })).toBe(true);
+      expect(testState.unlink).not.toHaveBeenCalled();
+      expect(testState.link).toHaveBeenCalledExactlyOnceWith({
+        target,
+        clerkToken: "clerk-token",
+        mode: "managed",
+        replaceExisting: true,
+        publishAgentActivity: true,
+      });
+      // The replacement already saved the preference.
+      expect(testState.preferences).not.toHaveBeenCalled();
+      testState.link.mockClear();
+
+      expect(
+        await screen.reconcile({
+          managedTunnel: true,
+          publish: true,
+          holdWebhooksWhileOffline: false,
+        }),
+      ).toBe(true);
+      expect(testState.link).toHaveBeenCalledBefore(testState.preferences);
+    });
+
+    it.each([
+      { name: "signed out", signedIn: false },
+      { name: "signed in without relay:configure", signedIn: true },
+    ])("shows and disconnects another account's registration in Settings, $name", async (input) => {
+      using _setup = setupOnPrem({
+        ...directLink,
+        cloudUserId: "account-2",
+        linkableHere: false,
+      });
+      testState.signedIn = input.signedIn;
+      testState.scopes = new Set([AuthRelayReadScope, AuthRelayWriteScope]);
+      await using screen = await render(
+        <CloudLinkRow
+          environmentId={target.environmentId}
+          canReadRelay
+          canManageRelay
+          connectDeviceApproval={null}
+        />,
+      );
+
+      await expect.element(screen.getByText("Current registration")).toBeVisible();
+      await screen.getByRole("button", { name: "Disconnect" }).click();
+      // The other account's relay entry is not this account's to delete.
+      await vi.waitFor(() =>
+        expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target, clerkToken: null }),
+      );
+      await vi.waitFor(() => expect(testState.refreshLink).toHaveBeenCalled());
+      expect(testState.getToken).not.toHaveBeenCalled();
+      expect(testState.link).not.toHaveBeenCalled();
+    });
+
+    it("still disconnects a registration after this app's server is cleared", async () => {
+      using _setup = setup();
+      using _bridge = installOnPremDesktopBridge({ serverUrl: null, relayUrl: null });
+      testState.signedIn = false;
+      testState.snapshot = directLink;
+      testState.readsLinkState = true;
+      // Settings needs both: `relay:read` to see the registration, `relay:write` to remove it.
+      testState.scopes = new Set([AuthRelayReadScope, AuthRelayWriteScope]);
+      const row = (scopes: {
+        readonly canReadRelay: boolean;
+        readonly canManageRelay: boolean;
+      }) => (
+        <CloudLinkRow
+          environmentId={target.environmentId}
+          connectDeviceApproval={null}
+          {...scopes}
+        />
+      );
+      await using screen = await render(row({ canReadRelay: true, canManageRelay: true }));
+
+      await expect.element(screen.getByText("Current registration")).toBeVisible();
+      expect(screen.getByRole("switch").elements()).toHaveLength(0);
+      await screen.getByRole("button", { name: "Disconnect" }).click();
+      await vi.waitFor(() =>
+        expect(testState.unlink).toHaveBeenCalledExactlyOnceWith({ target, clerkToken: null }),
+      );
+
+      await screen.rerender(row({ canReadRelay: true, canManageRelay: false }));
+      await expect.element(screen.getByText("Current registration")).not.toBeInTheDocument();
+    });
+
+    it("does not register or unlink to publish activity alone", async () => {
+      using _setup = setupOnPrem({ ...directLink, linked: false });
+      await using screen = await mountController();
+
+      expect(await screen.reconcile({ managedTunnel: false, publish: true })).toBe(false);
+      expectNoMutations();
+    });
   });
 });

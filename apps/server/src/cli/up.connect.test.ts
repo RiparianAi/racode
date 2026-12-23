@@ -23,6 +23,7 @@ import {
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+  RELAY_URL_SECRET,
 } from "../cloud/config.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveCliAuthConfig } from "./config.ts";
@@ -530,7 +531,12 @@ it("treats a new server, relay or endpoint as a change that needs a new pairing"
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 connect On-Prem",
   (it) => {
-    const runOnPrem = (env: Record<string, string>, restartFails: boolean, connectOn = true) =>
+    const makeOnPremHost = (
+      env: Record<string, string>,
+      restartFails: boolean,
+      connectOn: boolean,
+      appLinked: boolean,
+    ) =>
       Effect.gen(function* () {
         events.length = 0;
         link.desired = connectOn;
@@ -539,6 +545,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-connect-onprem-test-" });
         yield* fs.writeFileString(`${baseDir}/service.env`, ON_PREM_SERVICE_ENV);
+        if (appLinked) {
+          yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+          for (const [name, value] of [
+            [CLOUD_LINKED_USER_ID, "usr_1"],
+            [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "app-cred"],
+            [RELAY_URL_SECRET, "http://10.0.0.5:8091"],
+          ]) {
+            yield* fs.writeFileString(`${baseDir}/userdata/secrets/${name}.bin`, value!);
+          }
+        }
         vi.spyOn(BootService, "layer").mockReturnValue(
           Layer.succeed(
             BootService.BootService,
@@ -563,22 +579,37 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             }),
           ),
         );
-        yield* Command.runWith(connectCommand, { version: packageJson.version })([
-          "--base-dir",
-          baseDir,
-        ]).pipe(
-          Effect.provideService(HostProcess.Environment, {}),
-          Effect.provide(
-            Layer.mergeAll(
-              ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
-              Layer.fresh(TestConsole.layer),
-              FetchHttpClient.layer,
+        /** Runs one command and returns the service.env it leaves. */
+        const run = (command: "connect" | "connect --for" | "up --no-lan") =>
+          (command !== "up --no-lan"
+            ? Command.runWith(connectCommand, { version: packageJson.version })([
+                "--base-dir",
+                baseDir,
+                ...(command === "connect" ? [] : ["--for", "me@example.com"]),
+              ])
+            : Command.runWith(upCommand, { version: packageJson.version })([
+                "--base-dir",
+                baseDir,
+                "--no-lan",
+              ])
+          ).pipe(
+            Effect.provideService(HostProcess.Environment, {}),
+            Effect.provide(
+              Layer.mergeAll(
+                ConfigProvider.layer(ConfigProvider.fromEnv({ env })),
+                Layer.fresh(TestConsole.layer),
+                FetchHttpClient.layer,
+              ),
             ),
-          ),
-          Effect.exit,
-        );
-        return yield* fs.readFileString(`${baseDir}/service.env`);
+            Effect.exit,
+            Effect.andThen(fs.readFileString(`${baseDir}/service.env`)),
+          );
+        return { baseDir, run };
       });
+    const runOnPrem = (env: Record<string, string>, restartFails: boolean, connectOn = true) =>
+      Effect.flatMap(makeOnPremHost(env, restartFails, connectOn, false), ({ run }) =>
+        run("connect"),
+      );
 
     const movedServer = {
       T3CODE_RELAY_URL: "http://10.0.0.9:8091",
@@ -618,6 +649,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         );
         expect(events).not.toContain("link");
         expect(serviceEnv).toBe(ON_PREM_SERVICE_ENV);
+      }),
+    );
+
+    it.effect(
+      "keeps an app-made link and its relay when LAN changes, until t3 connect moves it",
+      () =>
+        Effect.gen(function* () {
+          const { run } = yield* makeOnPremHost(movedServer, false, false, true);
+          expect(yield* run("up --no-lan")).toBe(
+            ON_PREM_SERVICE_ENV.replace("T3CODE_LAN=true", "T3CODE_LAN=false"),
+          );
+          expect(events).toEqual(["restart"]);
+
+          events.length = 0;
+          const serviceEnv = yield* run("connect");
+          expect(events).toEqual(["link", "restart", "pair"]);
+          expect(serviceEnv).toContain("T3CODE_RELAY_URL=http://10.0.0.9:8091");
+        }),
+    );
+
+    it.effect("moves the link when service.env already names the new relay", () =>
+      Effect.gen(function* () {
+        const { baseDir, run } = yield* makeOnPremHost(movedServer, false, false, true);
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(
+          `${baseDir}/service.env`,
+          ON_PREM_SERVICE_ENV.replaceAll("10.0.0.5", "10.0.0.9"),
+        );
+        yield* run("connect");
+        expect(events).toEqual(["link", "restart", "pair"]);
+      }),
+    );
+
+    it.effect("keeps the working service.env when the new relay refuses a --for request", () =>
+      Effect.gen(function* () {
+        const { run } = yield* makeOnPremHost(movedServer, false, false, false);
+        const fetchMock = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async () => new Response("unavailable", { status: 503 }));
+        yield* Effect.addFinalizer(() => Effect.sync(() => fetchMock.mockRestore()));
+        expect(yield* run("connect --for")).toBe(ON_PREM_SERVICE_ENV);
+        expect(String(fetchMock.mock.calls[0]?.[0])).toBe("http://10.0.0.9:8091/v1/host-requests");
+        expect(events).toEqual([]);
       }),
     );
 

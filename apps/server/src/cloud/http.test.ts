@@ -311,6 +311,36 @@ describe("link proof over a non-loopback transport", () => {
     }),
   );
 
+  it.effect("requires write as well as configure to replace a link or set publishing", () =>
+    Effect.gen(function* () {
+      const { post, exchange } = yield* linkProofClient;
+      const admin = yield* exchange(DESKTOP_BOOTSTRAP_TOKEN);
+      const paired = yield* post(
+        "/api/auth/pairing-token",
+        { scopes: ["relay:read", "relay:configure"] },
+        { authorization: `Bearer ${admin}` },
+      );
+      const { credential } = (yield* responseJson(paired)) as { credential: string };
+      const authorization = `Bearer ${yield* exchange(credential)}`;
+      const relayConfig = {
+        relayUrl: "https://relay.example.test",
+        cloudUserId: "test-link-owner",
+        environmentCredential: "test-environment-credential",
+        cloudMintPublicKey: "test-public-key",
+        endpointRuntime: null,
+      };
+      for (const [path, payload] of [
+        ["/api/connect/link-proof", { ...proofRequest, replaceExisting: true }],
+        ["/api/connect/relay-config", { ...relayConfig, replaceExisting: true }],
+        ["/api/connect/relay-config", { ...relayConfig, publishAgentActivity: true }],
+      ] as const) {
+        const response = yield* post(path, payload, { authorization });
+        expect(response.status).toBe(403);
+        expect(yield* responseJson(response)).toMatchObject({ requiredScope: "relay:write" });
+      }
+    }),
+  );
+
   it.effect("rejects unauthenticated requests", () =>
     Effect.gen(function* () {
       const { post } = yield* linkProofClient;

@@ -27,6 +27,8 @@ import { request, runStream } from "@t3tools/client-runtime/rpc";
 import { ManagedRelay, relayRequestFailureDetail } from "@t3tools/client-runtime/relay";
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
 
+import { onPremRelayFailureMessage, readOnPremDirectEndpoint } from "../riparian/onPremConnect";
+import { isRiparianOnPremMode } from "../riparian/riparianConfig";
 import { resolveCloudPublicConfig } from "./publicConfig";
 import {
   finishRelayClientInstall,
@@ -132,7 +134,8 @@ function decodedRelayClientError(message: string, m: M) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
     const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
     const traceId = "traceId" in cause ? cause.traceId : undefined;
-    const detail = (failed && relayRequestFailureDetail(failed)) ?? cause.message;
+    const onPremDetail = isRiparianOnPremMode() ? onPremRelayFailureMessage(cause, m) : null;
+    const detail = onPremDetail ?? (failed && relayRequestFailureDetail(failed)) ?? cause.message;
     return new CloudEnvironmentLinkError({
       message: detail ? m(msg`${{ message }}: ${{ detail }}`) : message,
       cause,
@@ -253,6 +256,7 @@ const preparedEndpoint = (target: CloudLinkTarget, m: M) =>
           ),
         onSome: ({ httpBaseUrl, target }) =>
           Effect.succeed({
+            primary: target._tag === "PrimaryConnectionTarget",
             httpBaseUrl,
             wsBaseUrl:
               target._tag === "PrimaryConnectionTarget"
@@ -392,6 +396,9 @@ export const linkEnvironmentToCloud: (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
   readonly mode?: CloudLinkMode;
+  /** Takes over a live link from another account or relay once the new relay accepts. */
+  readonly replaceExisting?: boolean;
+  readonly publishAgentActivity?: boolean;
 }) => Effect.Effect<
   void,
   CloudEnvironmentLinkError,
@@ -400,6 +407,8 @@ export const linkEnvironmentToCloud: (input: {
   readonly target: CloudLinkTarget;
   readonly clerkToken: string;
   readonly mode?: CloudLinkMode;
+  readonly replaceExisting?: boolean;
+  readonly publishAgentActivity?: boolean;
 }) {
   const m = yield* Effect.promise(() => getMessages());
   const configuredRelayUrl = relayUrl();
@@ -408,13 +417,15 @@ export const linkEnvironmentToCloud: (input: {
       message: m(msg`${{ name: "T3CODE_RELAY_URL" }} is not configured.`),
     });
   }
-  const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";
+  const onPrem = isRiparianOnPremMode();
+  const managedTunnelsEnabled = !onPrem && (input.mode ?? "managed") === "managed";
   const providerKind = managedTunnelsEnabled
     ? MANAGED_ENDPOINT_PROVIDER_KIND
     : PUBLISH_ONLY_PROVIDER_KIND;
   const relayClient = yield* ManagedRelay.ManagedRelayClient;
   // The environment only signs a proof for the loopback origin this request reaches it on.
-  const endpoint = yield* preparedEndpoint(input.target, m);
+  const { primary, ...endpoint } = yield* preparedEndpoint(input.target, m);
+  const directEndpoint = onPrem && primary ? yield* readOnPremDirectEndpoint : null;
   if (managedTunnelsEnabled) {
     yield* ensureRelayClientAvailable(input.target.environmentId);
   }
@@ -447,8 +458,9 @@ export const linkEnvironmentToCloud: (input: {
           payload: {
             challenge: challenge.challenge,
             relayIssuer: configuredRelayUrl,
-            endpoint: { ...endpoint, providerKind },
+            endpoint: { ...(directEndpoint ?? endpoint), providerKind },
             origin: endpointOrigin(endpoint.httpBaseUrl),
+            ...(input.replaceExisting ? { replaceExisting: true } : {}),
           },
         }),
     },
@@ -500,6 +512,10 @@ export const linkEnvironmentToCloud: (input: {
             environmentCredential: link.environmentCredential,
             cloudMintPublicKey: link.cloudMintPublicKey,
             endpointRuntime: link.endpointRuntime,
+            ...(input.replaceExisting ? { replaceExisting: true } : {}),
+            ...(input.publishAgentActivity === undefined
+              ? {}
+              : { publishAgentActivity: input.publishAgentActivity }),
           },
         }),
     },

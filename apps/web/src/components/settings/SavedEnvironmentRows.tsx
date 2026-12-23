@@ -61,6 +61,12 @@ import {
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
+import {
+  onPremConnectRowCopy,
+  onPremHeldElsewhereMessage,
+  onPremRegisteredMessage,
+} from "~/riparian/onPremConnect";
+import { isRiparianOnPremMode } from "~/riparian/riparianConfig";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
@@ -686,8 +692,11 @@ function ConfiguredCloudLinkRow({
   const {
     isSignedIn,
     linkState: cloudLinkState,
+    linked,
     linkRevoked,
-    managedTunnelActive,
+    onPrem,
+    connectActive,
+    registeredElsewhere,
     managedTunnelOutOfSync,
     publishAgentActivity,
     holdWebhooksWhileOffline,
@@ -706,7 +715,8 @@ function ConfiguredCloudLinkRow({
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
   // Turning on needs relay configuration permission; turning off works from anywhere.
-  const showSwitch = turnOn.kind !== "on-host" || managedTunnelActive;
+  const showSwitch =
+    turnOn.kind !== "on-host" || connectActive || (onPrem && linked && isSignedIn !== true);
   const [isUpdating, setIsUpdating] = useState(false);
   const [isUpdatingPreference, setIsUpdatingPreference] = useState(false);
 
@@ -722,17 +732,21 @@ function ConfiguredCloudLinkRow({
     isBusy;
   const configureReason = gt`This connection needs the relay configuration permission to configure T3 Connect.`;
   const tunnelNeedsConfigure = needsRelayConfiguration({
-    managedTunnel: !managedTunnelActive,
+    managedTunnel: !connectActive,
     publish: publishAgentActivity,
   });
   const publishNeedsConfigure = needsRelayConfiguration({
-    managedTunnel: managedTunnelActive,
+    managedTunnel: connectActive,
     publish: !publishAgentActivity,
   });
   // `isSignedIn` is undefined until Clerk loads. Signed out, one row shows a
   // sign-in button instead of its switch; the onboarding dialog that opens after
   // a fresh sign-in offers both linking and publishing.
   const signedOut = isSignedIn === false;
+  const onPremCopy = onPrem
+    ? onPremConnectRowCopy({ signedOut, registered: connectActive, registeredElsewhere }, messages)
+    : null;
+  const publishDisabled = switchDisabled || (onPrem && !connectActive);
   const signInButton = (
     <Button size="sm" variant="outline" onClick={openAuthPrompt}>
       <T>Sign in</T>
@@ -752,7 +766,7 @@ function ConfiguredCloudLinkRow({
     const interval = window.setInterval(() => refreshLinkState(), 30_000);
     return () => window.clearInterval(interval);
   }, []);
-  const reachability = managedTunnelActive ? cloudLinkState.data?.reachability : undefined;
+  const reachability = connectActive && !onPrem ? cloudLinkState.data?.reachability : undefined;
   const reachabilityStatus =
     reachability?.status === "reachable" ? (
       formatConnectReachable(reachability)
@@ -775,18 +789,22 @@ function ConfiguredCloudLinkRow({
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdating(true);
-    const ok = await reconcileCloudState({ managedTunnel: enabled, publish: publishAgentActivity });
+    // On-Prem activity goes through the registration, so it stops with it.
+    const keepsPublishing = publishAgentActivity && (enabled || !onPrem);
+    const ok = await reconcileCloudState({ managedTunnel: enabled, publish: keepsPublishing });
     if (ok) {
       toastManager.add({
         type: "success",
         title: enabled
           ? gt`T3 Connect linked`
-          : publishAgentActivity
+          : keepsPublishing
             ? gt`T3 Connect tunnel disabled`
             : gt`T3 Connect unlinked`,
         description: enabled
-          ? gt`This environment is available through T3 Connect.`
-          : publishAgentActivity
+          ? onPrem
+            ? onPremRegisteredMessage(messages)
+            : gt`This environment is available through T3 Connect.`
+          : keepsPublishing
             ? gt`The managed tunnel was removed. Agent activity publishing stays on.`
             : gt`This environment is no longer available through T3 Connect.`,
       });
@@ -797,7 +815,7 @@ function ConfiguredCloudLinkRow({
   const updatePublishAgentActivity = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
+    const ok = await reconcileCloudState({ managedTunnel: connectActive, publish: enabled });
     if (ok) {
       toastManager.add({
         type: "success",
@@ -813,7 +831,7 @@ function ConfiguredCloudLinkRow({
   const updateHoldWebhooks = async (enabled: boolean) => {
     setIsUpdatingPreference(true);
     const ok = await reconcileCloudState({
-      managedTunnel: managedTunnelActive,
+      managedTunnel: connectActive,
       publish: publishAgentActivity,
       holdWebhooksWhileOffline: enabled,
     });
@@ -829,36 +847,63 @@ function ConfiguredCloudLinkRow({
     setIsUpdatingPreference(false);
   };
 
+  const configured = hasCloudPublicConfig();
+  const registrationRow = registeredElsewhere ? (
+    <SettingsRow
+      title={gt`Current registration`}
+      description={onPremHeldElsewhereMessage(messages, signedOut)}
+      status={configured && showSwitch ? undefined : operationError}
+      control={
+        // Needs neither a sign-in nor permission to register, so it is never a dead end.
+        canManageRelay ? (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={isBusy}
+            onClick={() => void updateManagedTunnel(false)}
+          >
+            <T>Disconnect</T>
+          </Button>
+        ) : undefined
+      }
+    />
+  ) : null;
+  // Registering and publishing need a configured relay; leaving an old one does not.
+  if (!configured) return registrationRow;
+
   return (
     <>
+      {registrationRow}
       {showSwitch ? (
         <SettingsRow
           title={setting("t3-connect").title}
           description={
-            connectDenial !== undefined && !managedTunnelActive
+            connectDenial !== undefined && !connectActive
               ? connectDenial
-              : signedOut
-                ? gt`Sign in to make this environment available to your other devices through T3 Connect.`
-                : linkRevoked
-                  ? gt`This environment was removed from T3 Connect. Turn it on to link it again.`
-                  : managedTunnelActive
-                    ? reachability?.status === "unreachable"
-                      ? gt`T3 Connect is on, but other devices cannot reach this environment.`
-                      : reachability?.status === "reachable"
-                        ? gt`This environment is available to your other devices through T3 Connect.`
-                        : gt`T3 Connect is on. Reachability has not been checked yet.`
-                    : managedTunnelOutOfSync
-                      ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
-                      : gt`Make this environment available to your other devices through T3 Connect.`
+              : onPremCopy && (signedOut || !linkRevoked)
+                ? onPremCopy.connect
+                : signedOut
+                  ? gt`Sign in to make this environment available to your other devices through T3 Connect.`
+                  : linkRevoked
+                    ? gt`This environment was removed from T3 Connect. Turn it on to link it again.`
+                    : connectActive
+                      ? reachability?.status === "unreachable"
+                        ? gt`T3 Connect is on, but other devices cannot reach this environment.`
+                        : reachability?.status === "reachable"
+                          ? gt`This environment is available to your other devices through T3 Connect.`
+                          : gt`T3 Connect is on. Reachability has not been checked yet.`
+                      : managedTunnelOutOfSync
+                        ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
+                        : gt`Make this environment available to your other devices through T3 Connect.`
           }
           status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
-          managed={managedTunnelActive ? undefined : connectDenial}
+          managed={connectActive ? undefined : connectDenial}
           control={
             signedOut ? (
               signInButton
             ) : (
               <CloudLinkSwitch
-                checked={managedTunnelActive}
+                checked={connectActive}
                 disabled={switchDisabled || tunnelNeedsConfigure}
                 disabledReason={disabledReason ?? (tunnelNeedsConfigure ? configureReason : null)}
                 onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
@@ -866,7 +911,7 @@ function ConfiguredCloudLinkRow({
             )
           }
         >
-          {signedOut || connectDenial !== undefined ? null : (
+          {signedOut || onPrem || connectDenial !== undefined ? null : (
             <T3ConnectTunnelUsage tunnelLimit={tunnelLimit} />
           )}
         </SettingsRow>
@@ -887,7 +932,8 @@ function ConfiguredCloudLinkRow({
           description={
             signedOut
               ? gt`Sign in to send activity to mobile notifications and Live Activities.`
-              : gt`Send activity to mobile notifications and Live Activities without T3 Connect.`
+              : (onPremCopy?.activity ??
+                gt`Send activity to mobile notifications and Live Activities without T3 Connect.`)
           }
           managed={connectDenial}
           control={
@@ -897,7 +943,7 @@ function ConfiguredCloudLinkRow({
               <CloudLinkSwitch
                 ariaLabel={gt`Publish agent activity to mobile clients`}
                 checked={publishAgentActivity}
-                disabled={switchDisabled || publishNeedsConfigure}
+                disabled={publishDisabled || publishNeedsConfigure}
                 disabledReason={disabledReason ?? (publishNeedsConfigure ? configureReason : null)}
                 onCheckedChange={(enabled) => void updatePublishAgentActivity(enabled)}
               />
@@ -905,7 +951,7 @@ function ConfiguredCloudLinkRow({
           }
         />
       )}
-      {managedTunnelActive && !signedOut ? (
+      {connectActive && !onPrem && !signedOut ? (
         <SettingsRow
           title={setting("hold-webhooks-while-offline").title}
           description={gt`Keep webhook requests for up to 24 hours while this environment is offline, then deliver them. Off: T3 Connect only forwards requests and stores nothing.`}
@@ -921,7 +967,7 @@ function ConfiguredCloudLinkRow({
           }
         />
       ) : null}
-      {managedTunnelActive && connectDeviceApproval ? (
+      {(onPrem ? linked : connectActive) && connectDeviceApproval ? (
         <SettingsRow
           title={setting("connect-device-approval").title}
           description={gt`Devices that sign in to your T3 Connect account wait until someone already connected here approves them.`}
@@ -965,7 +1011,10 @@ export function CloudLinkRow({
   readonly connectDeviceApproval: ConnectDeviceApprovalControl | null;
 }) {
   const gt = useGT();
-  if (!hasCloudPublicConfig()) return null;
+  // With the On-Prem server cleared, only disconnecting a leftover registration is possible. That
+  // needs both scopes: `relay:read` to see the registration and `relay:write` to remove it.
+  const configured = hasCloudPublicConfig();
+  if (!configured && !(isRiparianOnPremMode() && canReadRelay && canManageRelay)) return null;
   if (!canReadRelay) {
     return (
       <SettingsRow
