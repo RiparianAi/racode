@@ -12,13 +12,13 @@ import {
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
+import { AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthRelayWriteScope,
-  type EnvironmentId,
   connectReachabilityHelpUrl,
   formatConnectReachable,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environmentHttp";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import {
   connectionRoutes,
   hasSavedBearerRoute,
@@ -60,6 +60,9 @@ import {
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectTurnOn } from "~/cloud/useT3ConnectTurnOn";
+import { accessSettingTarget, tunnelOffQuestion } from "@t3tools/client-runtime/access-settings";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { useAccessSettingsEnvironment } from "./AccessSettingsSection";
 import { useCloudLinkController } from "~/cloud/useCloudLinkController";
 import {
   onPremConnectRowCopy,
@@ -68,7 +71,7 @@ import {
 } from "~/riparian/onPremConnect";
 import { isRiparianOnPremMode } from "~/riparian/riparianConfig";
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
-import { t3ConnectMcpUrl } from "~/cloud/t3ConnectState";
+import { t3ConnectMcpUrl } from "@t3tools/client-runtime/t3-connect-state";
 import { useManagedTunnelUsage } from "~/cloud/managedRelayState";
 import { useT3ConnectAccountPage } from "../clerk/T3ConnectAccountPages";
 import { TunnelLimitAlert, TunnelUsageMeter, TunnelUsageMeterSkeleton } from "../cloud/TunnelUsage";
@@ -385,6 +388,7 @@ export function SavedBackendListRow({
               hostLabel={environment.label}
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
+              reloadsToRetry={environment.connection.signInMissing === true}
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
             />
           ) : null}
@@ -714,6 +718,11 @@ function ConfiguredCloudLinkRow({
     messages,
   );
   const turnOn = useT3ConnectTurnOn(environmentId);
+  const accessSettings = useAccessSettingsEnvironment(environmentId);
+  const tunnelOffBlocked =
+    accessSettings?.connection.throughTunnel === true
+      ? (accessSettingTarget("tunnel", accessSettings)?.blocked.off ?? null)
+      : null;
   // Turning on needs relay configuration permission; turning off works from anywhere.
   const showSwitch =
     turnOn.kind !== "on-host" || connectActive || (onPrem && linked && isSignedIn !== true);
@@ -788,10 +797,23 @@ function ConfiguredCloudLinkRow({
 
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
+    const question =
+      enabled || accessSettings === undefined
+        ? null
+        : tunnelOffQuestion([accessSettings], messages);
+    if (question !== null) {
+      const confirmed = await requestConfirmDialog(`${question.title}\n${question.message}`, {
+        variant: "destructive",
+      });
+      if (confirmed !== true) return;
+    }
     setIsUpdating(true);
     // On-Prem activity goes through the registration, so it stops with it.
     const keepsPublishing = publishAgentActivity && (enabled || !onPrem);
-    const ok = await reconcileCloudState({ managedTunnel: enabled, publish: keepsPublishing });
+    const ok = await reconcileCloudState(
+      { managedTunnel: enabled, publish: keepsPublishing },
+      !enabled && accessSettings?.connection.throughTunnel === true,
+    );
     if (ok) {
       toastManager.add({
         type: "success",
@@ -904,8 +926,19 @@ function ConfiguredCloudLinkRow({
             ) : (
               <CloudLinkSwitch
                 checked={connectActive}
-                disabled={switchDisabled || tunnelNeedsConfigure}
-                disabledReason={disabledReason ?? (tunnelNeedsConfigure ? configureReason : null)}
+                disabled={
+                  switchDisabled ||
+                  tunnelNeedsConfigure ||
+                  (connectActive && !onPrem && tunnelOffBlocked !== null)
+                }
+                disabledReason={
+                  disabledReason ??
+                  (tunnelNeedsConfigure
+                    ? configureReason
+                    : connectActive && !onPrem && tunnelOffBlocked !== null
+                      ? messages(tunnelOffBlocked)
+                      : null)
+                }
                 onCheckedChange={(enabled) => void updateManagedTunnel(enabled)}
               />
             )

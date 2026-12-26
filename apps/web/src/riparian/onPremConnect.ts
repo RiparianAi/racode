@@ -1,5 +1,6 @@
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
-import type { AdvertisedEndpoint, EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
+import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -23,18 +24,6 @@ export function isOnPremLinkHeldElsewhere(
     (linkState.cloudUserId !== owner.userId ||
       owner.relayUrl === null ||
       normalizeSecureRelayUrl(linkState.relayUrl ?? "") !== normalizeSecureRelayUrl(owner.relayUrl))
-  );
-}
-
-/** Whether the signed-in account holds a live registration with the configured relay. */
-export function isOnPremLinkActive(
-  linkState: EnvironmentCloudLinkStateResult,
-  owner: OnPremOwner,
-): boolean {
-  return (
-    linkState.linked &&
-    linkState.linkRevoked !== true &&
-    !isOnPremLinkHeldElsewhere(linkState, owner)
   );
 }
 

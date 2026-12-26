@@ -3,7 +3,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { ServerIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -15,7 +15,8 @@ import {
   useManagedRelayHostRequests,
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
-import { relayFailureReason } from "../../cloud/relayFailureReason";
+import { relayFailureReason } from "@t3tools/client-runtime/relay";
+import { onPremRelayErrorMessage } from "../../riparian/onPremConnect";
 import { isRiparianOnPremMode } from "../../riparian/riparianConfig";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -76,7 +77,7 @@ function T3ConnectEnvironmentRow(props: {
       <Collapsible open={props.confirmationOpen} onOpenChange={props.onConfirmationChange}>
         <div className="flex items-start gap-4">
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-sm leading-4.5 font-medium text-foreground">
+            <h3 dir="auto" className="truncate text-sm leading-4.5 font-medium text-foreground">
               {environment.label}
             </h3>
             <p className="mt-1 text-xs leading-4.5 text-muted-foreground">
@@ -265,7 +266,7 @@ export function T3ConnectUserProfilePage() {
       stackedThreadToast({
         type: "error",
         title: gt`Could not deregister server`,
-        description: relayFailureReason(cause, m) ?? message,
+        description: onPremRelayErrorMessage(cause, m) ?? relayFailureReason(cause, m) ?? message,
         ...(traceId
           ? {
               actionProps: {

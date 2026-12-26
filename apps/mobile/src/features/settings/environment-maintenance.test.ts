@@ -1,4 +1,4 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 

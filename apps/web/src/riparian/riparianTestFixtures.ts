@@ -1,4 +1,4 @@
-import type { DesktopBridge, RiparianServerConfig } from "@t3tools/contracts";
+import type { DesktopBridge, RiparianServerConfig } from "@t3tools/contracts/ipc";
 import { vi } from "vite-plus/test";
 
 /** A desktop bridge for the On-Prem app with a stubbed Riparian server config and auth IPC. */

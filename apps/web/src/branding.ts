@@ -1,7 +1,7 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
+import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import { RIPARIAN_MOBILE_APP_URL } from "@t3tools/shared/riparianBrand";
-import { formatAppDisplayName, resolveWebAppStageLabel } from "./branding.logic";
 import { getRiparianEditionIdentity } from "@t3tools/shared/riparianEdition";
+import { formatAppDisplayName, resolveWebAppStageLabel } from "./branding.logic";
 import { BUILD_RIPARIAN_EDITION } from "./riparian/edition";
 import { resolveRiparianDesktopDownloadUrl } from "./riparian/riparianConfig";
 

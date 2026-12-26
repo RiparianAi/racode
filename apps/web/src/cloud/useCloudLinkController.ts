@@ -1,13 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useAuth } from "@clerk/react";
-import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthRelayReadScope, AuthRelayWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { AuthRelayReadScope, AuthRelayWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  CloudEnvironmentLinkError,
+  type CloudLinkDesiredState,
+} from "@t3tools/client-runtime/cloud-link";
+import { ManagedRelay, relayFailureReason } from "@t3tools/client-runtime/relay";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { useMessages, msg } from "gt-react";
@@ -15,7 +20,6 @@ import { useMessages, msg } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 
 import { stackedThreadToast } from "../components/ui/toastHelpers";
-import { relayFailureReason } from "./relayFailureReason";
 import { relayEnvironmentDiscovery } from "../state/relay";
 import {
   readEnvironmentCanConfigureRelay,
@@ -23,7 +27,6 @@ import {
   useEnvironmentCanConfigureRelay,
 } from "../state/session";
 import { useAtomCommand } from "../state/use-atom-command";
-import { isCloudEnvironmentLinkError } from "./linkEnvironment";
 import { refreshManagedTunnelUsage } from "./managedRelayState";
 import {
   linkEnvironment as linkEnvironmentAtom,
@@ -31,7 +34,7 @@ import {
   updateEnvironmentPreferences as updateEnvironmentPreferencesAtom,
 } from "./linkEnvironmentAtoms";
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
-import { isOnPremLinkHeldElsewhere } from "../riparian/onPremConnect";
+import { isOnPremLinkHeldElsewhere, onPremRelayErrorMessage } from "../riparian/onPremConnect";
 import { isRiparianOnPremMode } from "../riparian/riparianConfig";
 import { resolveCloudPublicConfig, resolveRelayClerkTokenOptions } from "./publicConfig";
 import {
@@ -39,15 +42,9 @@ import {
   isConnectActive,
   isManagedTunnelActive,
   relinkReplacesExisting,
-} from "./t3ConnectState";
+} from "@t3tools/client-runtime/t3-connect-state";
 
-export interface CloudLinkDesiredState {
-  /** On-Prem, whether the environment is registered with the relay; it has no tunnels. */
-  readonly managedTunnel: boolean;
-  readonly publish: boolean;
-  readonly holdWebhooksWhileOffline?: boolean;
-}
-
+const isCloudEnvironmentLinkError = Schema.is(CloudEnvironmentLinkError);
 const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequestFailedError);
 const isManagedRelayClientError = Schema.is(ManagedRelay.ManagedRelayClientError);
 
@@ -96,7 +93,8 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       stackedThreadToast({
         type: "error",
         title: m(msg("Could not update T3 Connect")),
-        description: reason ?? relayFailureReason(cause, m) ?? message,
+        description:
+          reason ?? onPremRelayErrorMessage(cause, m) ?? relayFailureReason(cause, m) ?? message,
         ...(traceId
           ? {
               actionProps: {
@@ -131,7 +129,11 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     linkData !== null &&
     cloudChangeReplacesLink(linkData, relayProviderKind, desired, onPremOwner);
 
-  const reconcileCloudState = async (desired: CloudLinkDesiredState): Promise<boolean> => {
+  const reconcileCloudState = async (
+    desired: CloudLinkDesiredState,
+    /** This client is connected through the tunnel that `desired` removes. */
+    throughTunnel = false,
+  ): Promise<boolean> => {
     setOperationError(null);
     setTunnelLimit(null);
     const target = cloudLinkState.target;
@@ -192,6 +194,7 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
       const unlinkResult = await unlinkEnvironment({
         target,
         clerkToken: tokenResult._tag === "Success" ? (tokenResult.value ?? null) : null,
+        ...(throughTunnel ? { throughTunnel: true } : {}),
       });
       refreshManagedTunnelUsage();
       if (unlinkResult._tag === "Failure") {

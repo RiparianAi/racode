@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 /** Mirrors `@t3tools/shared/riparianBrand`; the boot bundle must not import workspace packages. */
 export const BOOT_BRAND = {

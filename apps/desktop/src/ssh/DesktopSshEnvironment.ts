@@ -3,7 +3,7 @@ import type {
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import { cliReleaseChannelOf } from "@t3tools/shared/cliRelease";
 import {
   resolveRiparianCliFeedUrl,
