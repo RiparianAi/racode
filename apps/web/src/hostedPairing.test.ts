@@ -13,7 +13,6 @@ describe("hostedPairing", () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
-
   it("reads hosted pairing host and query token parameters", () => {
     const url = new URL("https://app.t3.codes/pair?host=100.64.1.2:3773&token=ABCD1234");
 

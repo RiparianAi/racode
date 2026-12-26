@@ -9,7 +9,7 @@ import {
   managedUpdatesMessage,
   type ManagedPolicyDocument,
   type ManagedUpdatesMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
 import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -6,7 +6,7 @@ import {
   type SourceControlFailureReason,
   type SourceControlProviderDiscoveryItem,
   type SourceControlRepositoryCloneUrls,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import {
   failedProbeHint,
   firstNonEmptyLine,

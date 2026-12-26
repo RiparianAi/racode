@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { rebrandTranslationCatalog } from "@t3tools/shared/riparianBrand";
 import { describe, expect, it } from "vite-plus/test";
 

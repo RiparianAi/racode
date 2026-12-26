@@ -6,7 +6,7 @@ import {
   type RiparianAuthRequest,
   type RiparianAuthResponse,
   type RiparianServerConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { normalizeRiparianServerUrl } from "@t3tools/shared/riparianEdition";
 import * as Effect from "effect/Effect";

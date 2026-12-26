@@ -8,7 +8,8 @@ import {
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import { Discovery, ManagedRelay } from "@t3tools/client-runtime/relay";
-import { type DesktopBridge, EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { RegistryProvider } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { renderToStaticMarkup } from "react-dom/server";

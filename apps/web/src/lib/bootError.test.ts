@@ -1,4 +1,4 @@
-import type { DesktopBridge, DesktopCliCommandState } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopCliCommandState } from "@t3tools/contracts/ipc";
 import {
   APP_BRAND_NAME,
   RIPARIAN_RELEASES_URL,
