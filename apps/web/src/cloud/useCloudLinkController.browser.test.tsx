@@ -72,13 +72,26 @@ vi.mock(import("../components/ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } as never };
 });
 vi.mock(import("../state/relay"), async (original) => {
-  const actual = await original();
+  const [actual, Atom] = await Promise.all([original(), import("effect/reactivity/Atom")]);
+  const discoveryAtom = Atom.make(() => ({
+    environments: new Map(
+      testState.relayProviderKind === null
+        ? []
+        : [
+            [
+              "service",
+              { environment: { endpoint: { providerKind: testState.relayProviderKind } } },
+            ],
+          ],
+    ),
+  }));
+  testState.discoveryAtom = discoveryAtom;
   return {
     ...actual,
     relayEnvironmentDiscovery: {
       ...actual.relayEnvironmentDiscovery,
       refresh: testState.refreshDiscovery,
-      stateValueAtom: testState.discoveryAtom,
+      stateValueAtom: discoveryAtom,
     } as never,
   };
 });
@@ -98,10 +111,15 @@ vi.mock(import("./linkEnvironmentAtoms"), async (original) => ({
   unlinkEnvironment: testState.unlink as never,
   updateEnvironmentPreferences: testState.preferences as never,
 }));
-vi.mock(import("@t3tools/client-runtime/cloud-link"), async (original) => ({
-  ...(await original()),
-  readCloudLinkState: (() => Effect.sync(() => testState.snapshot)) as never,
-}));
+vi.mock(import("@t3tools/client-runtime/cloud-link"), async (original) => {
+  const [actual, Atom] = await Promise.all([original(), import("effect/reactivity/Atom")]);
+  return {
+    ...actual,
+    createCloudLinkStateAtom: ((runtime: Parameters<typeof actual.createCloudLinkStateAtom>[0]) =>
+      Atom.family(() => runtime.atom(Effect.sync(() => testState.snapshot)))) as never,
+    readCloudLinkState: (() => Effect.sync(() => testState.snapshot)) as never,
+  };
+});
 vi.mock(import("./cloudLinkState"), async (original) => {
   const actual = await original();
   return {
