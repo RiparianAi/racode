@@ -1,4 +1,4 @@
-import type { RiparianAuthPath } from "@t3tools/contracts";
+import type { RiparianAuthPath } from "@t3tools/contracts/ipc";
 import { T, useGT } from "gt-react";
 import {
   Children,

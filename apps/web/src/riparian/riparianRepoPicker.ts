@@ -1,4 +1,4 @@
-import type { SourceControlRepositorySummary } from "@t3tools/contracts";
+import type { SourceControlRepositorySummary } from "@t3tools/contracts/sourceControl";
 import type { ReactNode } from "react";
 
 /** Rows of the Add project repository step for a host that lists its repositories. */

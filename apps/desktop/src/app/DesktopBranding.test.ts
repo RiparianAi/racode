@@ -81,7 +81,7 @@ describe("RA Code branding in the desktop app", () => {
     await helper.show("accessibility", "/preload.js", null, ["/icon.png"], () => false);
     const html = decodeURIComponent(electron.loaded.at(-1)!);
     helper.close();
-    expect(html).toContain('draggable="false">RA Code</button>');
+    expect(html).toMatch(/draggable="false"\s*\/?>\s*RA Code\s*<\/button>/);
     expect(html).not.toMatch(UPSTREAM_BRAND);
 
     electron.iconEmpty = true;
