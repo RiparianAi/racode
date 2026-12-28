@@ -1,6 +1,5 @@
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { isLoopbackHost } from "./preview.ts";
-import { normalizeSecureRelayUrl } from "./relayUrl.ts";
 import { normalizeRiparianServerUrl, RIPARIAN_DESKTOP_SCHEMES } from "./riparianEdition.ts";
 
 const DESKTOP_PROTOCOLS = [...RIPARIAN_DESKTOP_SCHEMES, "t3code", "t3code-dev"].map(
@@ -10,12 +9,12 @@ const DESKTOP_PROTOCOLS = [...RIPARIAN_DESKTOP_SCHEMES, "t3code", "t3code-dev"].
 export interface ProviderAuthReturnUrlOptions {
   /** Web origins this surface's own configuration trusts, never ones read from a return URL. */
   readonly allowedOrigins?: ReadonlyArray<string | null | undefined>;
-  /** Whether upstream's hosted app is trusted; defaults to `true`. */
+  /** Whether the default Riparian hosted app is trusted; defaults to `true`. */
   readonly allowDefaultHostedOrigin?: boolean;
 }
 
 function normalizeHostedAppOrigin(value: string): string | null {
-  const origin = normalizeSecureRelayUrl(value);
+  const origin = normalizeRiparianServerUrl(value);
   if (origin === null) return null;
   const url = new URL(origin);
   return url.protocol === "https:" || isLoopbackHost(url.hostname) ? origin : null;
@@ -40,7 +39,7 @@ export function onPremAuthReturnUrlOptions(
 function isTrustedOrigin(origin: string, options: ProviderAuthReturnUrlOptions): boolean {
   if (options.allowDefaultHostedOrigin !== false && origin === DEFAULT_HOSTED_APP_URL) return true;
   return (options.allowedOrigins ?? []).some(
-    (allowed) => !!allowed && normalizeSecureRelayUrl(allowed) === origin,
+    (allowed) => !!allowed && normalizeRiparianServerUrl(allowed) === origin,
   );
 }
 

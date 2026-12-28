@@ -1,3 +1,4 @@
+import { mobileHostedAppUrl } from "../cloud/publicConfig";
 import {
   threadGroupRowLayout,
   type ThreadGroupDestination,
@@ -2183,7 +2184,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         const target = threadChipCopyTarget(
           { environmentId: thread.environmentId, threadId: thread.id },
           thread.title,
-          undefined,
+          mobileHostedAppUrl() ?? "t3code://",
           m,
         );
         void copyThreadReference(target).then((didCopy) => {

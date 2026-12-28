@@ -5,7 +5,7 @@ import {
 } from "@t3tools/shared/connectAuth";
 import { clerkFrontendApiUrlFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { normalizeRiparianServerUrl, isUpstreamHost } from "@t3tools/shared/riparianEdition";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -29,7 +29,6 @@ import {
 } from "./riparianCliAuth.ts";
 
 declare const __T3CODE_BUILD_HOSTED_APP_URL__: string | undefined;
-declare const __T3CODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: string | undefined;
 declare const __T3CODE_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: string | undefined;
@@ -38,7 +37,7 @@ const CLOUD_CLI_OAUTH_LOOPBACK_PORT = 34338;
 const CLOUD_CLI_OAUTH_SCOPES = CONNECT_OAUTH_SCOPES;
 
 function validateRelayUrl(value: string) {
-  const relayUrl = normalizeSecureRelayUrl(value);
+  const relayUrl = normalizeRiparianServerUrl(value);
   return relayUrl === null
     ? Effect.fail(
         new Config.ConfigError(
@@ -55,7 +54,7 @@ function validateRelayUrl(value: string) {
 function normalizeSecureUrl(value: string): string | null {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
+    return url.protocol === "https:" && !isUpstreamHost(url.hostname) ? url.toString() : null;
   } catch {
     return null;
   }
@@ -110,6 +109,7 @@ function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
 
 /** The On-Prem settings, read through Config so tests and service.env layering reach them. */
 export const onPremEnvConfig = Config.all({
+  RIPARIAN_SERVER_URL: Config.String("RIPARIAN_SERVER_URL").pipe(Config.option),
   RIPARIAN_EDITION: Config.String("RIPARIAN_EDITION").pipe(Config.option),
   RIPARIAN_AUTH_MODE: Config.String("RIPARIAN_AUTH_MODE").pipe(Config.option),
   RIPARIAN_AUTH_BASE_URL: Config.String("RIPARIAN_AUTH_BASE_URL").pipe(Config.option),
@@ -169,55 +169,30 @@ export const optionalRelayUrlConfig = onPremEnvConfig.pipe(
   ),
 );
 
-const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
-
 export function makeHostedAppUrlConfig(buildTimeFallback = buildTimeHostedAppUrl) {
-  return makePublicValueConfig(
-    "T3CODE_HOSTED_APP_URL",
-    buildTimeFallback || DEFAULT_HOSTED_APP_URL,
-  ).pipe(Config.mapEffect(validateHostedAppUrl));
+  return onPremEnvConfig.pipe(
+    Config.flatMap((env) =>
+      isRiparianAuthMode(env)
+        ? Config.succeed(
+            env.RIPARIAN_SERVER_URL?.trim() || env.RIPARIAN_AUTH_BASE_URL?.trim() || "",
+          ).pipe(Config.mapEffect(validateRelayUrl))
+        : makePublicValueConfig(
+            "T3CODE_HOSTED_APP_URL",
+            buildTimeFallback || DEFAULT_HOSTED_APP_URL,
+          ).pipe(Config.mapEffect(validateHostedAppUrl)),
+    ),
+  );
 }
 
 export const hostedAppUrlConfig = makeHostedAppUrlConfig();
 
-/**
- * Where agent sign-ins on the T3 Connect address are approved. A nightly build defaults to the
- * nightly hosted app, which ships the same approval page; app.t3.codes serves stable.
- */
-export function makeAgentApprovalAppUrlConfig({
-  buildTimeFallback = buildTimeHostedAppUrl,
-  nightly = typeof __T3CODE_BUILD_CHANNEL__ !== "undefined" &&
-    __T3CODE_BUILD_CHANNEL__ === "nightly",
-}: {
-  readonly buildTimeFallback?: string;
-  readonly nightly?: boolean;
-} = {}) {
-  return makePublicValueConfig(
-    "T3CODE_HOSTED_APP_URL",
-    buildTimeFallback || (nightly ? NIGHTLY_HOSTED_APP_URL : DEFAULT_HOSTED_APP_URL),
-  ).pipe(Config.mapEffect(validateHostedAppUrl));
-}
-
-export const agentApprovalAppUrlConfig = makeAgentApprovalAppUrlConfig();
-
 function normalizeHostedAppOrigin(value: string): string | null {
-  try {
-    const url = new URL(value.trim());
-    const isLoopbackHttp =
-      url.protocol === "http:" &&
-      (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
-    if (
-      (url.protocol !== "https:" && !isLoopbackHttp) ||
-      url.pathname !== "/" ||
-      url.search !== "" ||
-      url.hash !== ""
-    ) {
-      return null;
-    }
-    return url.origin;
-  } catch {
-    return null;
-  }
+  const origin = normalizeRiparianServerUrl(value);
+  if (!origin) return null;
+  const url = new URL(origin);
+  return url.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+    ? origin
+    : null;
 }
 
 function validateHostedAppUrl(value: string) {

@@ -8,7 +8,7 @@ export const BOOT_BRAND = {
 } as const;
 
 const APP_BRAND_NAME = BOOT_BRAND.appName;
-const FALLBACK_TRIAGE_COMMAND = "npx t3 triage";
+const FALLBACK_TRIAGE_COMMAND = "racode triage";
 const DOWNLOAD_URL = BOOT_BRAND.releasesUrl;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
@@ -30,16 +30,18 @@ function launcherCommand(launcherPath: string) {
     : `'${launcherPath.replaceAll("'", `'"'"'`)}'`;
 }
 
-/** Desktop can run its bundled launcher without Node; everything else falls back to npx. */
+/** Desktop can run its bundled launcher without Node; otherwise use the installed RA CLI. */
 export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
   try {
     const state = await bridge?.cliCommand.getState();
     // Windows reports onPath from its PATH entry alone; only an existing launcher proves it runs.
     if (state?.launcherPath) {
       // In WSL-only mode onPath describes the distro, not the host shell this command is pasted into.
-      return state.onPath && state.wslDistro === undefined
-        ? "t3 triage"
-        : `${launcherCommand(state.launcherPath)} triage`;
+      const command =
+        state.onPath && state.wslDistro === undefined
+          ? (state.launcherPath.split(/[\\/]/u).at(-1) ?? state.launcherPath)
+          : state.launcherPath;
+      return `${launcherCommand(command)} triage`;
     }
   } catch (error) {
     console.warn("Could not read the desktop CLI state.", error);

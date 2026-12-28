@@ -1,3 +1,4 @@
+import { CHAT_SUBSCRIPTIONS_ENABLED } from "@t3tools/shared/riparianBrand";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   createManagedRelayQueryManager,
@@ -208,7 +209,7 @@ export function useManagedRelayT3ChatLink() {
   const session = useAtomValue(managedRelaySessionAtom);
   const accountId = session?.accountId ?? null;
   // The plan only raises the Cloud tunnel cap; an On-Prem relay has neither.
-  const readsPlan = !isRiparianOnPremMode();
+  const readsPlan = CHAT_SUBSCRIPTIONS_ENABLED && !isRiparianOnPremMode();
   const atom =
     accountId && readsPlan
       ? managedRelayQueryManager.t3ChatLinkAtom(accountId)
@@ -300,7 +301,7 @@ export function refreshManagedTunnelUsage() {
   const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
   if (!accountId) return;
   managedRelayQueryManager.refreshEnvironments(appAtomRegistry, accountId);
-  if (!isRiparianOnPremMode()) {
+  if (CHAT_SUBSCRIPTIONS_ENABLED && !isRiparianOnPremMode()) {
     managedRelayQueryManager.refreshT3ChatLink(appAtomRegistry, accountId);
   }
 }

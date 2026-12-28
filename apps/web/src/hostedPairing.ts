@@ -1,3 +1,4 @@
+import { normalizeRiparianServerUrl } from "@t3tools/shared/riparianEdition";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
@@ -17,8 +18,10 @@ function hasHostedAppChannel(): boolean {
   return Boolean(import.meta.env.VITE_HOSTED_APP_CHANNEL?.trim());
 }
 
-function cloudHostedAppUrl(): string {
-  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+function cloudHostedAppUrl(): string | null {
+  return normalizeRiparianServerUrl(
+    import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL,
+  );
 }
 
 /**
@@ -40,14 +43,6 @@ function configuredHostedAppChannel(): HostedAppChannel | null {
   return channel === "latest" || channel === "nightly" ? channel : null;
 }
 
-function originFromUrl(value: string): string | null {
-  try {
-    return new URL(value).origin;
-  } catch {
-    return null;
-  }
-}
-
 export function isHostedStaticApp(url?: URL): boolean {
   if (configuredBackendUrl()) {
     return false;
@@ -65,7 +60,7 @@ export function isHostedStaticApp(url?: URL): boolean {
     return false;
   }
 
-  const hostedOrigin = originFromUrl(cloudHostedAppUrl());
+  const hostedOrigin = cloudHostedAppUrl();
   return hostedOrigin !== null && (url ?? new URL(window.location.href)).origin === hostedOrigin;
 }
 

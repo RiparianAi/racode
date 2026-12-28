@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { riparianInstallBaseUrl } from "@t3tools/shared/riparianEdition";
 import { RIPARIAN_DEFAULT_INSTALL_BASE_URL } from "@t3tools/shared/riparianBrand";
 import { pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
@@ -13,6 +14,7 @@ import * as Prompt from "effect/cli/Prompt";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { isOnPremServer, resolveRiparianServerBaseUrl } from "../riparian/endpoints.ts";
 import packageJson from "../../package.json" with { type: "json" };
 import {
   generatedWindowsShimTarget,
@@ -60,9 +62,14 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const runtime = yield* standaloneRuntime;
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
-    const base = (
-      environment.RIPARIAN_INSTALL_BASE_URL?.trim() || RIPARIAN_DEFAULT_INSTALL_BASE_URL
-    ).replace(/\/+$/, "");
+    const base = isOnPremServer(environment)
+      ? resolveRiparianServerBaseUrl(environment)?.href.replace(/\/+$/, "")
+      : (riparianInstallBaseUrl(environment.RIPARIAN_INSTALL_BASE_URL ?? "") ??
+        RIPARIAN_DEFAULT_INSTALL_BASE_URL);
+    if (!base)
+      return yield* new CliInstallError({
+        reason: "Configure your RA Code On-Prem server before installing the CLI.",
+      });
     const url = `${base}/releases/t3code/install.${windows ? "ps1" : "sh"}`;
     const script = windows
       ? `irm ${hostShellWord(platform, url)} | iex`
@@ -75,7 +82,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   // cmd.exe expands `%` and reads the shim in the OEM code page, so such a path would not run.
   if (windows && /[%\u0080-\uffff]/.test(executable)) {
     return yield* new CliInstallError({
-      reason: `A t3.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx t3.`,
+      reason: `A t3.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Run the executable directly.`,
     });
   }
   // Absolute, so the PATH hint never adds a folder that changes with the working directory.

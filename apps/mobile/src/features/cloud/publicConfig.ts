@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
 import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { normalizeRiparianServerUrl, isUpstreamHost } from "@t3tools/shared/riparianEdition";
 import * as Schema from "effect/Schema";
 
 import { getRiparianMobileProfile } from "../../riparian/riparianAuth";
@@ -52,10 +52,17 @@ function normalizeSecureUrl(value: unknown): string | null {
   }
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" ? url.toString() : null;
+    return url.protocol === "https:" && !isUpstreamHost(url.hostname) ? url.toString() : null;
   } catch {
     return null;
   }
+}
+
+export function mobileHostedAppUrl(): string | null {
+  const profile = getRiparianMobileProfile();
+  if (profile.mode === "riparian") return normalizeRiparianServerUrl(profile.authBaseUrl);
+  const extra = Constants.expoConfig?.extra;
+  return normalizeRiparianServerUrl(trimNonEmpty(extra?.hostedAppUrl) ?? "");
 }
 
 export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
@@ -67,7 +74,7 @@ export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig
       jwtTemplate: isRiparian ? "riparian" : trimNonEmpty(extra?.clerk?.jwtTemplate),
     },
     relay: {
-      url: normalizeSecureRelayUrl(
+      url: normalizeRiparianServerUrl(
         isRiparian ? riparian.relayUrl : (trimNonEmpty(extra?.relay?.url) ?? ""),
       ),
     },

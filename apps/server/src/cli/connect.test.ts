@@ -191,7 +191,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         const { baseDir, requests, printed, warnings } = yield* runConnect(process.pid);
 
         assert.deepEqual(requests, ["POST /api/connect/unlink"]);
-        assert.include(printed, "T3 Connect is disabled locally.");
+        assert.include(printed, "RA Connect is disabled locally.");
         assert.notInclude(warnings.join("\n"), "cloudflared process");
         const { command } = yield* resolveHostCliCommand("connect login", ["--base-dir", baseDir]);
         assert.include(warnings.join("\n"), command);
@@ -217,7 +217,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           const printed = (yield* TestConsole.logLines).join("\n");
 
           assert.equal(result.status, "failed");
-          assert.notInclude(printed, "T3 Connect is disabled locally.");
+          assert.notInclude(printed, "RA Connect is disabled locally.");
           assert.include(
             warnings.join("\n"),
             "local cloud-connect sessions or credentials could not be revoked",
@@ -320,7 +320,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           const printed = (yield* TestConsole.logLines).join("\n");
 
           assert.equal(exitCode, 1);
-          assert.notInclude(printed, "T3 Connect is disabled locally.");
+          assert.notInclude(printed, "RA Connect is disabled locally.");
           assert.include(
             warnings.join("\n"),
             "local cloud-connect sessions or credentials could not be revoked",
@@ -630,7 +630,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
       Effect.gen(function* () {
         const result = yield* runOnPrem(["unlink"], { secrets: DESKTOP_LINK });
         assert.isTrue(Exit.isSuccess(result.exit));
-        assert.include(result.printed, "T3 Connect is disabled locally.");
+        assert.include(result.printed, "RA Connect is disabled locally.");
         assert.include(result.warned, "The relay-side environment record was not revoked.");
         assert.notInclude(result.secretFiles, `${CLOUD_LINKED_USER_ID}.bin`);
       }),
@@ -647,8 +647,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           secrets: { ...DESKTOP_LINK, "riparian-cli-oauth-token-a": "riparian" },
         });
         assert.isTrue(Exit.isSuccess(exit));
-        assert.include(printed, "T3 Connect is disabled locally.");
-        assert.notInclude(printed, "Signed out of T3 Connect locally.");
+        assert.include(printed, "RA Connect is disabled locally.");
+        assert.notInclude(printed, "Signed out of RA Connect locally.");
         assert.include(warned, "RIPARIAN_AUTH_BASE_URL");
         assert.include(warned, "T3CODE_RELAY_URL");
         assert.include(warned, "connect logout");
@@ -670,7 +670,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
           CliTokenManager.CloudCliCredentialRemovalError,
         );
-        assert.include(printed, "T3 Connect is disabled locally.");
+        assert.include(printed, "RA Connect is disabled locally.");
         assert.include(warned, "Could not revoke the relay-side environment record.");
         assert.notInclude(printed, "Signed out");
         assert.notInclude(warned, "removed locally");

@@ -1,12 +1,15 @@
+import { DEFAULT_RIPARIAN_CLOUD } from "./riparianCloud.ts";
+
 export const APP_BRAND_NAME = "RA Code";
 export const CONNECT_BRAND_NAME = "RA Connect";
+// Riparian has no linked Chat subscription service.
+export const CHAT_SUBSCRIPTIONS_ENABLED = false;
 
 export const RIPARIAN_PRIVACY_POLICY_URL = "https://riparian.ai/privacy";
 export const RIPARIAN_TERMS_URL = "https://riparian.ai/terms";
 export const RIPARIAN_MOBILE_APP_URL = "https://riparian.ai";
 export const RIPARIAN_SUPPORT_URL = "https://riparian.ai/#contact";
-// Serves /releases/racode/install.{sh,ps1}; switch to app.riparian.ai at the V2 production cutover.
-export const RIPARIAN_DEFAULT_INSTALL_BASE_URL = "https://app.riparianai.dev";
+export const RIPARIAN_DEFAULT_INSTALL_BASE_URL = DEFAULT_RIPARIAN_CLOUD.installBaseUrl;
 export const RIPARIAN_RELEASE_REPOSITORY = "RiparianAi/racode";
 export const RIPARIAN_REPO_URL = `https://github.com/${RIPARIAN_RELEASE_REPOSITORY}`;
 export const RIPARIAN_RELEASES_URL = `${RIPARIAN_REPO_URL}/releases`;
@@ -17,7 +20,13 @@ const BRAND_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bT3-Code\b/g, "RA-Code"],
   [/\bT3 Connect\b/g, "RA Connect"],
   [/\bT3-Connect\b/g, "RA-Connect"],
-  [/\bT3 Account\b/g, "RA Account"],
+  [/\bT3 ([Aa]ccount)\b/g, "RA $1"],
+  [
+    /\bT3 (?=process(?:es)?\b|system footprint\b|operations\b|threads?\b|relay\b|client\b|session\b|could not\b)/g,
+    "RA Code ",
+  ],
+  [/\bT3(?=['’]s browser\b)/g, "RA Code"],
+  [/\b(Open|Start|Restart) T3(?! (?:Code|Connect|Chat|Account)\b)\b/g, "$1 RA Code"],
   [/\bT3-Account\b/g, "RA-Account"],
   [/\bT3 App\b/g, "RA App"],
   [/\bT3 Tools(?:\s+Inc\.)?\b/g, "RiparianAi"],
@@ -48,9 +57,13 @@ const BRAND_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
 ];
 
 export function rebrandCustomerText(text: string): string {
+  if (text === "T3") return "RA";
   if (text === "t3") return "racode";
-  if (!text.includes("T3") && !text.includes("`t3 ")) return text;
-  let result = text.replace(/`t3 (?=connect\b|serve\b|up\b|pair\b)/g, "`racode ");
+  if (!text.includes("T3") && !text.includes("`t3") && !text.includes("npx t3")) return text;
+  let result = text
+    .replaceAll("`npx t3@latest`", "`racode`")
+    .replaceAll("`t3`", "`racode`")
+    .replace(/`t3 (?=connect\b|serve\b|up\b|pair\b|update\b|service\b)/g, "`racode ");
   for (const [pattern, replacement] of BRAND_REPLACEMENTS) {
     result = result.replace(pattern, replacement);
   }
@@ -82,4 +95,18 @@ export function rebrandTranslationCatalog<T>(value: T): T {
     return (changed ? out : value) as T;
   }
   return value;
+}
+
+const wrappedTranslators = new WeakMap<Function, Function>();
+
+export function wrapStringTranslator<F extends Function>(fn: F): F {
+  if (typeof fn !== "function") return fn;
+  const existing = wrappedTranslators.get(fn);
+  if (existing !== undefined) return existing as F;
+  const wrapped = ((...args: ReadonlyArray<unknown>) => {
+    const result: unknown = fn.apply(undefined, args);
+    return typeof result === "string" ? rebrandCustomerText(result) : result;
+  }) as unknown as F;
+  wrappedTranslators.set(fn, wrapped);
+  return wrapped;
 }

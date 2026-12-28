@@ -90,7 +90,7 @@ export function usePairingShareOptions(
         m,
       ),
       credential,
-      hostedAppUrl: DEFAULT_HOSTED_APP_URL,
+      hostedAppUrl: DEFAULT_HOSTED_APP_URL.startsWith("https://") ? DEFAULT_HOSTED_APP_URL : null,
     },
     m,
   );

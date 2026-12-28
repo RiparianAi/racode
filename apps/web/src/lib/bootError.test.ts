@@ -32,12 +32,18 @@ const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
 });
 
 describe("resolveTriageCommand", () => {
-  it("prefers t3 on PATH, then the desktop launcher", async () => {
-    const onPath = { ...notOnPath("/home/me/.t3/bin/t3"), onPath: true };
-    await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe("t3 triage");
+  it("uses RA Code when no desktop launcher is available", async () => {
+    await expect(resolveTriageCommand(undefined)).resolves.toBe("racode triage");
+  });
+
+  it("prefers the installed RA command on PATH, then the desktop launcher", async () => {
+    const onPath = { ...notOnPath("/home/me/.racode/bin/racode"), onPath: true };
+    await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe(
+      "racode triage",
+    );
     await expect(
-      resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.t3/bin/t3"))),
-    ).resolves.toBe("/home/me/.t3/bin/t3 triage");
+      resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.racode/bin/racode"))),
+    ).resolves.toBe("/home/me/.racode/bin/racode triage");
   });
 
   it("in WSL-only mode runs the Windows launcher whatever the distro's PATH says", async () => {

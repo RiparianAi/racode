@@ -1,3 +1,4 @@
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
@@ -304,7 +305,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
             {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
             {config && !outdated ? (
               <>
-                <SettingsSection title="T3 Code">
+                <SettingsSection title={APP_BRAND_NAME}>
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">
                       <T>

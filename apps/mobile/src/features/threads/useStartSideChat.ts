@@ -1,3 +1,4 @@
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
@@ -101,7 +102,7 @@ export function useStartSideChat() {
         threadTitle: title,
         projectTitle:
           appAtomRegistry.get(environmentServerConfigsAtom).get(source.environmentId)?.environment
-            .label ?? "T3 Code",
+            .label ?? APP_BRAND_NAME,
       });
 
     if (reused?.messageId !== undefined) {

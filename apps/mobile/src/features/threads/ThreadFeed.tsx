@@ -1,3 +1,4 @@
+import { mobileHostedAppUrl } from "../cloud/publicConfig";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
@@ -4286,7 +4287,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             gt`Thread`,
           actions: [
             { id: "open-thread", title: gt`Open thread` },
-            { id: "copy-thread-link", title: gt`Copy link` },
+            ...(mobileHostedAppUrl() ? [{ id: "copy-thread-link", title: gt`Copy link` }] : []),
           ],
         };
       }
@@ -4326,7 +4327,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         if (actionId === "open-thread") onMarkdownLinkPress(href);
         else if (actionId === "copy-thread-link") {
           cancelPendingWorkRowCopy();
-          copyTextWithHaptic(hostedThreadLink(thread));
+          const origin = mobileHostedAppUrl();
+          if (origin) copyTextWithHaptic(hostedThreadLink(thread, origin));
         }
         return;
       }

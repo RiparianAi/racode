@@ -16,6 +16,7 @@ export function InstallT3Commands({
   readonly className?: string;
 }) {
   const resolved = resolveRiparianInstallCommands(command);
+  if (!resolved) return null;
   return (
     <div className={cn("space-y-2", className)}>
       <p className="text-xs text-muted-foreground">macOS, Linux</p>

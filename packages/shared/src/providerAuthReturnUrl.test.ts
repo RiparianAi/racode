@@ -23,7 +23,7 @@ describe("provider auth return destinations", () => {
     "racode-onprem-evil://app/welcome",
     "t3code://app/welcome/../evil",
     "https://attacker.example/welcome",
-    "https://code.riparianai.dev/welcome",
+    "https://code.riparian.ai/welcome",
   ])("rejects %s", (url) => expect(providerAuthReturnUrl(url)).toBeUndefined());
 
   it.each(["https://code.riparianai.dev", "https://riparian.example.com", "http://10.0.0.5:8080"])(
@@ -72,8 +72,9 @@ describe("provider auth return destinations", () => {
     }
   });
 
-  it("trusts the upstream hosted app only while it is allowed", () => {
-    const url = "https://app.t3.codes/welcome";
+  it("trusts only the Riparian default hosted app when allowed", () => {
+    expect(providerAuthReturnUrl("https://app.t3.codes/welcome")).toBeUndefined();
+    const url = "https://code.riparianai.dev/welcome";
     expect(providerAuthReturnUrl(url)).toBe(url);
     expect(providerAuthReturnUrl(url, { allowDefaultHostedOrigin: false })).toBeUndefined();
   });

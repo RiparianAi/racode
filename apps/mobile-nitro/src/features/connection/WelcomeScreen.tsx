@@ -1,6 +1,7 @@
 import { msg } from "gt-i18n";
 import { ScrollView, ScrollViewContent, Text, useRootContext, View } from "nitro-ui-renderer";
 
+import { CLERK_PUBLISHABLE_KEY } from "../../cloud/config.ts";
 import { WelcomeIntro } from "./WelcomeIntro.tsx";
 import { useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
@@ -72,36 +73,40 @@ export function WelcomeScreen(props: {
           >
             {m(msg`Welcome to ${{ product: "T3 Code" }}`)}
           </Text>
-          <Text
-            fontSize={17}
-            lineHeight={24}
-            color={colors.muted}
-            numberOfLines={0}
-            textAlign="center"
-            layout={{ marginTop: 12, maxWidth: 246 }}
-          >
-            {m(msg("Sign in once to connect to all your computers."))}
-          </Text>
-          <Pressable
-            onPress={props.onSignIn}
-            layout={{
-              marginTop: 36,
-              ...buttonLayout,
-            }}
-            style={{ background: colors.foreground, cornerRadius: 18 }}
-          >
-            <Text
-              fontSize={17}
-              fontWeight="bold"
-              color={colors.background}
-              numberOfLines={0}
-              textAlign="center"
-              layout={{ flexShrink: 1 }}
-            >
-              {m(msg`Sign in to ${{ product: "T3 Connect" }}`)}
-            </Text>
-            <Icon name="arrow.right" size={17} color={colors.background} />
-          </Pressable>
+          {CLERK_PUBLISHABLE_KEY ? (
+            <>
+              <Text
+                fontSize={17}
+                lineHeight={24}
+                color={colors.muted}
+                numberOfLines={0}
+                textAlign="center"
+                layout={{ marginTop: 12, maxWidth: 246 }}
+              >
+                {m(msg("Sign in once to connect to all your computers."))}
+              </Text>
+              <Pressable
+                onPress={props.onSignIn}
+                layout={{
+                  marginTop: 36,
+                  ...buttonLayout,
+                }}
+                style={{ background: colors.foreground, cornerRadius: 18 }}
+              >
+                <Text
+                  fontSize={17}
+                  fontWeight="bold"
+                  color={colors.background}
+                  numberOfLines={0}
+                  textAlign="center"
+                  layout={{ flexShrink: 1 }}
+                >
+                  {m(msg`Sign in to ${{ product: "T3 Connect" }}`)}
+                </Text>
+                <Icon name="arrow.right" size={17} color={colors.background} />
+              </Pressable>
+            </>
+          ) : null}
           <Pressable onPress={props.onPair} layout={{ ...buttonLayout, marginTop: 6 }}>
             <View layout={{ maxWidth: "100%" }}>
               <Text fontSize={15} color={colors.muted} numberOfLines={0} textAlign="center">

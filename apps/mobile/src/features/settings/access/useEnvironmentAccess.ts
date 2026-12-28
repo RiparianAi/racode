@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/environment-access";
 import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+import { mobileHostedAppUrl } from "../../cloud/publicConfig";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages } from "gt-react-native";
@@ -90,7 +90,7 @@ export function usePairingShareOptions(
         messages,
       ),
       credential,
-      hostedAppUrl: DEFAULT_HOSTED_APP_URL,
+      hostedAppUrl: mobileHostedAppUrl(),
     },
     messages,
   );

@@ -1,12 +1,16 @@
 import * as Schema from "effect/Schema";
 
-import { RIPARIAN_DEFAULT_INSTALL_BASE_URL } from "./riparianBrand.ts";
-import { normalizeRiparianServerUrl, type RiparianEdition } from "./riparianEdition.ts";
+import { RIPARIAN_CLOUD } from "./riparianCloud.ts";
+import {
+  isUpstreamHost,
+  normalizeRiparianServerUrl,
+  type RiparianEdition,
+} from "./riparianEdition.ts";
 
 /** Where a Riparian server serves RA Code builds (V2 ADR-0102). */
 export const RIPARIAN_T3CODE_RELEASES_PATH = "/releases/t3code";
-export const STAGE_CLOUD_UPDATE_FEED_BASE_URL = `${RIPARIAN_DEFAULT_INSTALL_BASE_URL}${RIPARIAN_T3CODE_RELEASES_PATH}`;
-export const PROD_CLOUD_UPDATE_FEED_BASE_URL = `https://app.riparian.ai${RIPARIAN_T3CODE_RELEASES_PATH}`;
+export const STAGE_CLOUD_UPDATE_FEED_BASE_URL = `${RIPARIAN_CLOUD.stage.installBaseUrl}${RIPARIAN_T3CODE_RELEASES_PATH}`;
+export const PROD_CLOUD_UPDATE_FEED_BASE_URL = `${RIPARIAN_CLOUD.prod.installBaseUrl}${RIPARIAN_T3CODE_RELEASES_PATH}`;
 
 /** A release folder on a Riparian feed. On-Prem serves only Stable, from the feed root. */
 export type RiparianFeedChannel = "stable";
@@ -16,7 +20,7 @@ export class RiparianUpdateFeedError extends Schema.TaggedError<RiparianUpdateFe
   { message: Schema.String },
 ) {}
 
-const UPSTREAM_HOSTS = ["t3.codes", "pingdotgg.com", "registry.npmjs.org", "npmjs.org"];
+const UPSTREAM_HOSTS = ["registry.npmjs.org", "npmjs.org"];
 const UPSTREAM_GITHUB_PATH_PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ["github.com", "/pingdotgg/"],
   ["api.github.com", "/repos/pingdotgg/"],
@@ -27,7 +31,10 @@ const UPSTREAM_GITHUB_PATH_PREFIXES: ReadonlyArray<readonly [string, string]> = 
 /** Whether a URL points at upstream T3 Code's hosts, its GitHub repo, or the npm registry. */
 function isUpstreamUpdateUrl(url: URL): boolean {
   const host = url.hostname.toLowerCase().replace(/\.+$/u, "");
-  if (UPSTREAM_HOSTS.some((upstream) => host === upstream || host.endsWith(`.${upstream}`))) {
+  if (
+    isUpstreamHost(host) ||
+    UPSTREAM_HOSTS.some((upstream) => host === upstream || host.endsWith(`.${upstream}`))
+  ) {
     return true;
   }
   const path = url.pathname.toLowerCase();

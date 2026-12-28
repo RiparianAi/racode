@@ -4,7 +4,10 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import { RIPARIAN_CLOUD, parseKeySet } from "@t3tools/shared/riparianCloud";
 import {
+  isRiparianOnPremEdition,
+  normalizeRiparianServerUrl,
   getRiparianEditionIdentity,
   resolveBuildRiparianEdition,
   type RiparianEdition,
@@ -49,7 +52,7 @@ const REPO_ROOT = NodePath.resolve(NodeURL.fileURLToPath(import.meta.url), "../.
 
 /** Cloud-only build inputs (Clerk, the hosted app, the Cloud relay and its tracing) On-Prem drops. */
 const CLOUD_ONLY_ENV_NAME =
-  /^(?:(?:T3CODE|VITE|EXPO_PUBLIC)_CLERK_|(?:T3CODE|VITE)_HOSTED_APP_URL$|(?:T3CODE|VITE)_(?:T3CODE_)?RELAY_URL$|VITE_RELAY_OTLP_TRACES_|T3CODE_RELAY_CLIENT_OTLP_TRACES_)/u;
+  /^(?:(?:T3CODE|VITE|EXPO_PUBLIC)_CLERK_|(?:T3CODE|VITE)_HOSTED_APP_URL$|(?:T3CODE|VITE)_(?:T3CODE_)?RELAY_URL$|VITE_RIPARIAN_(?:INSTALL_BASE_URL|DESKTOP_DOWNLOAD_URL)$|(?:EXPO_PUBLIC|T3CODE_MOBILE)_OTLP_|VITE_RELAY_OTLP_TRACES_|T3CODE_RELAY_CLIENT_OTLP_TRACES_)/u;
 
 /**
  * Root env files and the process environment for a build. The result always names the edition in
@@ -66,7 +69,24 @@ export function loadRepoEnv({
 } = {}): Record<string, string | undefined> {
   const env = loadMergedRepoEnv(baseEnv, repoRoot, edition);
   const resolvedEdition = edition ?? resolveBuildRiparianEdition(env);
-  if (resolvedEdition === "cloud") return { ...env, RIPARIAN_EDITION: "cloud" };
+  if (resolvedEdition === "cloud" && !isRiparianOnPremEdition(env)) {
+    const defaults = RIPARIAN_CLOUD[parseKeySet(env.RIPARIAN_KEY_SET)];
+    const relay = normalizeRiparianServerUrl(env.T3CODE_RELAY_URL?.trim() || defaults.relayUrl);
+    const hosted = normalizeRiparianServerUrl(
+      env.T3CODE_HOSTED_APP_URL?.trim() || defaults.hostedAppUrl,
+    );
+    if (!relay || !hosted) {
+      throw new Error("RA Connect needs valid, non-upstream relay and hosted app origins.");
+    }
+    return {
+      ...env,
+      RIPARIAN_EDITION: "cloud",
+      T3CODE_RELAY_URL: relay,
+      VITE_T3CODE_RELAY_URL: relay,
+      T3CODE_HOSTED_APP_URL: hosted,
+      VITE_HOSTED_APP_URL: hosted,
+    };
+  }
   const authMode = getRiparianEditionIdentity("onprem").authMode;
   return {
     ...Object.fromEntries(Object.entries(env).filter(([name]) => !CLOUD_ONLY_ENV_NAME.test(name))),

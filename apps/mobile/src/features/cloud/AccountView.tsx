@@ -1,3 +1,4 @@
+import { CONNECT_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 import { useAuth } from "@clerk/expo";
 import {
   AuthView,
@@ -12,7 +13,7 @@ import { T3ConnectProfilePage } from "./T3ConnectProfilePage";
 const USER_PROFILE_CUSTOM_PAGES = [
   {
     path: "t3-connect",
-    label: "T3 Connect",
+    label: CONNECT_BRAND_NAME,
     icon: "globe",
     content: <T3ConnectProfilePage />,
   },

@@ -23,7 +23,7 @@ describe("riparianConfig", () => {
     expect(resolveRiparianConfig()).toEqual({
       authMode: "clerk",
       authBaseUrl: "",
-      relayUrl: "",
+      relayUrl: "https://relay.riparianai.dev",
     });
     expect(isRiparianOnPremMode()).toBe(false);
     expect(resolveRiparianDesktopScheme()).toBe("racode");
@@ -103,15 +103,13 @@ describe("riparianConfig", () => {
     expect(hasCloudPublicConfig()).toBe(false);
   });
 
-  it("falls back to Riparian install scripts and RA Code releases without a configured host", () => {
+  it("falls back to Riparian install scripts and downloads without a configured host", () => {
     expect(resolveRiparianInstallCommands("t3 connect")).toEqual({
       unixInstall: "curl -fsSL https://app.riparianai.dev/releases/racode/install.sh | sh",
       windowsInstall: "irm https://app.riparianai.dev/releases/racode/install.ps1 | iex",
-      command: "racode connect",
+      command: "T3CODE_RELAY_URL=https://relay.riparianai.dev racode connect",
     });
-    expect(resolveRiparianDesktopDownloadUrl()).toBe(
-      "https://github.com/RiparianAi/racode/releases",
-    );
+    expect(resolveRiparianDesktopDownloadUrl()).toBe("https://app.riparianai.dev/");
   });
 
   it("prefers a customer-hosted install base and download URL over the Riparian defaults", () => {
@@ -193,6 +191,15 @@ describe("riparianConfig", () => {
     expect(resolveCloudPublicConfig().clerkPublishableKey).toBeNull();
   });
 
+  it("never inherits Cloud links or a Cloud relay in an unconfigured On-Prem container", () => {
+    vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.riparianai.dev");
+    vi.stubEnv("VITE_RIPARIAN_INSTALL_BASE_URL", "https://app.riparianai.dev");
+    vi.stubGlobal("window", { __RIPARIAN_CONFIG__: { authMode: "riparian" } });
+    expect(resolveCloudPublicConfig().relayUrl).toBeNull();
+    expect(resolveRiparianInstallCommands("t3 connect")).toBeNull();
+    expect(resolveRiparianDesktopDownloadUrl()).toBeUndefined();
+  });
+
   it("gives an On-Prem racode connect command that signs in to Riparian and pairs over the LAN", () => {
     vi.stubGlobal("window", {
       location: new URL("http://192.168.1.50:8080/"),
@@ -203,7 +210,7 @@ describe("riparianConfig", () => {
       },
     });
 
-    expect(resolveRiparianInstallCommands("t3 connect").command).toBe(
+    expect(resolveRiparianInstallCommands("t3 connect")?.command).toBe(
       "RIPARIAN_AUTH_MODE=riparian RIPARIAN_AUTH_BASE_URL=http://192.168.1.50:8080 " +
         "T3CODE_RELAY_URL=http://192.168.1.50:8091 T3CODE_SELF_HOSTED_RELAY=1 " +
         "T3CODE_CONNECT_ENDPOINT_URL=http://<this-machine-ip>:3773 racode up --connect --lan",

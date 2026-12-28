@@ -153,6 +153,7 @@ function SetupStep({
 }
 
 function RunOnComputer({ command }: { readonly command: string }) {
+  if (!DESKTOP_DOWNLOAD_URL) return null;
   return (
     <>
       <p>
