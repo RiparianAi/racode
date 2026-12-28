@@ -68,6 +68,9 @@ const fail = (message) => {
 
 export const cliArchiveName = (version, build) => `t3-${version}-${build.cliKey}.${build.cliExt}`;
 export const cliAliasName = (build) => `t3-cli-${build.cliKey}.${build.cliExt}`;
+/** Linux CLI tarballs use an unversioned root (`t3-linux-<arch>`) for cross-release diff reuse. */
+export const cliArchiveStem = (version, build) =>
+  build.cliKey.startsWith("linux-") ? `t3-${build.cliKey}` : `t3-${version}-${build.cliKey}`;
 
 function checkOptions({ edition, channel, version }) {
   if (!(edition in ARTIFACT_PREFIX)) fail(`--edition must be cloud or onprem, not ${edition}.`);
@@ -231,11 +234,7 @@ export function verifyRelease({ dir, edition, channel, version, stage, databaseM
     ) {
       fail(`${alias} isn't a copy of ${archive}.`);
     }
-    checkCliArchiveEdition(
-      NodePath.join(dir, archive),
-      archive.slice(0, -(build.cliExt.length + 1)),
-      edition,
-    );
+    checkCliArchiveEdition(NodePath.join(dir, archive), cliArchiveStem(version, build), edition);
   }
 
   for (const name of names) {

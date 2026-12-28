@@ -10,6 +10,7 @@ import {
   assembleRelease,
   cliAliasName,
   cliArchiveName,
+  cliArchiveStem,
   parseUpdateManifest,
   PLATFORM_BUILDS,
   REQUIRED_MANIFESTS,
@@ -235,6 +236,21 @@ NodeTest.test("refuses CLI archives with missing or mismatched edition stamps", 
       writeCliArchive(dir, STABLE, build(name), stamps);
       NodeAssert.throws(() => assemble(root), error, `${name} ${JSON.stringify(stamps)}`);
     }
+  }
+  NodeAssert.equal(cliArchiveStem(STABLE, build("cli-linux-x64")), "t3-linux-x64");
+  NodeAssert.equal(cliArchiveStem(STABLE, build("cli-linux-arm64")), "t3-linux-arm64");
+  NodeAssert.equal(cliArchiveStem(STABLE, build("cli-mac-arm64")), `t3-${STABLE}-darwin-arm64`);
+  NodeAssert.equal(cliArchiveStem(STABLE, build("cli-win-x64")), `t3-${STABLE}-win32-x64`);
+  for (const [name, stem, error] of [
+    ["cli-linux-x64", `t3-${STABLE}-linux-x64`, /outside t3-linux-x64\//],
+    ["cli-win-x64", "t3-win32-x64", new RegExp(`outside t3-${STABLE}-win32-x64/`)],
+  ]) {
+    const root = downloaded();
+    const dir = NodePath.join(root, name);
+    NodeFS.rmSync(dir, { recursive: true });
+    NodeFS.mkdirSync(dir);
+    writeCliArchive(dir, STABLE, build(name), { stem });
+    NodeAssert.throws(() => assemble(root), error, `${name} ${stem}`);
   }
 });
 

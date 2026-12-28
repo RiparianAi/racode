@@ -13,6 +13,7 @@ import * as NodeURL from "node:url";
 import {
   assembleRelease,
   cliArchiveName,
+  cliArchiveStem,
   PLATFORM_BUILDS,
   writeChecksums,
 } from "./assemble-release.mjs";
@@ -59,10 +60,9 @@ export function writeCliArchive(
   dir,
   version,
   build,
-  { edition = "cloud", clientEdition = edition } = {},
+  { edition = "cloud", clientEdition = edition, stem = cliArchiveStem(version, build) } = {},
 ) {
   const name = cliArchiveName(version, build);
-  const stem = name.slice(0, -(build.cliExt.length + 1));
   const stage = NodeFS.mkdtempSync(NodePath.join(dir, ".stage-"));
   try {
     NodeFS.mkdirSync(NodePath.join(stage, stem, "client"), { recursive: true });
