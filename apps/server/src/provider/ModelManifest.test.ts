@@ -335,12 +335,12 @@ describe("ModelManifest service", () => {
 describe("ModelManifest Riparian endpoints", () => {
   const remoteResponse = () => Response.json(REMOTE_MANIFEST);
 
-  it.effect("fetches the Riparian Cloud model list, never upstream's", () => {
+  it.effect("defaults to the Riparian Stage model list, never upstream's", () => {
     const requested: Array<string> = [];
     return Effect.gen(function* () {
       const service = yield* ModelManifest.make;
       assert.deepStrictEqual(yield* service.refresh, REMOTE_MANIFEST);
-      assert.deepStrictEqual(requested, ["https://app.riparian.ai/releases/t3code/models.json"]);
+      assert.deepStrictEqual(requested, ["https://app.riparianai.dev/releases/t3code/models.json"]);
       assert.isFalse(requested.some((url) => url.includes("raw.githubusercontent.com")));
     }).pipe(
       Effect.scoped,
@@ -355,6 +355,10 @@ describe("ModelManifest Riparian endpoints", () => {
   });
 
   it.effect.each<{ readonly env: NodeJS.ProcessEnv; readonly origin: string }>([
+    {
+      env: { RIPARIAN_KEY_SET: "prod" },
+      origin: "https://app.riparian.ai",
+    },
     {
       env: { RIPARIAN_SERVER_URL: "https://riparian.example.com/" },
       origin: "https://riparian.example.com",
