@@ -34,7 +34,11 @@ import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from 
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
 import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./licenses.ts";
-import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
+import {
+  APP_BRAND_NAME,
+  RIPARIAN_PRIVACY_POLICY_URL,
+  RIPARIAN_TERMS_URL,
+} from "@t3tools/shared/riparianBrand";
 
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -370,15 +374,8 @@ export function LicenseDetailScreen() {
   );
 }
 
-const LEGAL_URL = "https://t3.codes/legal";
-
-// apps/mobile's legal-document-url allow list: the legal index and the pages it links to.
-const LEGAL_DOCUMENT_URLS = [
-  LEGAL_URL,
-  "https://t3.codes/privacy-policy",
-  "https://t3.codes/terms-of-service",
-  "https://t3.codes/security-policy",
-];
+const LEGAL_URL = RIPARIAN_PRIVACY_POLICY_URL;
+const LEGAL_DOCUMENT_URLS: readonly string[] = [LEGAL_URL, RIPARIAN_TERMS_URL];
 
 function isLegalDocumentUrl(value: string): boolean {
   if (!URL.canParse(value)) return false;

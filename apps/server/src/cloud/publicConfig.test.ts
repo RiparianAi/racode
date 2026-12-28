@@ -6,7 +6,6 @@ import * as Option from "effect/Option";
 
 import {
   computeHasCloudPublicConfig,
-  makeAgentApprovalAppUrlConfig,
   makeCliOAuthConfig,
   makeCloudCliOAuthConfig,
   makeHostedAppUrlConfig,
@@ -82,46 +81,62 @@ it("resolves T3CODE_CONNECT_ENDPOINT_URL direct LAN/VPN origin", () => {
   );
 });
 
-it.effect("hosted app URLs prefer runtime env, then the build-time origin, then upstream", () =>
+it.effect(
+  "hosted app URLs prefer runtime env, then the build-time origin, then Riparian Stage",
+  () =>
+    Effect.gen(function* () {
+      const buildTimeFallback = "https://code.example.test";
+
+      assert.equal(
+        yield* makeHostedAppUrlConfig(buildTimeFallback).pipe(provideEnv({})),
+        "https://code.example.test",
+      );
+      assert.equal(
+        yield* makeHostedAppUrlConfig(buildTimeFallback).pipe(
+          provideEnv({ T3CODE_HOSTED_APP_URL: "https://runtime.example.test/" }),
+        ),
+        "https://runtime.example.test",
+      );
+      assert.equal(
+        yield* makeHostedAppUrlConfig("").pipe(provideEnv({})),
+        "https://code.riparianai.dev",
+      );
+      assert.equal(yield* relayUrlConfig.pipe(provideEnv({})), "https://relay.riparianai.dev");
+    }),
+);
+
+it.effect("On-Prem ignores Cloud links, including credentials from a Cloud build", () =>
   Effect.gen(function* () {
-    const buildTimeFallback = "https://code.example.test";
-
+    const env = {
+      RIPARIAN_EDITION: "onprem",
+      T3CODE_HOSTED_APP_URL: "https://code.riparianai.dev",
+    };
+    const config = makeHostedAppUrlConfig("https://code.riparian.ai");
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(config.pipe(provideEnv(env)))));
     assert.equal(
-      yield* makeHostedAppUrlConfig(buildTimeFallback).pipe(provideEnv({})),
-      "https://code.example.test",
-    );
-    assert.equal(
-      yield* makeHostedAppUrlConfig(buildTimeFallback).pipe(
-        provideEnv({ T3CODE_HOSTED_APP_URL: "https://runtime.example.test/" }),
+      yield* config.pipe(
+        provideEnv({ ...env, RIPARIAN_AUTH_BASE_URL: "https://customer.internal" }),
       ),
-      "https://runtime.example.test",
+      "https://customer.internal",
     );
-    assert.equal(yield* makeHostedAppUrlConfig("").pipe(provideEnv({})), "https://app.t3.codes");
-
-    assert.equal(
-      yield* makeAgentApprovalAppUrlConfig({ buildTimeFallback, nightly: true }).pipe(
-        provideEnv({}),
+    assert.isTrue(
+      Exit.isFailure(
+        yield* Effect.exit(
+          relayUrlConfig.pipe(provideEnv({ T3CODE_RELAY_URL: "https://relay.t3.codes" })),
+        ),
       ),
-      "https://code.example.test",
-    );
-    assert.equal(
-      yield* makeAgentApprovalAppUrlConfig({ buildTimeFallback: "", nightly: true }).pipe(
-        provideEnv({}),
-      ),
-      "https://nightly.app.t3.codes",
-    );
-    assert.equal(
-      yield* makeAgentApprovalAppUrlConfig({ buildTimeFallback: "", nightly: false }).pipe(
-        provideEnv({}),
-      ),
-      "https://app.t3.codes",
     );
   }),
 );
 
 it.effect("rejects hosted app URLs that are not HTTPS origins", () =>
   Effect.gen(function* () {
-    for (const value of ["http://code.example.test", "https://code.example.test/connect"]) {
+    for (const value of [
+      "http://code.example.test",
+      "https://code.example.test/connect",
+      "https://app.t3.codes",
+      "https://nightly.app.t3.codes.",
+    ]) {
       const exit = yield* Effect.exit(
         makeHostedAppUrlConfig("").pipe(provideEnv({ T3CODE_HOSTED_APP_URL: value })),
       );

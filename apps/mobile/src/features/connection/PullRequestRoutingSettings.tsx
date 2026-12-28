@@ -1,3 +1,4 @@
+import { CONNECT_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import * as Dialog from "../../components/ui/Dialog";
@@ -73,7 +74,7 @@ export function PullRequestRoutingSettings() {
                     {entry.target.label}
                   </Text>
                   <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                    {connectionCatalogDisplayUrl(entry) ?? "T3 Connect"}
+                    {connectionCatalogDisplayUrl(entry) ?? CONNECT_BRAND_NAME}
                   </Text>
                 </View>
                 <Text className="text-sm text-foreground-muted">

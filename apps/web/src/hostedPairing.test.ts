@@ -14,7 +14,7 @@ describe("hostedPairing", () => {
     vi.unstubAllGlobals();
   });
   it("reads hosted pairing host and query token parameters", () => {
-    const url = new URL("https://app.t3.codes/pair?host=100.64.1.2:3773&token=ABCD1234");
+    const url = new URL("https://code.riparianai.dev/pair?host=100.64.1.2:3773&token=ABCD1234");
 
     expect(readHostedPairingRequest(url)).toEqual({
       host: "100.64.1.2:3773",
@@ -25,7 +25,7 @@ describe("hostedPairing", () => {
   });
 
   it("prefers hash tokens so generated hosted links do not put credentials in search params", () => {
-    vi.stubEnv("VITE_HOSTED_APP_URL", "https://preview.t3.codes");
+    vi.stubEnv("VITE_HOSTED_APP_URL", "https://preview.example.com");
 
     const url = new URL(
       buildHostedPairingUrl({
@@ -35,7 +35,7 @@ describe("hostedPairing", () => {
       })!,
     );
 
-    expect(url.origin).toBe("https://preview.t3.codes");
+    expect(url.origin).toBe("https://preview.example.com");
     expect(url.pathname).toBe("/pair");
     expect(url.searchParams.get("host")).toBe("https://backend.example.com:3773");
     expect(url.searchParams.get("label")).toBe("Workstation");
@@ -44,9 +44,9 @@ describe("hostedPairing", () => {
   });
 
   it("keeps the Cloud default and its origin comparison", () => {
-    vi.stubGlobal("window", { location: new URL("https://app.t3.codes/") });
+    vi.stubGlobal("window", { location: new URL("https://code.riparianai.dev/") });
 
-    expect(configuredHostedAppUrl()).toBe("https://app.t3.codes");
+    expect(configuredHostedAppUrl()).toBe("https://code.riparianai.dev");
     expect(isHostedStaticApp()).toBe(true);
     expect(isHostedStaticApp(new URL("http://127.0.0.1:3773/"))).toBe(false);
   });
@@ -97,7 +97,7 @@ describe("hostedPairing", () => {
     ],
     ["localhost without a server", "http://localhost:8080", "", "http://localhost:8080"],
     ["public HTTP", "http://code.example.org", "", null],
-    ["upstream hosts", "https://app.t3.codes", "https://app.t3.codes", null],
+    ["upstream hosts", "https://app.t3.codes", "https://relay.t3.codes", null],
   ])("resolves the On-Prem web container origin: %s", (_name, page, authBaseUrl, expected) => {
     vi.stubGlobal("window", {
       location: new URL(page),

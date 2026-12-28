@@ -3,8 +3,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
-import { isRiparianOnPremEdition } from "@t3tools/shared/riparianEdition";
+import {
+  normalizeRiparianServerUrl,
+  isRiparianOnPremEdition,
+} from "@t3tools/shared/riparianEdition";
 
 import { SERVICE_ENV_FILE } from "./serviceProtocol.ts";
 
@@ -61,14 +63,7 @@ export function isRiparianAuthMode(
 export function normalizeRiparianAuthBaseUrl(value: string | undefined): string | null {
   const raw = value?.trim();
   if (!raw) return null;
-  const normalized = normalizeSecureRelayUrl(raw);
-  if (normalized === null) return null;
-  try {
-    const url = new URL(normalized);
-    return url.pathname === "/" || url.pathname === "" ? url.origin : null;
-  } catch {
-    return null;
-  }
+  return normalizeRiparianServerUrl(raw);
 }
 
 export interface RiparianCliAuthConfig {

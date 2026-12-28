@@ -4,13 +4,11 @@ import {
   onPremAuthReturnUrlOptions,
   type ProviderAuthReturnUrlOptions,
 } from "@t3tools/shared/providerAuthReturnUrl";
-import {
-  RIPARIAN_DEFAULT_INSTALL_BASE_URL,
-  RIPARIAN_RELEASES_URL,
-} from "@t3tools/shared/riparianBrand";
+import { RIPARIAN_DEFAULT_INSTALL_BASE_URL } from "@t3tools/shared/riparianBrand";
 import {
   normalizeRiparianServerUrl,
   riparianDesktopScheme,
+  riparianInstallBaseUrl,
   type RiparianEdition,
 } from "@t3tools/shared/riparianEdition";
 
@@ -114,7 +112,7 @@ export function resolveRiparianConfig(): RiparianRuntimeConfig {
   const relayUrl = stripTrailingSlashes(
     normalizeString(windowConfig?.relayUrl) ||
       normalizeString(storedConfig?.relayUrl) ||
-      normalizeString(env.VITE_T3CODE_RELAY_URL),
+      (authMode === "clerk" ? normalizeString(env.VITE_T3CODE_RELAY_URL) : ""),
   );
 
   return {
@@ -167,17 +165,32 @@ function resolveInstallBaseUrl(cfg: RiparianRuntimeConfig): string {
   const explicit = stripTrailingSlashes(
     normalizeString(windowConfig?.installBaseUrl) ||
       normalizeString(storedConfig?.installBaseUrl) ||
-      normalizeString(env.VITE_RIPARIAN_INSTALL_BASE_URL),
+      (cfg.authMode === "clerk" ? normalizeString(env.VITE_RIPARIAN_INSTALL_BASE_URL) : ""),
   );
-  if (explicit) return explicit;
-  return cfg.authMode === "riparian" ? cfg.authBaseUrl : "";
+  const mirror = riparianInstallBaseUrl(explicit);
+  if (cfg.authMode === "riparian") {
+    const server = normalizeRiparianServerUrl(cfg.authBaseUrl);
+    return server && mirror && new URL(mirror).origin === server ? mirror : (server ?? "");
+  }
+  return mirror ?? "";
 }
 
-export function resolveRiparianInstallCommands(baseCommand: string): RiparianInstallCommands {
+export function resolveRiparianInstallCommands(
+  baseCommand: string,
+): RiparianInstallCommands | null {
   const cfg = resolveRiparianConfig();
-  const installBaseUrl = resolveInstallBaseUrl(cfg);
+  const installBaseUrl =
+    resolveInstallBaseUrl(cfg) ||
+    (cfg.authMode === "clerk" ? RIPARIAN_DEFAULT_INSTALL_BASE_URL : "");
 
   let command = baseCommand.trim().replace(/^t3(?=\s|$)/u, "racode");
+  if (
+    !installBaseUrl ||
+    (cfg.authMode === "riparian" &&
+      command === "racode connect" &&
+      !normalizeRiparianServerUrl(cfg.relayUrl))
+  )
+    return null;
   if (command === "racode connect" && cfg.relayUrl) {
     if (cfg.authMode === "riparian") {
       // Signs in to this Riparian server and pairs over a LAN/VPN address other devices can reach.
@@ -189,18 +202,11 @@ export function resolveRiparianInstallCommands(baseCommand: string): RiparianIns
         `T3CODE_CONNECT_ENDPOINT_URL=${ON_PREM_ENDPOINT_PLACEHOLDER}`,
         "racode up --connect --lan",
       ].join(" ");
-    } else if (cfg.relayUrl !== "https://relay.t3.codes") {
+    } else if (normalizeRiparianServerUrl(cfg.relayUrl)) {
       command = `T3CODE_RELAY_URL=${cfg.relayUrl} racode connect`;
     }
   }
 
-  if (!installBaseUrl) {
-    return {
-      unixInstall: `curl -fsSL ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/racode/install.sh | sh`,
-      windowsInstall: `irm ${RIPARIAN_DEFAULT_INSTALL_BASE_URL}/releases/racode/install.ps1 | iex`,
-      command,
-    };
-  }
   return {
     unixInstall: `curl -fsSL ${installBaseUrl}/releases/racode/install.sh | sh`,
     windowsInstall: `irm ${installBaseUrl}/releases/racode/install.ps1 | iex`,
@@ -208,22 +214,17 @@ export function resolveRiparianInstallCommands(baseCommand: string): RiparianIns
   };
 }
 
-export function resolveRiparianDesktopDownloadUrl(): string {
-  const windowConfig = readWindowConfig();
-  const storedConfig = readStoredConfig();
-  const env = import.meta.env as Record<string, string | undefined>;
-  const explicit =
-    normalizeString(windowConfig?.desktopDownloadUrl) ||
-    normalizeString(storedConfig?.desktopDownloadUrl) ||
-    normalizeString(env.VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL);
-  if (explicit) return explicit;
-
+export function resolveRiparianDesktopDownloadUrl(): string | undefined {
   const cfg = resolveRiparianConfig();
-  const installBaseUrl = resolveInstallBaseUrl(cfg);
-  if (installBaseUrl) {
-    return `${installBaseUrl}/`;
-  }
-  return RIPARIAN_RELEASES_URL;
+  const installBaseUrl =
+    resolveInstallBaseUrl(cfg) ||
+    (cfg.authMode === "clerk" ? RIPARIAN_DEFAULT_INSTALL_BASE_URL : "");
+  if (cfg.authMode === "riparian") return installBaseUrl ? `${installBaseUrl}/` : undefined;
+  const explicit =
+    normalizeString(readWindowConfig()?.desktopDownloadUrl) ||
+    normalizeString(readStoredConfig()?.desktopDownloadUrl) ||
+    normalizeString(import.meta.env.VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL);
+  return validDownloadPage(explicit) ?? validDownloadPage(`${installBaseUrl}/`) ?? undefined;
 }
 
 /** A download page that is HTTPS, or HTTP on a private network, and not upstream's. */

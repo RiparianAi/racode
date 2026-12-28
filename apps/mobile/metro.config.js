@@ -20,8 +20,16 @@ const generatedDeviceStreamRoot = path.join(__dirname, ".generated", "device-str
 const generatedPreviewStreamRoot = path.join(__dirname, ".generated", "preview-stream");
 
 config.watchFolders = [...new Set([...(config.watchFolders ?? []), workspaceRoot])];
+const gtCompatPath = path.join(__dirname, "src/riparian/gtCompat.ts");
+const resolveRequest = config.resolver.resolveRequest;
 config.resolver = {
   ...config.resolver,
+  resolveRequest(context, moduleName, platform) {
+    if (moduleName === "gt-react-native" && context.originModulePath !== gtCompatPath) {
+      return { type: "sourceFile", filePath: gtCompatPath };
+    }
+    return (resolveRequest ?? context.resolveRequest)(context, moduleName, platform);
+  },
   blockList: [
     ...(Array.isArray(config.resolver?.blockList)
       ? config.resolver.blockList

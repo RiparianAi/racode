@@ -1,3 +1,4 @@
+import { APP_BRAND_NAME } from "@t3tools/shared/riparianBrand";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
@@ -81,7 +82,7 @@ export function OutdatedServerUpdateSection({
   }
 
   return (
-    <SettingsSection title="T3 Code">
+    <SettingsSection title={APP_BRAND_NAME}>
       <View className="gap-1 p-4">
         <Text className="text-base text-foreground">
           {release ? gt`Version ${{ version: release.fromVersion }}` : gt`Update required`}

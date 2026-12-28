@@ -218,6 +218,7 @@
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
     "./turnFoldReplies": "./src/turnFoldReplies.ts",
+    "./riparianCloud": "./src/riparianCloud.ts",
     "./riparianBrand": "./src/riparianBrand.ts",
     "./riparianEdition": "./src/riparianEdition.ts",
     "./riparianUpdateFeed": "./src/riparianUpdateFeed.ts",

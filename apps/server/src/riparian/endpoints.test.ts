@@ -19,7 +19,7 @@ describe("resolveModelManifestUrl", () => {
   it("defaults Cloud to the Riparian app, never upstream", () => {
     expect(resolveModelManifestUrl({}, cloud)).toBe(DEFAULT_CLOUD_MODEL_MANIFEST_URL);
     expect(DEFAULT_CLOUD_MODEL_MANIFEST_URL).toBe(
-      "https://app.riparian.ai/releases/t3code/models.json",
+      "https://app.riparianai.dev/releases/t3code/models.json",
     );
   });
 
@@ -163,7 +163,12 @@ describe("resolveRiparianServerBaseUrl", () => {
 
 describe("resolveBuildModelManifestUrl", () => {
   it("bakes the Riparian install URL for Cloud and Stage builds", () => {
-    expect(resolveBuildModelManifestUrl({})).toBe("");
+    expect(resolveBuildModelManifestUrl({})).toBe(
+      "https://app.riparianai.dev/releases/t3code/models.json",
+    );
+    expect(resolveBuildModelManifestUrl({ RIPARIAN_KEY_SET: "prod" })).toBe(
+      "https://app.riparian.ai/releases/t3code/models.json",
+    );
     expect(
       resolveBuildModelManifestUrl({
         VITE_RIPARIAN_INSTALL_BASE_URL: "https://stage.example.com/",
@@ -196,6 +201,8 @@ describe("resolveTelemetryIngestHost", () => {
       "not a url",
       "https://ingest.t3.codes",
       "https://ingest.t3.codes.",
+      "https://analytics.pingdotgg.com",
+      "https://t3.chat",
       "https://t3.codes",
       "https://key:secret@telemetry.example.com",
     ]) {

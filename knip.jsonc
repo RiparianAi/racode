@@ -152,6 +152,8 @@
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
         "index.ts!",
+        // Metro resolves gt-react-native imports through this adapter.
+        "src/riparian/gtCompat.ts!",
         "fingerprint.config.js",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",

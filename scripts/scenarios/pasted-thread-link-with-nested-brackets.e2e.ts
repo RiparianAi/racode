@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { environmentId, runPromise, test, WEB } from "./t3.ts";
 
@@ -15,7 +16,7 @@ test(
     });
     const target = await t3.thread({ project, title: "Release notes", messages: ["Notes"] });
     const environment = await runPromise(environmentId(app.baseUrl ?? ""));
-    const href = `https://app.t3.codes/threads/${environment}/${encodeURIComponent(source.threadId)}`;
+    const href = `${DEFAULT_HOSTED_APP_URL}/threads/${environment}/${encodeURIComponent(source.threadId)}`;
     await t3.open(target);
     await screen.getByRole("textbox").tap();
 

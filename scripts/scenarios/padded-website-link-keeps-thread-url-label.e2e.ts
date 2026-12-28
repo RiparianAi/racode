@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 import { expect } from "e2e";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { test, WEB } from "./t3.ts";
 
@@ -20,7 +21,7 @@ test(
 
     await browser.evaluate((threadId) => {
       const environment = window.location.pathname.split("/")[1];
-      const href = `https://app.t3.codes/threads/${environment}/${encodeURIComponent(threadId)}`;
+      const href = `${DEFAULT_HOSTED_APP_URL}/threads/${environment}/${encodeURIComponent(threadId)}`;
       const clipboardData = new DataTransfer();
       clipboardData.setData(
         "text/plain",

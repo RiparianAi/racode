@@ -1,5 +1,9 @@
 import { cloneElement, isValidElement, type ReactNode } from "react";
-import { rebrandCustomerText, rebrandTranslationCatalog } from "@t3tools/shared/riparianBrand";
+import {
+  rebrandCustomerText,
+  rebrandTranslationCatalog,
+  wrapStringTranslator,
+} from "@t3tools/shared/riparianBrand";
 import * as UpstreamGT from "gt-react-upstream";
 
 export * from "gt-react-upstream";
@@ -24,20 +28,6 @@ function rebrandReactNode(node: ReactNode): ReactNode {
     return nextChildren === children ? node : cloneElement(node, undefined, nextChildren);
   }
   return node;
-}
-
-const wrappedTranslators = new WeakMap<Function, Function>();
-
-function wrapStringTranslator<F extends Function>(fn: F): F {
-  if (typeof fn !== "function") return fn;
-  const existing = wrappedTranslators.get(fn);
-  if (existing !== undefined) return existing as F;
-  const wrapped = ((...args: ReadonlyArray<unknown>) => {
-    const result: unknown = fn.apply(undefined, args);
-    return typeof result === "string" ? rebrandCustomerText(result) : result;
-  }) as unknown as F;
-  wrappedTranslators.set(fn, wrapped);
-  return wrapped;
 }
 
 export function T(props: Parameters<typeof UpstreamGT.T>[0]) {

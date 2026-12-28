@@ -40,7 +40,8 @@
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
-        <data android:scheme="https" android:host="app.t3.codes" />
+        <data android:scheme="https" android:host="code.riparianai.dev" />
+        <data android:scheme="https" android:host="code.riparian.ai" />
       </intent-filter>
       <intent-filter>
         <action android:name="android.intent.action.SEND" />

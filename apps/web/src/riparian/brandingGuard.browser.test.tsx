@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../test/render";
+import { t3ConnectAccountPages } from "../components/clerk/T3ConnectAccountPages";
 import { InstallT3Commands } from "../components/InstallT3Commands";
 import { showBootError } from "../lib/bootError";
 import { LabsSettingsPanel } from "../components/settings/LabsSettingsPanel";
@@ -22,6 +23,14 @@ function renderedCopy(root: ParentNode): string {
 }
 
 describe("RA Code branding in the rendered UI", () => {
+  it("keeps Connect and mobile clients available without offering a Chat subscription", () => {
+    const pages = t3ConnectAccountPages().map((page) => page.url);
+    expect(pages).toContain("t3-connect");
+    expect(pages).toContain("mobile-clients");
+    expect(pages).not.toContain("t3-chat");
+    expect(STANDARD_THEME_CARDS.map((card) => card.label)).not.toContain("T3 Chat");
+  });
+
   it.each(["en", "de", "ja"])("uses racode for setup and PATH guidance in %s", async (locale) => {
     await using screen = await render(<InstallT3Commands command="t3 connect" />, { locale });
     const copy = renderedCopy(screen.container);

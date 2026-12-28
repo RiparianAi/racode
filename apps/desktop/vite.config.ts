@@ -44,6 +44,7 @@ const publicConfigDefine = {
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_HOSTED_APP_URL__: JSON.stringify(hostedAppUrl ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
+  __T3CODE_BUILD_RIPARIAN_KEY_SET__: JSON.stringify(repoEnv.RIPARIAN_KEY_SET?.trim() || "stage"),
   __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(riparianEdition),
   __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: JSON.stringify(riparianUpdateConfig.feedUrl),
   __T3CODE_BUILD_RIPARIAN_UPDATE_PUBLIC_KEYS__: JSON.stringify(

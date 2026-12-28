@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { parseKeySet, type RiparianKeySet } from "@t3tools/shared/riparianCloud";
 import type { RiparianEdition } from "@t3tools/shared/riparianEdition";
 import {
   PROD_CLOUD_UPDATE_FEED_BASE_URL,
@@ -19,7 +20,7 @@ import {
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
-export type RiparianKeySet = "stage" | "prod";
+export { parseKeySet, type RiparianKeySet };
 
 export interface RiparianUpdateBuildConfig {
   readonly keySet: RiparianKeySet;
@@ -37,12 +38,6 @@ export const desktopUpdateKeyPath = (repoRoot: string, keySet: RiparianKeySet) =
   NodePath.join(repoRoot, "apps/desktop/keys", `${keySet}.pub`);
 export const releaseKeyPath = (repoRoot: string, keySet: RiparianKeySet) =>
   NodePath.join(repoRoot, "apps/server/keys", `${keySet}.pub`);
-
-export function parseKeySet(raw: string | undefined): RiparianKeySet {
-  const value = raw?.trim() || "stage";
-  if (value === "stage" || value === "prod") return value;
-  throw new Error(`RIPARIAN_KEY_SET must be "stage" or "prod", got "${value}".`);
-}
 
 const splitList = (raw: string) =>
   raw

@@ -23,6 +23,10 @@ describe("riparianBrand", () => {
 
   it("rebrands possessive, hyphenated and team/tool/home/server/desktop phrases", () => {
     const cases: ReadonlyArray<readonly [string, string]> = [
+      ["T3", "RA"],
+      ["T3 system footprint", "RA Code system footprint"],
+      ["Open T3 to refresh", "Open RA Code to refresh"],
+      ["T3 Chat, T3CODE_HOME and t3://app", "T3 Chat, T3CODE_HOME and t3://app"],
       ["T3 Code's logs", "RA Code's logs"],
       ["Agenten läser T3 Codes loggar", "Agenten läser RA Codes loggar"],
       ["Aktualisiere den T3-Code-Server.", "Aktualisiere den RA-Code-Server."],

@@ -1702,7 +1702,7 @@ it("folds large logs containing thread links in both focused and redirected past
     const clipboardData = new DataTransfer();
     clipboardData.setData(
       "text/plain",
-      `see https://app.t3.codes/threads/${environment}/${thread.id}\n${log}`,
+      `see https://code.riparianai.dev/threads/${environment}/${thread.id}\n${log}`,
     );
     target.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),

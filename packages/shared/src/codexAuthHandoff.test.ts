@@ -24,7 +24,7 @@ const authorizationUrl = () => {
 };
 const input = {
   authorizationUrl: authorizationUrl(),
-  returnUrl: "https://app.t3.codes/welcome#agents:remote-environment",
+  returnUrl: "https://code.riparianai.dev/welcome#agents:remote-environment",
   environmentId: EnvironmentId.make("remote-environment"),
   instanceId: ProviderInstanceId.make("work-codex"),
   flowId: "flow-one",
@@ -45,7 +45,7 @@ describe("Codex desktop handoff", () => {
       returnUrl: input.returnUrl,
     });
   });
-  it.each(["https://code.riparianai.dev", "https://riparian.example.com", "http://10.0.0.5:8080"])(
+  it.each(["https://code.riparian.ai", "https://riparian.example.com", "http://10.0.0.5:8080"])(
     "carries a sign-in back to %s only where that origin is trusted",
     (origin) => {
       const trusted = { allowedOrigins: [origin], allowDefaultHostedOrigin: false };
@@ -59,7 +59,7 @@ describe("Codex desktop handoff", () => {
       expect(readCodexAuthDelivery(delivery)).toBeUndefined();
     },
   );
-  it("refuses the upstream hosted app where it is not allowed", () => {
+  it("refuses the Cloud hosted app where it is not allowed", () => {
     const onPrem = { allowDefaultHostedOrigin: false };
     expect(readCodexAuthHandoff(codexAuthHandoffUrl(input), false, onPrem)).toBeUndefined();
     expect(() => codexAuthDeliveryUrl(input, callbackUrl, onPrem)).toThrow();

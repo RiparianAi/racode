@@ -689,9 +689,9 @@ const STAGE = "https://code.riparianai.dev";
 const ON_PREM = "https://riparian.example.com";
 
 it.effect.each([
-  { entry: "startup", origin: "https://app.t3.codes" },
-  { entry: "open-url", origin: "https://app.t3.codes" },
-  { entry: "early-second-instance", origin: "https://app.t3.codes" },
+  { entry: "startup", origin: STAGE },
+  { entry: "open-url", origin: STAGE },
+  { entry: "early-second-instance", origin: STAGE },
   { entry: "open-url", origin: STAGE, env: { T3CODE_HOSTED_APP_URL: STAGE } },
   { entry: "startup", origin: ON_PREM, edition: "onprem", riparianServerUrl: ON_PREM },
 ] as const)(

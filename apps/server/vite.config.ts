@@ -249,6 +249,9 @@ export default mergeConfig(
         __T3CODE_BUILD_RIPARIAN_AUTH_BASE_URL__: JSON.stringify(
           repoEnv.RIPARIAN_AUTH_BASE_URL?.trim() ?? "",
         ),
+        __T3CODE_BUILD_RIPARIAN_KEY_SET__: JSON.stringify(
+          repoEnv.RIPARIAN_KEY_SET?.trim() || "stage",
+        ),
         __T3CODE_BUILD_RIPARIAN_EDITION__: JSON.stringify(resolveBuildRiparianEdition(repoEnv)),
         __T3CODE_BUILD_MODEL_MANIFEST_URL__: JSON.stringify(resolveBuildModelManifestUrl(repoEnv)),
         __T3CODE_BUILD_RIPARIAN_UPDATE_FEED_URL__: JSON.stringify(riparianUpdateConfig.feedUrl),

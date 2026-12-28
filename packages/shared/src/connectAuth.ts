@@ -1,4 +1,9 @@
+import { DEFAULT_RIPARIAN_CLOUD } from "./riparianCloud.ts";
+
 import { readHashParams } from "./remote.ts";
+
+declare const __T3CODE_BUILD_RIPARIAN_EDITION__: string | undefined;
+declare const __T3CODE_BUILD_HOSTED_APP_URL__: string | undefined;
 
 const CONNECT_AUTH_STATE_PARAM = "state";
 const CONNECT_AUTH_CHALLENGE_PARAM = "challenge";
@@ -7,7 +12,12 @@ const CONNECT_LOOPBACK_CALLBACK_PATH = "/callback";
 
 const CONNECT_AUTHORIZE_PATH = "/connect";
 
-export const DEFAULT_HOSTED_APP_URL = "https://app.t3.codes";
+export const DEFAULT_HOSTED_APP_URL: string =
+  (typeof __T3CODE_BUILD_HOSTED_APP_URL__ !== "undefined" && __T3CODE_BUILD_HOSTED_APP_URL__) ||
+  (typeof __T3CODE_BUILD_RIPARIAN_EDITION__ !== "undefined" &&
+  __T3CODE_BUILD_RIPARIAN_EDITION__ === "onprem"
+    ? "racode-onprem://app"
+    : DEFAULT_RIPARIAN_CLOUD.hostedAppUrl);
 
 export const CONNECT_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 

@@ -52,11 +52,13 @@ export function isRiparianOnPremEdition(env: Environment, buildEdition?: string)
   return buildEdition === "onprem" || namesOnPremEdition(env) || isSelfHostedRelayEnabled(env);
 }
 
-const isUpstreamHost = (hostname: string) => {
+export const isUpstreamHost = (hostname: string) => {
   const host = hostname.toLowerCase().replace(/\.+$/u, "");
   return (
     host === "t3.codes" ||
     host.endsWith(".t3.codes") ||
+    host === "t3.chat" ||
+    host.endsWith(".t3.chat") ||
     host === "pingdotgg.com" ||
     host.endsWith(".pingdotgg.com")
   );
@@ -71,6 +73,20 @@ export function normalizeRiparianServerUrl(raw: string): string | null {
   const origin = normalizeSecureRelayUrl(raw);
   if (!origin) return null;
   return isUpstreamHost(new URL(origin).hostname) ? null : origin;
+}
+
+/** Install mirrors can include a path, unlike the server and relay origins. */
+export function riparianInstallBaseUrl(raw: string): string | null {
+  const base = raw.trim().replace(/\/+$/u, "");
+  const url = URL.parse(base);
+  return url &&
+    !url.username &&
+    !url.password &&
+    !url.search &&
+    !url.hash &&
+    normalizeRiparianServerUrl(url.origin)
+    ? base
+    : null;
 }
 
 export interface RiparianEditionIdentity {

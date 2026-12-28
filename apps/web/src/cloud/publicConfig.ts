@@ -4,7 +4,7 @@ import {
 } from "@t3tools/shared/relayAuth";
 import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { makeConsent } from "@t3tools/shared/relayTracing";
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { normalizeRiparianServerUrl, isUpstreamHost } from "@t3tools/shared/riparianEdition";
 import * as Schema from "effect/Schema";
 
 import { isHostedStaticApp } from "../hostedPairing";
@@ -40,7 +40,7 @@ export function trimNonEmpty(value: string | undefined): string | null {
 function normalizeSecureUrl(value: string): string | null {
   try {
     const url = new URL(value);
-    return url.protocol === "https:" ? url.toString() : null;
+    return url.protocol === "https:" && !isUpstreamHost(url.hostname) ? url.toString() : null;
   } catch {
     return null;
   }
@@ -67,13 +67,15 @@ function resolveConnectConfig() {
 }
 
 export function resolveCloudPublicConfig(): CloudPublicConfig {
-  const riparianOnPrem = isRiparianOnPremMode();
-  const riparianConfig = riparianOnPrem ? resolveRiparianConfig() : null;
+  const riparianConfig = resolveRiparianConfig();
+  const riparianOnPrem = riparianConfig.authMode === "riparian";
   const { clerkPublishableKey, clerkJwtTemplate, relayUrl } = resolveConnectConfig();
   return {
     clerkPublishableKey: riparianOnPrem ? null : clerkPublishableKey,
     clerkJwtTemplate: riparianOnPrem ? "riparian" : clerkJwtTemplate,
-    relayUrl: normalizeSecureRelayUrl(riparianConfig ? riparianConfig.relayUrl : (relayUrl ?? "")),
+    relayUrl: normalizeRiparianServerUrl(
+      riparianOnPrem ? riparianConfig.relayUrl : riparianConfig.relayUrl || relayUrl || "",
+    ),
     relayTracing: riparianOnPrem
       ? { tracesUrl: null, tracesDataset: null, tracesToken: null }
       : {

@@ -75,11 +75,33 @@ describe("loadRepoEnv", () => {
     });
   });
 
-  it("leaves the hosted app URL unset when nothing configures it", () => {
-    const env = loadRepoEnv({ baseEnv: {}, repoRoot: makeTemporaryDirectory() });
+  it.each([
+    [undefined, "riparianai.dev"],
+    ["stage", "riparianai.dev"],
+    ["prod", "riparian.ai"],
+  ])("keeps Cloud endpoints with their signing environment %s", (keySet, domain) => {
+    const env = loadRepoEnv({
+      baseEnv: { RIPARIAN_KEY_SET: keySet },
+      repoRoot: makeTemporaryDirectory(),
+    });
+    expect(env).toMatchObject({
+      T3CODE_HOSTED_APP_URL: `https://code.${domain}`,
+      VITE_HOSTED_APP_URL: `https://code.${domain}`,
+      T3CODE_RELAY_URL: `https://relay.${domain}`,
+      VITE_T3CODE_RELAY_URL: `https://relay.${domain}`,
+    });
+    expect(env.T3CODE_TELEMETRY_HOST).toBeUndefined();
+  });
 
-    expect(env).not.toHaveProperty("T3CODE_HOSTED_APP_URL");
-    expect(env).not.toHaveProperty("VITE_HOSTED_APP_URL");
+  it("rejects the old upstream Connect configuration", () => {
+    for (const baseEnv of [
+      { T3CODE_RELAY_URL: "https://relay.t3.codes" },
+      { VITE_HOSTED_APP_URL: "https://nightly.app.t3.codes" },
+    ]) {
+      expect(() => loadRepoEnv({ baseEnv, repoRoot: makeTemporaryDirectory() })).toThrow(
+        /non-upstream/,
+      );
+    }
   });
 
   it("names the Cloud edition and keeps Cloud values by default", () => {

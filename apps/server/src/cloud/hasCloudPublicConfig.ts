@@ -1,4 +1,5 @@
-import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { normalizeRiparianServerUrl } from "@t3tools/shared/riparianEdition";
+import { RIPARIAN_CLOUD, parseKeySet } from "@t3tools/shared/riparianCloud";
 
 import { isRiparianAuthMode } from "./riparianCliAuth.ts";
 
@@ -12,8 +13,8 @@ export function readBuildTimeValue(value: string | undefined): string {
 
 export const buildTimeRelayUrl =
   typeof __T3CODE_BUILD_RELAY_URL__ === "undefined"
-    ? ""
-    : (normalizeSecureRelayUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
+    ? RIPARIAN_CLOUD[parseKeySet(process.env.RIPARIAN_KEY_SET)].relayUrl
+    : (normalizeRiparianServerUrl(__T3CODE_BUILD_RELAY_URL__) ?? "");
 
 export const buildTimeClerkPublishableKey = readBuildTimeValue(
   typeof __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
@@ -30,12 +31,12 @@ export const buildTimeClerkCliOAuthClientId = readBuildTimeValue(
 export function computeHasCloudPublicConfig(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
-  const envRelayUrl = normalizeSecureRelayUrl(env.T3CODE_RELAY_URL ?? "");
+  const envRelayUrl = normalizeRiparianServerUrl(env.T3CODE_RELAY_URL ?? "");
   // On-Prem sign-in needs no Clerk keys; a missing relay URL fails when it's read.
   if (isRiparianAuthMode(env)) {
     return envRelayUrl !== null || !env.T3CODE_RELAY_URL?.trim();
   }
-  const relayUrl = envRelayUrl ?? buildTimeRelayUrl;
+  const relayUrl = env.T3CODE_RELAY_URL?.trim() ? envRelayUrl : buildTimeRelayUrl;
   if (!relayUrl) {
     return false;
   }

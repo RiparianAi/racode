@@ -1,3 +1,4 @@
+import { DEFAULT_RIPARIAN_CLOUD, RIPARIAN_CLOUD, parseKeySet } from "@t3tools/shared/riparianCloud";
 import {
   cloudAuthReturnUrlOptions,
   onPremAuthReturnUrlOptions,
@@ -5,6 +6,7 @@ import {
 } from "@t3tools/shared/providerAuthReturnUrl";
 import {
   isRiparianOnPremEdition,
+  isUpstreamHost,
   resolveBuildRiparianEdition,
   riparianDesktopScheme,
 } from "@t3tools/shared/riparianEdition";
@@ -24,7 +26,7 @@ export interface RiparianEndpointOptions {
 }
 
 const RIPARIAN_MODEL_MANIFEST_PATH = "/releases/t3code/models.json";
-export const DEFAULT_CLOUD_MODEL_MANIFEST_URL = `https://app.riparian.ai${RIPARIAN_MODEL_MANIFEST_PATH}`;
+export const DEFAULT_CLOUD_MODEL_MANIFEST_URL = `${DEFAULT_RIPARIAN_CLOUD.installBaseUrl}${RIPARIAN_MODEL_MANIFEST_PATH}`;
 
 const DISABLED_VALUES = new Set(["off", "none", "disabled"]);
 
@@ -70,8 +72,7 @@ const decodedPathname = (url: URL) => {
 const isUpstreamUrl = (url: URL) => {
   const hostname = url.hostname.toLowerCase().replace(/\.+$/u, "");
   return (
-    hostname === "t3.codes" ||
-    hostname.endsWith(".t3.codes") ||
+    isUpstreamHost(hostname) ||
     (hostname === "raw.githubusercontent.com" &&
       decodedPathname(url).toLowerCase().startsWith("/pingdotgg/"))
   );
@@ -121,7 +122,9 @@ export function resolveBuildModelManifestUrl(env: Environment): string {
       env.RIPARIAN_AUTH_BASE_URL?.trim() ||
       env.VITE_RIPARIAN_INSTALL_BASE_URL?.trim(),
   );
-  return serverBase === null ? "" : manifestUrlFor(serverBase);
+  if (serverBase) return manifestUrlFor(serverBase);
+  if (env.T3CODE_MODEL_MANIFEST_URL?.trim()) return "";
+  return `${RIPARIAN_CLOUD[parseKeySet(env.RIPARIAN_KEY_SET)].installBaseUrl}${RIPARIAN_MODEL_MANIFEST_PATH}`;
 }
 
 /**
@@ -147,7 +150,12 @@ export function resolveModelManifestUrl(
   if (serverBase !== null) return manifestUrlFor(serverBase);
   if (onPrem) return null;
   const baked = parseHttpUrl(buildModelManifestUrl);
-  return baked === null ? DEFAULT_CLOUD_MODEL_MANIFEST_URL : baked.toString();
+  return (
+    baked?.toString() ??
+    (env.RIPARIAN_KEY_SET === "prod"
+      ? `${RIPARIAN_CLOUD.prod.installBaseUrl}${RIPARIAN_MODEL_MANIFEST_PATH}`
+      : DEFAULT_CLOUD_MODEL_MANIFEST_URL)
+  );
 }
 
 /** Web origins this server returns provider sign-ins to, from its own configuration only. */

@@ -90,6 +90,7 @@ describe("RA Code branding", () => {
 
   it("links to Riparian instead of upstream T3 Code destinations", () => {
     const install = resolveRiparianInstallCommands("t3 serve");
+    if (!install) throw new Error("Cloud setup commands are missing");
     for (const url of [
       PRIVACY_POLICY_URL,
       MOBILE_APP_URL,
